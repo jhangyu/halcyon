@@ -1,6 +1,8 @@
 import 'dart:io' show Platform;
-import 'package:ceyx/ceyx.dart' show CeyxDecodePool, ceyxPhysicalMemoryBytes;
+import 'package:ceyx/ceyx.dart'
+    show CeyxDecodePool, DngDecoderService, ceyxPhysicalMemoryBytes;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'memory_pressure_wiring.dart';
 import 'perf/perf_driver.dart'; // PERF-INSTRUMENTATION
@@ -44,6 +46,18 @@ Future<void> main() async {
     PerfDriver.installIsolatedPrefs();
   } else {
     await runLegacyPrefsMigration();
+  }
+  // GPU pipeline cache file, set before the first decode so compiled GPU
+  // pipelines persist across launches (Vulkan; the native side answers -1 on
+  // Metal). Without a file the cache lives in memory only. A cache problem
+  // must never block startup or decoding.
+  try {
+    final cacheDirectory = await getApplicationCacheDirectory();
+    DngDecoderService().setPipelineCachePath(
+      '${cacheDirectory.path}/dng_vk_pipeline.cache',
+    );
+  } catch (error) {
+    debugPrint('startup.pipelineCache|failed=$error');
   }
   // ONE reading, taken before runApp, from the same native function the
   // ceyx decoder's own width recommendation reads (fork A2 removed).
