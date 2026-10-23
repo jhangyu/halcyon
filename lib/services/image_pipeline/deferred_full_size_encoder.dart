@@ -32,6 +32,7 @@ class DeferredFullSizeEncoder {
     required DecodeLane lane,
     required DngFullDecoder? Function() dngDecoder,
     required PayloadEncoder encoder,
+    PointerPayloadEncoder? pointerEncoder,
     required int? Function(String id) exifOrientationFor,
     required SourcePayload? Function(String id) currentPayloadFor,
     required bool Function(String id) isRetained,
@@ -45,6 +46,7 @@ class DeferredFullSizeEncoder {
   }) : _lane = lane,
        _dngDecoder = dngDecoder,
        _encoder = encoder,
+       _pointerEncoder = pointerEncoder,
        _exifOrientationFor = exifOrientationFor,
        _currentPayloadFor = currentPayloadFor,
        _isRetained = isRetained,
@@ -54,6 +56,7 @@ class DeferredFullSizeEncoder {
   final DecodeLane _lane;
   final DngFullDecoder? Function() _dngDecoder;
   final PayloadEncoder _encoder;
+  final PointerPayloadEncoder? _pointerEncoder;
   final int? Function(String id) _exifOrientationFor;
   final SourcePayload? Function(String id) _currentPayloadFor;
   final bool Function(String id) _isRetained;
@@ -214,12 +217,28 @@ class DeferredFullSizeEncoder {
       // this file's own (spec §4).
       final Uint8List jpeg;
       try {
-        jpeg = await _encoder(
-          fullRes.rgba,
-          width: fullRes.width,
-          height: fullRes.height,
-          quality: kReencodeJpegQuality,
-        );
+        // Pixels a Ceyx decode left in a pool slot are encoded in place by
+        // address. Only a record with no native address (the rotated
+        // readback, produced by Halcyon in the Dart heap) takes the byte arm.
+        final pointerEncoder = _pointerEncoder;
+        final usePointer = pointerEncoder != null &&
+            fullRes.image == null &&
+            fullRes.nativeAddress != 0 &&
+            fullRes.nativeBytes == fullRes.width * fullRes.height * 4;
+        jpeg = usePointer
+            ? await pointerEncoder(
+                nativeAddress: fullRes.nativeAddress,
+                width: fullRes.width,
+                height: fullRes.height,
+                quality: kReencodeJpegQuality,
+                keepAlive: fullRes.nativeKeepAlive,
+              )
+            : await _encoder(
+                fullRes.rgba,
+                width: fullRes.width,
+                height: fullRes.height,
+                quality: kReencodeJpegQuality,
+              );
       } catch (_) {
         return abandon();
       }

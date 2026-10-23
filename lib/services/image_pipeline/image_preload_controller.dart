@@ -1072,6 +1072,7 @@ class ImagePreloadController {
     lane: _decodeLane,
     dngDecoder: _deferredEncodeDecoder ?? () => null,
     encoder: _source.payloadEncoder,
+    pointerEncoder: _source.pointerPayloadEncoder,
     exifOrientationFor: (id) => _exifOrientations[id],
     currentPayloadFor: _cache.peek,
     isRetained: (id) => _retentionIds.contains(id),
