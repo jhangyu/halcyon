@@ -102,13 +102,14 @@ void main() {
       'at ODD dimensions where (w/2)*(h/2) under-allocates',
       () async {
         debugUpconvertConverter = spyConverter;
-        // 3x3: the contract's ceil form is 9 + 2*(2*2) = 17. The open-coded
-        // (w/2)*(h/2) form says 9 + 2*(1*1) = 11 — an under-allocation the
-        // converter would read past.
-        expect(ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 3, 3), 17);
+        // 3x3: the contract layout puts Cb at 256 and Cr at 512 (planes start
+        // at 256-byte multiples) and rounds the total up to 768. The open-coded
+        // tight (w/2)*(h/2) form says 9 + 2*(1*1) = 11 — an under-allocation
+        // the converter would read past.
+        expect(ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 3, 3), 768);
 
         final out = await materialiseRgba(yuvFrame(3, 3));
-        expect(calls.single.srcCapacity, 17);
+        expect(calls.single.srcCapacity, 768);
         expect(
           calls.single.dstCapacity,
           ceyxOutputFormatByteCount(CeyxOutputFormat.rgba8, 3, 3),

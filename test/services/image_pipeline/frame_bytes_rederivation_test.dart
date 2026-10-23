@@ -37,10 +37,17 @@ void main() {
     // where it is interesting, and Halcyon would never notice because its own
     // frames happen to be even.
     test('the contract formula rounds chroma planes UP, not down', () {
-      // 3x3: chroma planes are ceil(3/2)=2 per side, so 9 + 2*(2*2) = 17.
-      // The under-allocating (w/2)*(h/2) form would say 9 + 2*1 = 11.
-      expect(ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 3, 3), 17);
-      expect(ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 4, 4), 24);
+      // Planes start at 256-byte multiples (align = round up to 256).
+      // 6025x4024: luma 24,244,600 -> Cb 24,244,736; chroma ceil(6025/2) *
+      // 2012 = 3013*2012 = 6,062,156 -> Cr 30,307,072; total
+      // align(36,369,228) = 36,369,408. The under-allocating (w/2) form
+      // (3012 wide) would say 36,365,312.
+      expect(ceyxYuv420PlaneOffsets(6025, 4024), [0, 24244736, 30307072]);
+      expect(
+        ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 6025, 4024),
+        36369408,
+      );
+      expect(ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, 4, 4), 768);
       expect(ceyxOutputFormatByteCount(CeyxOutputFormat.rgba8, 3, 3), 36);
     });
   });
