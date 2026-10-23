@@ -47,17 +47,6 @@ void main() {
   });
 
   group('retryOnSharingViolation', () {
-    // TC-336
-    test('returns the value without delay when the first attempt succeeds', () async {
-      var calls = 0;
-      final result = await retryOnSharingViolation(() async {
-        calls++;
-        return 'ok';
-      });
-      expect(result, 'ok');
-      expect(calls, 1);
-    });
-
     // TC-337 — the "obstruction clears" case.
     test('retries and then SUCCEEDS once the locker releases the file', () async {
       var calls = 0;

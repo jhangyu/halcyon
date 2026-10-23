@@ -1389,7 +1389,7 @@ capabilities Halcyon needs, but its colour output has not been gated on Windows 
 ```bash
 flutter analyze                                   # must report 0 issues
 flutter test                                      # full suite
-flutter test test/providers/app_state_test.dart   # a single file
+python3 scripts/run_tests.py --group pure         # one setup group
 flutter test --coverage
 ```
 

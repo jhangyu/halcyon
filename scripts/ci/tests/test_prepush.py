@@ -1,7 +1,6 @@
-"""prepush.judge_tests: the quarantine may explain a red tests step only when
-EVERY failure in EVERY red shard is a timing-sized failure inside a
-QUARANTINED_FILES file (results read from the shard's JSON report).
-stdlib only."""
+"""prepush.judge_tests: the tests step is green only when run_tests.py exits 0
+and no group report (read from each group's JSON report) holds a failing test.
+There is no known-flaky allowance. stdlib only."""
 
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from ci import prepush  # noqa: E402
 
 CLONE = Path("C:/scratch/Halcyon") if sys.platform == "win32" else Path("/scratch/Halcyon")
-LISTED = next(iter(prepush.QUARANTINED_FILES))
+ENTRY = "test/_groups/pure_entry_test.dart"
 
 
 def _report(results):
@@ -43,105 +42,68 @@ def _report(results):
     return "\n".join(json.dumps(e) for e in events)
 
 
-def _all_listed_pass(n=4):
-    return [(f, f"t{k}", "pass") for f in prepush.QUARANTINED_FILES for k in range(n)]
+def _all_pass(n=4):
+    return [(ENTRY, f"t{k}", "pass") for k in range(n)]
 
 
 class TestJudgeTests(unittest.TestCase):
-    def _run(self, shards, raw_rc):
-        """shards: [(rc, results or None for a missing JSON report)]."""
+    def _run(self, groups, raw_rc):
+        """groups: [(rc, results or None for a missing JSON report)]."""
         with tempfile.TemporaryDirectory() as tmp:
             out = []
-            for i, (rc, results) in enumerate(shards):
-                log = Path(tmp, f"tests-s{i}.txt")
+            for i, (rc, results) in enumerate(groups):
+                log = Path(tmp, f"tests-g{i}.txt")
                 log.write_text("", encoding="utf-8")
                 if results is not None:
                     log.with_suffix(".json").write_text(_report(results), encoding="utf-8")
-                out.append(f"SHARD s{i}: files=1 declared=1 executed=1 passed=0 failed=1 "
+                out.append(f"GROUP g{i}: files=1 declared=1 executed=1 passed=0 failed=1 "
                            f"skipped=0 elapsed=1.0s load=unavailable RC={rc} log={log}")
             return prepush.judge_tests("\n".join(out), raw_rc, CLONE)
 
-    def test_a_timing_sized_failure_inside_a_listed_file_is_flaky_not_red(self):
-        rc, flaky, _ = self._run([(1, [(LISTED, "flaky one", "fail")]),
-                                  (0, _all_listed_pass())], raw_rc=1)
-        self.assertEqual((rc, flaky), (0, 1))
+    def test_any_failing_test_is_red(self):
+        rc, lines = self._run([(1, [(ENTRY, "a real failure", "fail")]),
+                               (0, _all_pass())], raw_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"TESTS-RED {ENTRY}: a real failure", lines)
 
-    def test_an_unlisted_file_stays_red_even_beside_a_listed_one(self):
-        results = [(LISTED, "flaky one", "fail"), ("test/x_test.dart", "a real failure", "fail")]
-        rc, flaky, lines = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
-        self.assertEqual((rc, flaky), (1, 1))
-        self.assertIn("TESTS-RED test/x_test.dart: a real failure", lines)
-
-    def test_setupall_failure_in_a_listed_file_is_red(self):
-        results = [(LISTED, "group (setUpAll)", "fail", True)]
-        rc, flaky, _ = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
-        self.assertEqual((rc, flaky), (1, 0))
-
-    def test_teardownall_failure_in_a_listed_file_is_red(self):
-        results = [(LISTED, "(tearDownAll)", "fail", True)]
-        rc, _, _ = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
+    def test_setupall_failure_is_red(self):
+        rc, _ = self._run([(1, [(ENTRY, "group (setUpAll)", "fail", True)]),
+                           (0, _all_pass())], raw_rc=1)
         self.assertEqual(rc, 1)
 
-    def test_a_listed_file_that_fails_to_load_is_red(self):
-        results = [(LISTED, f"loading {CLONE.as_posix()}/{LISTED}", "fail", True)]
-        rc, flaky, _ = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
-        self.assertEqual((rc, flaky), (1, 0))
-
-    def test_a_listed_file_that_ran_no_tests_is_red(self):
-        others = [r for r in _all_listed_pass() if r[0] != LISTED]
-        rc, _, lines = self._run([(0, others + [(LISTED, "all skipped", "skip")])], raw_rc=0)
+    def test_a_file_that_fails_to_load_is_red(self):
+        results = [(ENTRY, f"loading {CLONE.as_posix()}/{ENTRY}", "fail", True)]
+        rc, _ = self._run([(1, results), (0, _all_pass())], raw_rc=1)
         self.assertEqual(rc, 1)
-        self.assertIn(f"TESTS-RED quarantined file {LISTED} ran no tests", lines)
-
-    def test_more_than_half_of_a_listed_file_failing_is_red(self):
-        others = [r for r in _all_listed_pass() if r[0] != LISTED]
-        mine = [(LISTED, "a", "fail"), (LISTED, "b", "fail"), (LISTED, "c", "pass")]
-        rc, flaky, _ = self._run([(1, others + mine)], raw_rc=1)
-        self.assertEqual((rc, flaky), (1, 2))
-
-    def test_exactly_half_failing_is_still_timing_territory(self):
-        others = [r for r in _all_listed_pass() if r[0] != LISTED]
-        mine = [(LISTED, "a", "fail"), (LISTED, "b", "pass")]
-        rc, flaky, _ = self._run([(1, others + mine)], raw_rc=1)
-        self.assertEqual((rc, flaky), (0, 1))
 
     def test_an_error_after_a_passing_testdone_is_a_failure(self):
-        results = [("test/x_test.dart", "passed then errored", "late-fail")]
-        rc, _, lines = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
+        results = [(ENTRY, "passed then errored", "late-fail")]
+        rc, lines = self._run([(1, results), (0, _all_pass())], raw_rc=1)
         self.assertEqual(rc, 1)
-        self.assertIn("TESTS-RED test/x_test.dart: passed then errored", lines)
+        self.assertIn(f"TESTS-RED {ENTRY}: passed then errored", lines)
 
     def test_a_started_test_with_no_testdone_is_a_failure(self):
-        results = [("test/x_test.dart", "never finished", "no-done")]
+        results = [(ENTRY, "never finished", "no-done")]
         self.assertEqual(prepush.test_results(_report(results), CLONE),
-                         [("test/x_test.dart", "never finished", "fail")])
-        rc, _, lines = self._run([(1, results), (0, _all_listed_pass())], raw_rc=1)
+                         [(ENTRY, "never finished", "fail")])
+        rc, lines = self._run([(1, results), (0, _all_pass())], raw_rc=1)
         self.assertEqual(rc, 1)
-        self.assertIn("TESTS-RED test/x_test.dart: never finished", lines)
+        self.assertIn(f"TESTS-RED {ENTRY}: never finished", lines)
 
-    def test_a_shard_without_its_json_report_is_red(self):
-        rc, _, _ = self._run([(0, None), (0, _all_listed_pass())], raw_rc=0)
-        self.assertEqual(rc, 1)
-
-    def test_red_shard_without_a_failing_test_is_red(self):
-        rc, _, _ = self._run([(1, _all_listed_pass())], raw_rc=1)
+    def test_a_group_without_its_json_report_is_red(self):
+        rc, _ = self._run([(0, None), (0, _all_pass())], raw_rc=0)
         self.assertEqual(rc, 1)
 
-    def test_nonzero_runner_rc_without_a_red_shard_is_red(self):
-        rc, _, _ = self._run([(0, _all_listed_pass())], raw_rc=2)
+    def test_red_group_without_a_failing_test_is_red(self):
+        rc, _ = self._run([(1, _all_pass())], raw_rc=1)
+        self.assertEqual(rc, 1)
+
+    def test_nonzero_runner_rc_without_a_red_group_is_red(self):
+        rc, _ = self._run([(0, _all_pass())], raw_rc=2)
         self.assertEqual(rc, 1)
 
     def test_all_green_is_green(self):
-        self.assertEqual(self._run([(0, _all_listed_pass())], raw_rc=0)[:2], (0, 0))
-
-    def test_every_quarantined_file_exists_and_cites_evidence(self):
-        repo = Path(__file__).resolve().parents[3]
-        for path, evidence in prepush.QUARANTINED_FILES.items():
-            with self.subTest(path=path):
-                self.assertTrue(path.startswith("test/") and path.endswith("_test.dart"))
-                self.assertTrue((repo / path).is_file(), f"{path} does not exist")
-                self.assertRegex(evidence, r"(run[0-4][^,]*\.log|quiet-tests\.log|"
-                                           r"serial-diag\.txt|isolate-\w+\.txt|v-r3D-tests\.log|m2-prepush(-\d)?\.txt)")
+        self.assertEqual(self._run([(0, _all_pass())], raw_rc=0)[0], 0)
 
 
 class TestStripClone(unittest.TestCase):

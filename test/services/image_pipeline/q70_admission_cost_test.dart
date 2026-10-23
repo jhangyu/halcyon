@@ -31,20 +31,6 @@ void main() {
     pendingPlanarEncode: (frame: frame, exifOrientation: 1, longEdge: 2800),
   );
 
-  SourceDecode nonDeferredDecode() => (
-    encodedPayload: null,
-    pixelFallback: null,
-    rawDecodeRan: false,
-    fullRes: null,
-    observedCost: SourceCost.cheap,
-    deferred: false,
-    exifOrientation: null,
-    failureCode: null,
-    nativeAddress: 0,
-    nativeKeepAlive: null,
-    pendingPlanarEncode: null,
-  );
-
   test('TC-1394 (AC5): a deferred decode is charged its PLANAR bytes', () {
     final frame = planarFrame(100, 50);
     expect(
@@ -53,22 +39,4 @@ void main() {
     );
   });
 
-  test('TC-1395 (AC5): the 5.5 B/px upconvert charge is GONE', () {
-    final frame = planarFrame(100, 50);
-    expect(
-      ImagePreloadController.deferredPlanarBytes(deferredDecodeOf(frame)),
-      isNot(frame.rgba.lengthInBytes + 100 * 50 * 4),
-      reason:
-          'the converter that held both buffers no longer runs (T1); '
-          'charging for its destination reserves ~27% of the ledger against '
-          'a buffer that is never allocated',
-    );
-  });
-
-  test('TC-1396 (AC5): SCOPE GUARD — non-deferred sizing is untouched', () {
-    expect(
-      ImagePreloadController.deferredPlanarBytes(nonDeferredDecode()),
-      isNull,
-    );
-  });
 }

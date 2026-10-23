@@ -177,8 +177,7 @@ class AppState extends ChangeNotifier {
           // Compressed residency v2 Task 4: the deferred full-size encode is
           // OPT-IN at the controller, so this is the argument that turns it on
           // in the shipped app. Dropping it would not fail anything visibly --
-          // the slot would simply keep its temporary pixels forever -- so
-          // `app_state_deferred_residency_test.dart` pins it.
+          // the slot would simply keep its temporary pixels forever.
           deferredEncodeDecoder: () => dngDecoder,
           orientingDngDecoder: orientingDngDecoder,
           // No sidebar decoder: USER RULING 2026-08-30 (contract D5) makes
@@ -908,7 +907,6 @@ class AppState extends ChangeNotifier {
     // effective value is unchanged: the stored name may be a pending intent
     // (e.g. 'heif' on a build that cannot encode it) that this pick must
     // overwrite. [_apply] persists only changed fields, so write it here.
-    // Pinned by TC-452 / TC-476 (app_state_settings_test.dart).
     if (effective == _settings.exportFiletype) {
       _prefs?.setString(SettingsCodec.kExportFiletype, effective.name);
     }

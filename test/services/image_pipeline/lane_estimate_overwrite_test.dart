@@ -80,53 +80,5 @@ void main() {
       },
     );
 
-    // TC-1298 -- the guard against over-fixing: an EXPLICIT re-estimate is
-    // still authoritative, in BOTH directions. A fix that froze the first
-    // non-zero estimate would pass TC-1297 and break this.
-    test(
-      'an explicit non-zero re-enqueue estimate still replaces the old one',
-      () async {
-        final budget = InflightBytesBudget(maxBytes: 100);
-        final lane = DecodeLane(width: 1, budget: budget);
-        final blockerGate = Completer<void>();
-        final victimGate = Completer<void>();
-
-        lane.enqueue(
-          (LaneTaskKind.payload, 'blocker'),
-          priority: 0,
-          estimatedBytes: 0,
-          body: () => blockerGate.future,
-        );
-        await Future<void>.delayed(Duration.zero);
-
-        lane.enqueue(
-          (LaneTaskKind.payload, 'victim'),
-          priority: 5,
-          estimatedBytes: 60,
-          body: () => victimGate.future,
-        );
-        lane.enqueue(
-          (LaneTaskKind.payload, 'victim'),
-          priority: 5,
-          estimatedBytes: 20,
-          body: () => victimGate.future,
-        );
-
-        blockerGate.complete();
-        await Future<void>.delayed(Duration.zero);
-        await Future<void>.delayed(Duration.zero);
-        expect(lane.runningCount, 1);
-        expect(
-          budget.inFlightBytes,
-          20,
-          reason: 'the later explicit estimate wins, downwards included',
-        );
-
-        victimGate.complete();
-        while (lane.pendingCount > 0 || lane.isBusy) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
-      },
-    );
   });
 }

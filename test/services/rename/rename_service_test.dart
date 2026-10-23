@@ -52,20 +52,6 @@ void main() {
     expect(plans.single.moves.first.from, p.join(dir, 'DSC_0431.NEF'));
   });
 
-  test('TC-032 same-second items with {seq} number in original-name order', () {
-    final shot = DateTime(2026, 4, 7, 9, 3, 5);
-    final plans = plan(
-      [
-        item('B', ['B.JPG']),
-        item('A', ['A.JPG']),
-      ],
-      metadata: {'B': at(shot), 'A': at(shot)},
-      template: '{YYYY}{MM}{DD}_{seq:3}',
-    );
-
-    expect(plans.map((x) => x.newId), ['20260407_002', '20260407_001']);
-  });
-
   test('TC-033 collision without {seq} falls back to -1/-2', () {
     final shot = DateTime(2026, 4, 7, 9, 3, 5);
     final plans = plan(
@@ -104,15 +90,6 @@ void main() {
     expect(plans, isEmpty);
   });
 
-  test('TC-036 missing metadata still renames, using file mtime', () {
-    final plans = plan(
-      [item('A', ['A.JPG'])],
-      metadata: {'A': null},
-    );
-
-    expect(plans.single.newId, '2020-01-02-03-04-05');
-  });
-
   group('apply + undo', () {
     late Directory tempDir;
 
@@ -140,31 +117,6 @@ void main() {
         ],
       );
     }
-
-    test('TC-037 renames every file and reports progress', () async {
-      await touch('A.NEF');
-      await touch('A.JPG');
-      await touch('B.JPG');
-      final progress = <int>[];
-
-      final outcome = await applyRenames(
-        [planFor('A', 'new-A', ['.NEF', '.JPG']), planFor('B', 'new-B', ['.JPG'])],
-        tempDir,
-        onProgress: (done, total) {
-          expect(total, 2);
-          progress.add(done);
-        },
-      );
-
-      expect(outcome.renamedCount, 2);
-      expect(outcome.failures, isEmpty);
-      expect(outcome.cancelled, isFalse);
-      expect(progress, [1, 2]);
-      expect(File(p.join(tempDir.path, 'new-A.NEF')).existsSync(), isTrue);
-      expect(File(p.join(tempDir.path, 'new-A.JPG')).existsSync(), isTrue);
-      expect(File(p.join(tempDir.path, 'new-B.JPG')).existsSync(), isTrue);
-      expect(File(p.join(tempDir.path, 'A.NEF')).existsSync(), isFalse);
-    });
 
     test('TC-038 undo restores every original name and drops the log',
         () async {

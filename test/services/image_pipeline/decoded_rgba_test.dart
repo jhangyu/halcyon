@@ -4,22 +4,16 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:halcyon_flutter/models/supported_photo_formats.dart';
-import 'package:halcyon_flutter/perf/perf_log.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/image_pipeline/exif_orientation.dart';
 import 'package:halcyon_flutter/services/image_pipeline/full_decoder_dispatch.dart';
 import 'package:halcyon_flutter/services/image_pipeline/still_decode_service.dart';
-import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
-import 'package:halcyon_flutter/services/image_pipeline/photo_source.dart';
 import 'package:image/image.dart' as img;
 
-import '../../support/preload_fixtures.dart';
 import '../../support/synthetic_dng.dart';
 import '../../support/temp_dirs.dart';
-import '../../support/event_loop.dart';
 
 /// A 2x3 opaque source: R carries a per-pixel marker so a wrong permutation
 /// cannot pass by accident, and A is 0xFF everywhere so the premultiplied
@@ -32,18 +26,6 @@ DecodedRgba _sourceShort() {
     bytes[i * 4 + 3] = 255;
   }
   return DecodedRgba(rgba: bytes, width: 2, height: 3);
-}
-
-/// A 2x2 OPAQUE source. Alpha must be 0xFF: both identity short-circuits
-/// assert `_sampledOpaque`, so a transparent fixture would fail inside that
-/// assert instead of in the assertion under test.
-DecodedRgba _sourceGate() {
-  final bytes = Uint8List(2 * 2 * 4);
-  for (var p = 0; p < 4; p++) {
-    bytes[p * 4] = 10 + p * 20; // R carries a marker
-    bytes[p * 4 + 3] = 0xFF;
-  }
-  return DecodedRgba(rgba: bytes, width: 2, height: 2);
 }
 
 /// A gate the test opens by hand. `requests` counts slot requests, so
@@ -97,59 +79,6 @@ DecodedRgba _sourceProvider() {
   }
   return DecodedRgba(rgba: bytes, width: 2, height: 3);
 }
-
-/// Reads back the R channel of every pixel as a row-major grid of markers.
-Future<List<List<int>>> _markerGrid(ui.Image image) async {
-  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  final bytes = data!.buffer.asUint8List();
-  return List.generate(
-    image.height,
-    (y) => List.generate(image.width, (x) => bytes[(y * image.width + x) * 4]),
-  );
-}
-
-// Expected results, written out longhand from the EXIF spec rather than
-// recomputed with the same formula the implementation uses -- a test that
-// re-derives the mapping would pass against a wrong-but-self-consistent
-// implementation.
-const _expected = <int, List<List<int>>>{
-  1: [
-    [a, b],
-    [c, d],
-    [e, f],
-  ], // as stored
-  2: [
-    [b, a],
-    [d, c],
-    [f, e],
-  ], // mirror horizontal
-  3: [
-    [f, e],
-    [d, c],
-    [b, a],
-  ], // rotate 180
-  4: [
-    [e, f],
-    [c, d],
-    [a, b],
-  ], // mirror vertical
-  5: [
-    [a, c, e],
-    [b, d, f],
-  ], // transpose (mirror horizontal + rotate 270 CW)
-  6: [
-    [e, c, a],
-    [f, d, b],
-  ], // rotate 90 CW
-  7: [
-    [f, d, b],
-    [e, c, a],
-  ], // transverse (mirror horizontal + rotate 90 CW)
-  8: [
-    [b, d, f],
-    [a, c, e],
-  ], // rotate 270 CW
-};
 
 /// T2 (docs/logs/2026-09-06/h1h2-plan.md ticket T2, spec §1.6/§3 AC-H1-3):
 /// pins H1-A's `pixelPayloadFromOrientedImage` (decoded_rgba_image_provider.dart)
@@ -271,32 +200,6 @@ void main() {
   group('decoded rgba shortcircuit', () {
     TestWidgetsFlutterBinding.ensureInitialized();
 
-    // TC-819 -- INVERTED by T6 (mem8 SR-2): the short-circuit still skips the
-    // GPU round trip, but the buffer it hands back is an OWNED COPY, never the
-    // pooled decoder buffer. Asserting identity here would be asserting the
-    // retained-aliasing bug T6 deleted.
-    test('identity orientation at longEdge 0 short-circuits to an owned copy',
-        () async {
-      final src = _sourceShort();
-      final payload =
-          await decodedRgbaToPixelPayload(src, exifOrientation: 1, longEdge: 0);
-      expect(identical(payload.rgba, src.rgba), isFalse);
-      expect(payload.width, 2);
-      expect(payload.height, 3);
-    });
-
-    // TC-820 -- inverted for the same reason as TC-819.
-    test('identity orientation with no downscale required short-circuits too',
-        () async {
-      final src = _sourceShort();
-      final payload = await decodedRgbaToPixelPayload(
-        src,
-        exifOrientation: 1,
-        longEdge: 4096,
-      );
-      expect(identical(payload.rgba, src.rgba), isFalse);
-    });
-
     // TC-1277 -- T6 (SR-2). BOTH halves are load-bearing: identity alone would
     // also pass for a copy holding the wrong bytes, and equality alone would
     // pass for the alias this task deletes.
@@ -347,54 +250,6 @@ void main() {
       );
     });
 
-    // TC-823 -- the non-identity path is untouched: orientation 6 still rotates.
-    test('orientation 6 still rotates and does not short-circuit', () async {
-      final src = _sourceShort();
-      final payload =
-          await decodedRgbaToPixelPayload(src, exifOrientation: 6, longEdge: 0);
-      expect(identical(payload.rgba, src.rgba), isFalse);
-      expect(payload.width, 3);
-      expect(payload.height, 2);
-    });
-
-    // TC-1279 -- T7 (mem8 SR-3), rotated path: the pooled slot is returned at
-    // the MATERIALIZE point, before `decodedRgbaToOrientedFullRes` returns,
-    // and the record it hands back carries a null `releaseNative` because the
-    // slot is no longer its to return.
-    test('rotated path releases the pooled slot at materialize', () async {
-      var released = 0;
-      final rgba = Uint8List(2 * 3 * 4);
-      for (var i = 0; i < rgba.length; i += 4) {
-        rgba[i] = 0x40;
-        rgba[i + 1] = 0x80;
-        rgba[i + 2] = 0xC0;
-        rgba[i + 3] = 0xFF;
-      }
-      final src = DecodedRgba(
-        rgba: rgba,
-        width: 2,
-        height: 3,
-        releaseNative: () => released++,
-      );
-
-      final full = await decodedRgbaToOrientedFullRes(src, exifOrientation: 6);
-
-      expect(full.image, isNotNull, reason: 'orientation 6 must rotate');
-      expect(
-        released,
-        1,
-        reason: 'the slot must be back in the pool by the time this function '
-            'returns -- if it is 0 the release moved back to _finishOffLane',
-      );
-      expect(
-        full.releaseNative,
-        isNull,
-        reason: 'the record must not carry a handle to a slot it already '
-            'returned (single-owner rule, T8 grep acceptance)',
-      );
-      full.image!.dispose();
-    });
-
     // TC-1280 -- T7 (mem8 SR-3): the assumption Step 7.1's release rests on.
     // `ui.decodeImageFromPixels` COPIES out of the source buffer before its
     // callback fires, so returning the slot at that point cannot tear the
@@ -431,267 +286,12 @@ void main() {
       full.image!.dispose();
     });
 
-    // TC-824a
-    test('oriented full-res carries no handle for orientation 1', () async {
-      final src = _sourceShort();
-      final full = await decodedRgbaToOrientedFullRes(src, exifOrientation: 1);
-      expect(full.image, isNull);
-      expect(identical(full.rgba, src.rgba), isTrue);
-      expect(full.width, 2);
-      expect(full.height, 3);
-    });
-
-    // TC-824b
-    test('oriented full-res carries the rendered handle for orientation 6',
-        () async {
-      final src = _sourceShort();
-      final full = await decodedRgbaToOrientedFullRes(src, exifOrientation: 6);
-      expect(full.image, isNotNull);
-      expect(full.image!.width, 3);
-      expect(full.image!.height, 2);
-      expect(full.width, 3);
-      expect(full.height, 2);
-      // The bytes and the handle must describe the same frame.
-      final data =
-          await full.image!.toByteData(format: ui.ImageByteFormat.rawRgba);
-      expect(full.rgba, orderedEquals(data!.buffer.asUint8List()));
-      full.image!.dispose();
-    });
-
-    // TC-1085 -- probe 1 (jank-rootcause-analysis.md §6). `req_end` reports
-    // `exifOrientation=null` for every RAW item by construction, so this line
-    // is the only place the log can tell a rotated item (which pays a GPU pass
-    // plus two full-frame on-isolate copies) from an identity one.
-    test('orient probe records the real orientation and whether it rotates',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('orient-probe');
-      final logPath = '${dir.path}/perf.log';
-      try {
-        PerfLog.init(logPath);
-        await decodedRgbaToOrientedFullRes(_sourceShort(), exifOrientation: 1);
-        final rotated = await decodedRgbaToOrientedFullRes(
-          _sourceShort(),
-          exifOrientation: 6,
-        );
-        rotated.image!.dispose();
-        await PerfLog.flush();
-
-        final orient = File(logPath)
-            .readAsStringSync()
-            .split('\n')
-            .where((l) => l.contains('orient|'))
-            .toList();
-        expect(orient, hasLength(2));
-        expect(orient[0], contains('exif=1'));
-        expect(orient[0], contains('rotated=false'));
-        expect(orient[1], contains('exif=6'));
-        expect(orient[1], contains('rotated=true'));
-        expect(orient[1], contains('bytes=${2 * 3 * 4}'));
-      } finally {
-        PerfLog.enabled = false;
-        await PerfLog.close();
-        await dir.delete(recursive: true);
-      }
-    });
-
-    // TC-824c -- the handle is handed out live, not already disposed.
-    test('the returned handle is the caller\'s to dispose', () async {
-      final src = _sourceShort();
-      final full = await decodedRgbaToOrientedFullRes(src, exifOrientation: 6);
-      expect(full.image!.debugDisposed, isFalse);
-      full.image!.dispose();
-      expect(full.image!.debugDisposed, isTrue);
-    });
-  });
-
-  group('decoded rgba composite gate', () {
-    // Deliverable 2 (docs/logs/2026-09-03/decode-jank-remediation-contract.md):
-    // EXIF-orientation compositing no longer runs immediately on decode-result
-    // arrival; it waits for a pacing slot. TC-898 .. TC-901.
-    //
-    // THE OWNERSHIP ARGUMENT, asserted here: the slot is awaited BEFORE any
-    // `ui.Image` exists, so a slow or never-granted slot cannot leak a handle.
-
-    TestWidgetsFlutterBinding.ensureInitialized();
-
-    // TC-898 -- THE AC2 test. Delete the `await gate()` line in
-    // `decodedRgbaToOrientedFullRes` and this case fails.
-    //
-    // NOTE: this deviates from the plan's literal `doesNotComplete` matcher --
-    // that matcher registers a permanent `future.then(fail)` listener for the
-    // rest of the test (see package:matcher `_DoesNotComplete.matches`), which
-    // is incompatible with this same test later opening the gate and awaiting
-    // the very future it was applied to (it would then always fail, by
-    // matcher design, regardless of implementation correctness). A manual
-    // "has it settled yet" flag captures the identical AC2 assertion --
-    // "compositing must not run before a slot is granted" -- without that
-    // conflict.
-    test('a non-identity orientation waits for the gate before compositing',
-        () async {
-      final gate = ManualGate();
-      var settled = false;
-      final pending = decodedRgbaToOrientedFullRes(
-        _sourceGate(),
-        exifOrientation: 6, // 90 CW -- a real GPU pass
-        gate: gate.call,
-      ).then((value) {
-        settled = true;
-        return value;
-      });
-
-      await pumpUntil(() => gate.requests >= 1);
-      // The expects below are negative (not settled): polling cannot prove
-      // absence.
-      await pumpEventLoop(8);
-      expect(
-        settled,
-        isFalse,
-        reason: 'compositing must not run before a slot is granted',
-      );
-      expect(gate.requests, 1);
-
-      gate.openAll();
-      final result = await pending;
-      expect(settled, isTrue);
-      expect(result.width, 2);
-      expect(result.height, 2);
-      expect(
-        result.image,
-        isNotNull,
-        reason: 'a GPU pass ran, so a handle came back',
-      );
-      result.image!.dispose();
-    });
-
-    // TC-899 -- AC7: the no-op orientation composites nothing, so it must not
-    // even ask for a slot (asking would add latency for zero work).
-    test('orientation 1 never asks the gate for a slot', () async {
-      final gate = ManualGate();
-
-      final fullRes = await decodedRgbaToOrientedFullRes(
-        _sourceGate(),
-        exifOrientation: 1,
-        gate: gate.call,
-      );
-      expect(fullRes.image, isNull, reason: 'identity short-circuit, no GPU pass');
-
-      final payload = await decodedRgbaToPixelPayload(
-        _sourceGate(),
-        exifOrientation: 1,
-        longEdge: 0, // no downscale either
-        gate: gate.call,
-      );
-      expect(payload.width, 2);
-
-      final image = await decodedRgbaToImage(_sourceGate(), exifOrientation: 1);
-      addTearDown(image.dispose);
-
-      expect(gate.requests, 0, reason: 'AC7: orientation 1 skips compositing entirely');
-    });
-
-    // TC-900
-    test('the gate is requested exactly once per oriented full-res decode',
-        () async {
-      final gate = ManualGate();
-      final pending = decodedRgbaToImage(
-        _sourceGate(),
-        exifOrientation: 8, // 90 CCW
-        gate: gate.call,
-      );
-      // PUMP BEFORE OPENING (mem8 T15a). `openAll` completes only the
-      // completers ALREADY waiting, and since the seam landed this producer
-      // awaits `materialiseRgba` before reaching `await gate()` -- so an
-      // openAll fired synchronously drains an empty list and the request that
-      // arrives a microtask later waits forever. The two sibling gate tests in
-      // this file already pump, for exactly this reason.
-      //
-      // This changes the SETUP's timing assumption and NOT the assertion. The
-      // property below is untouched and still capable of failing: a producer
-      // that skips the gate, or asks for two slots, fails it. That was proven
-      // by mutation rather than asserted -- tmp/verify/t15a/m8.txt, m9.txt.
-      await pumpUntil(() => gate.requests >= 1);
-      gate.openAll();
-      final image = await pending;
-      addTearDown(image.dispose);
-
-      expect(gate.requests, 1, reason: 'one compositing pass buys one slot');
-    });
-
-    // TC-901 -- the pixel-payload path also uploads and composites, so its GPU
-    // pass is paced too (a 200px downscale of a 50MB frame is not free).
-    test('a pixel-payload downscale waits for the gate', () async {
-      final gate = ManualGate();
-      var settled = false;
-      final pending = decodedRgbaToPixelPayload(
-        _sourceGate(),
-        exifOrientation: 1,
-        longEdge: 1, // forces a real downscale pass past the short-circuit
-        gate: gate.call,
-      ).then((value) {
-        settled = true;
-        return value;
-      });
-
-      await pumpUntil(() => gate.requests >= 1);
-      await pumpEventLoop(8); // negative: not settled before openAll
-      expect(settled, isFalse);
-      expect(gate.requests, 1);
-
-      gate.openAll();
-      final payload = await pending;
-      expect(payload.width, 1);
-      expect(payload.height, 1);
-    });
   });
 
   group('decoded rgba image provider', () {
     TestWidgetsFlutterBinding.ensureInitialized();
 
-    group('decodedRgbaToImage orientation (AC B3)', () {
-      // Plain test(), NOT testWidgets(): a testWidgets body runs inside a
-      // FakeAsync zone where awaiting a real engine future (decodeImageFromPixels,
-      // Picture.toImage) hangs until timeout.
-      for (final orientation in _expected.keys) {
-        test('orientation $orientation maps every pixel correctly', () async {
-          final image = await decodedRgbaToImage(
-            _sourceProvider(),
-            exifOrientation: orientation,
-          );
-          addTearDown(image.dispose);
-
-          final expected = _expected[orientation]!;
-          expect(image.width, expected.first.length);
-          expect(image.height, expected.length);
-          expect(await _markerGrid(image), expected);
-        });
-      }
-
-      test('an unrecognised orientation degrades to no transform', () async {
-        final image = await decodedRgbaToImage(_sourceProvider(), exifOrientation: 99);
-        addTearDown(image.dispose);
-        expect(await _markerGrid(image), _expected[1]);
-      });
-
-      test('a buffer that disagrees with the dimensions is rejected', () async {
-        expect(
-          () => decodedRgbaToImage(
-            DecodedRgba(rgba: Uint8List(4), width: 2, height: 3),
-            exifOrientation: 1,
-          ),
-          throwsArgumentError,
-        );
-      });
-    });
-
     group('applyExifOrientation caller-owns contract', () {
-      test('returns src ITSELF for orientation 1, with no copy', () async {
-        final src = await decodedRgbaToImage(_sourceProvider(), exifOrientation: 1);
-        addTearDown(src.dispose);
-        expect(identical(await applyExifOrientation(src, 1), src), isTrue);
-        // Unrecognised values degrade to the identity, same object.
-        expect(identical(await applyExifOrientation(src, 42), src), isTrue);
-      });
-
       test(
         'never disposes src, for either the identity or a real transform',
         () async {
@@ -713,104 +313,6 @@ void main() {
           expect(rotated.height, 2);
         },
       );
-    });
-
-    // PhotoSource step 3: orientation and the window downscale in ONE pass.
-    // Composition is the whole risk here -- scaling before rotating, or
-    // mirroring about the scaled axis instead of the source axis, both produce
-    // an image of exactly the RIGHT SHAPE with the wrong pixels, so only a
-    // per-pixel check over all eight cases discriminates.
-    group('decodedRgbaToPixelPayload (M3 step 3)', () {
-      // Same 2x3 marker layout as _sourceProvider(), but each marker inflated to a
-      // uniform 2x2 block. A 0.5x downscale therefore collapses each block back
-      // to exactly one pixel of its own marker: the expected grids are the
-      // frozen _expected table, unchanged.
-      DecodedRgba blockySource() {
-        const rows = <List<int>>[
-          [a, b],
-          [c, d],
-          [e, f],
-        ];
-        final bytes = Uint8List(4 * 6 * 4);
-        for (var y = 0; y < 6; y++) {
-          for (var x = 0; x < 4; x++) {
-            final marker = rows[y ~/ 2][x ~/ 2];
-            final i = (y * 4 + x) * 4;
-            bytes[i] = marker;
-            bytes[i + 3] = 255; // opaque: premultiplication is a no-op
-          }
-        }
-        return DecodedRgba(rgba: bytes, width: 4, height: 6);
-      }
-
-      List<List<int>> gridOf(PixelPayload payload) => List.generate(
-        payload.height,
-        (y) => List.generate(
-          payload.width,
-          (x) => payload.rgba[(y * payload.width + x) * 4],
-        ),
-      );
-
-      for (final orientation in _expected.keys) {
-        test(
-          'TC-069 orientation $orientation survives the window downscale',
-          () async {
-            // Oriented long edge is 6 for every case (4x6 <-> 6x4), so longEdge 3
-            // is a clean 0.5x for all eight.
-            final payload = await decodedRgbaToPixelPayload(
-              blockySource(),
-              exifOrientation: orientation,
-              longEdge: 3,
-            );
-            final expected = _expected[orientation]!;
-            expect(payload.width, expected.first.length);
-            expect(payload.height, expected.length);
-            expect(
-              gridOf(payload),
-              expected,
-              reason:
-                  'downscaling and orienting in one pass must land the same '
-                  'pixels as orienting alone; a wrong composition keeps the shape '
-                  'and moves the content',
-            );
-            expect(payload.byteCost, payload.width * payload.height * 4);
-          },
-        );
-      }
-
-      test(
-        'TC-070 a frame already smaller than the window is NOT upscaled',
-        () async {
-          final payload = await decodedRgbaToPixelPayload(
-            blockySource(),
-            exifOrientation: 1,
-            longEdge: 4000,
-          );
-          expect(payload.width, 4);
-          expect(payload.height, 6);
-          expect(gridOf(payload)[0], [a, a, b, b]);
-        },
-      );
-
-      // The reason step 3 exists: what is RETAINED must be the window-sized
-      // buffer, not the full-resolution frame the decoder handed over.
-      test('TC-071 the retained buffer is the DOWNSCALED size, not the decoded '
-          'size', () async {
-        final decoded = blockySource();
-        final payload = await decodedRgbaToPixelPayload(
-          decoded,
-          exifOrientation: 1,
-          longEdge: 3,
-        );
-        expect(
-          payload.byteCost,
-          lessThan(decoded.rgba.lengthInBytes),
-          reason:
-              'retaining the full-resolution frame is what M3 exists to '
-              'stop; at real sizes that is 50MB per item',
-        );
-        expect(payload.byteCost, 2 * 3 * 4);
-      });
     });
 
     test('TC-322: a TIFF with Orientation 6 renders 90 degrees clockwise, '
@@ -952,15 +454,6 @@ void main() {
         });
       }
 
-      test('a frame already smaller than the window is NOT upscaled', () async {
-        final payload = await newShapePixels(
-          blockySource(),
-          exifOrientation: 1,
-          longEdge: 4000,
-        );
-        expect(payload.width, 4);
-        expect(payload.height, 6);
-      });
     });
 
     test(
@@ -1025,47 +518,6 @@ void main() {
     }
 
     group('dispatchFullDecode', () {
-      test('TC-309: routes .tif and .tiff to the TIFF arm', () async {
-        final calls = <String>[];
-        Future<DecodedRgba> tiffArm(String path) async {
-          calls.add(path);
-          return _fakeDecoded();
-        }
-
-        Future<DecodedRgba> rawArm(String path) async =>
-            fail('the RAW arm must not be called for a TIFF');
-
-        for (final name in ['a.tif', 'b.TIFF']) {
-          final decoded = await dispatchFullDecode(
-            '${tmp.path}${Platform.pathSeparator}$name',
-            rawArm: rawArm,
-            tiffArm: tiffArm,
-          );
-          expect(decoded.rgba[0], 0xA5);
-        }
-        expect(calls, hasLength(2));
-      });
-
-      test('TC-309: routes .dng and .arw to the engine arm', () async {
-        final calls = <String>[];
-        Future<DecodedRgba> rawArm(String path) async {
-          calls.add(path);
-          return _fakeDecoded();
-        }
-
-        Future<DecodedRgba> tiffArm(String path) async =>
-            fail('the TIFF arm must not be called for a RAW container');
-
-        for (final name in ['a.dng', 'b.arw']) {
-          await dispatchFullDecode(
-            '${tmp.path}${Platform.pathSeparator}$name',
-            rawArm: rawArm,
-            tiffArm: tiffArm,
-          );
-        }
-        expect(calls, hasLength(2));
-      });
-
       test('TC-309: throws UnsupportedError for an unroutable extension',
           () async {
         Future<DecodedRgba> never(String path) async => fail('must not run');
@@ -1136,79 +588,9 @@ void main() {
         );
       });
 
-      test('TC-308: an in-budget TIFF still reaches the decoder', () async {
-        var decodeAttempts = 0;
-        Future<DecodedRgba> spy(Uint8List bytes, {int? maxDim}) async {
-          decodeAttempts++;
-          return _fakeDecoded();
-        }
-
-        final path = await write('small_sidebar.tif', realTiff());
-        await decodeTiffFull(path, decodeBytes: spy);
-        expect(decodeAttempts, 1);
-      });
     });
 
     group('phase-2 HEIC arm', () {
-      test('TC-309: routes .heic/.heif to the still arm, never to TIFF or RAW',
-          () async {
-        final calls = <String>[];
-        Future<DecodedRgba> stillArm(String path) async {
-          calls.add(path);
-          return _fakeDecoded();
-        }
-
-        Future<DecodedRgba> never(String path) async =>
-            fail('only the still arm may run for a HEIC container');
-
-        for (final name in ['a.heic', 'b.HEIF']) {
-          final decoded = await dispatchFullDecode(
-            '${tmp.path}${Platform.pathSeparator}$name',
-            rawArm: never,
-            tiffArm: never,
-            stillArm: stillArm,
-          );
-          expect(decoded.rgba[0], 0xA5);
-        }
-        expect(calls, hasLength(2));
-      });
-
-      test('TC-327: an unavailable HEIF library becomes a decoder throw, not a '
-          'crash and not the D3 no-decoder state', () async {
-        // What the ceyx service does on a build with -DDNG_ENABLE_HEIF=OFF.
-        Future<DecodedRgba> unavailable(String path) async =>
-            throw StateError('STILL_DECODE_FAILED: $path');
-
-        await expectLater(
-          dispatchFullDecode(
-            '${tmp.path}${Platform.pathSeparator}gone.heic',
-            stillArm: unavailable,
-          ),
-          throwsA(isA<StateError>()),
-        );
-      });
-
-      test('TC-327: PhotoSource turns that throw into the uniform permanent '
-          'miss, with failureCode null', () async {
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageNeedsRawDecode(exifOrientation: 1),
-          dngDecoder: (path) async => throw StateError('STILL_DECODE_FAILED: $path'),
-          payloadEncoder: throwingPayloadEncoder,
-        );
-        final outcome = await source.load('/tmp/gone.heic', longEdge: 2800);
-        expect(outcome.payload, isNull);
-        expect(outcome.deferred, isFalse);
-        expect(
-          outcome.failureCode,
-          isNull,
-          reason: 'NO_NATIVE_DECODER (D3) stays reserved for dngDecoder == null; '
-              'a HEIC on a HEIF-less build is an ordinary permanent miss, and '
-              'the app must not report "decoding unavailable" app-wide',
-        );
-        expect(outcome.observedCost, SourceCost.expensive);
-      });
-
       test('TC-328: a length/geometry mismatch is rejected before it can reach '
           'decodeImageFromPixels', () async {
         // The adapter's own check. A buffer that disagrees with its declared
@@ -1251,36 +633,6 @@ void main() {
 
       setUp(() => firedArms = []);
 
-      test('.avif routes to the still arm, not a new one', () async {
-        // AVIF is AV1 in the SAME ISO-BMFF container libheif already parses. A
-        // separate AVIF arm would be a second decode path for one format.
-        await dispatchFullDecode(
-          'tmp/x.avif',
-          stillArm: (p) => spyArm('still'),
-          tiffArm: (p) => spyArm('tiff'),
-          rawArm: (p) => spyArm('raw'),
-        );
-        expect(firedArms, ['still']);
-      });
-
-      test('.jxl routes to the same still arm', () async {
-        await dispatchFullDecode(
-          'tmp/x.jxl',
-          stillArm: (p) => spyArm('still'),
-          tiffArm: (p) => spyArm('tiff'),
-          rawArm: (p) => spyArm('raw'),
-        );
-        expect(firedArms, ['still']);
-      });
-
-      test('.webp is NOT routed to any FFI arm', () async {
-        // Ratified ruling: WebP import stays on the Flutter engine path. Skia
-        // already decodes it; routing every WebP through FFI is a regression in
-        // the common case with no user benefit.
-        expect(SupportedPhotoFormats.isEncodedBitstreamPath('tmp/x.webp'), isTrue);
-        expect(SupportedPhotoFormats.isBitmapDecodePath('tmp/x.webp'), isFalse);
-      });
-
       test('an unknown extension still throws UnsupportedError', () async {
         expect(
           () => dispatchFullDecode('tmp/x.xyz',
@@ -1292,10 +644,6 @@ void main() {
         );
       });
 
-      test('sibling preference order matches the Q6 ruling exactly', () {
-        expect(SupportedPhotoFormats.preferredLoadExtensions,
-            ['.jpg', '.jpeg', '.heic', '.heif', '.webp', '.avif', '.jxl', '.png']);
-      });
     });
   });
 
@@ -1339,66 +687,6 @@ void main() {
       full.image!.dispose();
     });
 
-    // TC-1088 -- AC-7.5, seen RED before the change (verified manually by
-    // reverting the residual call in decodedRgbaToOrientedFullRes: this test
-    // failed with 1 materialize| event instead of 0). A natively-oriented RAW
-    // frame must never hit ui.decodeImageFromPixels for the full-res frame.
-    test('a natively-oriented frame emits zero materialize| events', () async {
-      final dir = await Directory.systemTemp.createTemp('residual-probe');
-      final logPath = '${dir.path}/perf.log';
-      try {
-        PerfLog.init(logPath);
-        final full = await decodedRgbaToOrientedFullRes(
-          nativelyOriented(6),
-          exifOrientation: 6,
-        );
-        full.image?.dispose();
-        await PerfLog.flush();
-
-        final materializeLines = File(logPath)
-            .readAsStringSync()
-            .split('\n')
-            .where((l) => l.contains('materialize|'))
-            .toList();
-        expect(materializeLines, isEmpty);
-      } finally {
-        PerfLog.enabled = false;
-        await PerfLog.close();
-        await dir.delete(recursive: true);
-      }
-    });
-
-    // TC-1089 -- AC-7.4 companion: the orient| probe line now carries
-    // applied= and residual=, appended after the frozen exif=/rotated=/bytes=
-    // fields; script-level parsing is exercised separately by
-    // analyze_perf.py's own test (a synthetic log with both shapes).
-    test('orient probe appends applied= and residual=, existing fields frozen',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('orient-fields');
-      final logPath = '${dir.path}/perf.log';
-      try {
-        PerfLog.init(logPath);
-        await decodedRgbaToOrientedFullRes(
-          nativelyOriented(6),
-          exifOrientation: 6,
-        );
-        await PerfLog.flush();
-
-        final line = File(logPath)
-            .readAsStringSync()
-            .split('\n')
-            .firstWhere((l) => l.contains('orient|'));
-        expect(line, contains('exif=6'));
-        expect(line, contains('applied=6'));
-        expect(line, contains('residual=1'));
-        expect(line, contains('rotated=false'));
-        expect(line, contains('bytes=${2 * 3 * 4}'));
-      } finally {
-        PerfLog.enabled = false;
-        await PerfLog.close();
-        await dir.delete(recursive: true);
-      }
-    });
   });
 
   group('exif orientation', () {

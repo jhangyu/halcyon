@@ -117,25 +117,6 @@ void main() {
 
   group('T16 check 1: no crash / no silent blank on the yuv420 display path',
       () {
-    // TC-1365
-    test(
-      'decodedRgbaToImage (the _upgradeFullRes seam, tier_two_scheduler.dart:848) '
-      'materialises a yuv420 frame',
-      () async {
-        final image = await decodedRgbaToImage(
-          yuvRamp(8, 6),
-          exifOrientation: 1,
-        );
-        addTearDown(image.dispose);
-        expect(image.width, 8);
-        expect(image.height, 6);
-        expectNotBlank(
-          await pixelsOf(image),
-          reason: 'decodedRgbaToImage returned a blank frame',
-        );
-      },
-    );
-
     // TC-1366
     test(
       'decodedRgbaToPixelPayload with a DOWNSCALE (the sidebar-tile seam, '

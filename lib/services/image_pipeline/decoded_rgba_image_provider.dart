@@ -534,8 +534,7 @@ typedef OrientedFullRes = ({
 ///
 /// The format test lives HERE, in the file that already owns format knowledge,
 /// rather than in `photo_source.dart` where it is consumed. That keeps the
-/// encode-arm dispatch from making a fourth `lib/` file format-aware, which
-/// `yuv420_flip_probes_test.dart`'s roster exists to prevent; the caller asks a
+/// encode-arm dispatch from making a fourth `lib/` file format-aware; the caller asks a
 /// question about capability and never names a pixel layout.
 ///
 /// Requires a native address because the planar entry takes a pointer: a

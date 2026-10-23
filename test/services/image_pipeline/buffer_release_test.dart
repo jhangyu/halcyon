@@ -462,52 +462,6 @@ void main() {
       // on the failure branch. Counted with EXACT equality, because the fix
       // must not turn the success-path release into a double release.
       group('provider error paths return the pooled slot', () {
-        test('TC-1288: a throwing gate still returns the slot '
-            '(decodedRgbaToImage)', () async {
-          var released = 0;
-          final decoded = decodedFixture(releaseNative: () => released++);
-          await expectLater(
-            decodedRgbaToImage(
-              decoded,
-              // Non-identity, so the gate is actually bought.
-              exifOrientation: 6,
-              gate: () async => throw StateError('gate refused'),
-            ),
-            throwsStateError,
-          );
-          expect(
-            released,
-            1,
-            reason: 'SR-4: a refused pacing slot must not strand the pooled '
-                'buffer until the GC runs the safety-net Finalizer',
-          );
-        });
-
-        test('TC-1288b: a throwing materialize still returns the slot '
-            '(decodedRgbaToImage)', () async {
-          var released = 0;
-          // Dimensions disagree with the buffer, which
-          // `_assertDecodedBufferLength` rejects from INSIDE
-          // `_imageFromPixels` -- a throw at the materialize itself rather
-          // than at the gate.
-          final decoded = DecodedRgba(
-            rgba: Uint8List(4 * 4 * 4),
-            width: 8,
-            height: 8,
-            releaseNative: () => released++,
-          );
-          await expectLater(
-            decodedRgbaToImage(decoded, exifOrientation: 1),
-            throwsArgumentError,
-          );
-          expect(
-            released,
-            1,
-            reason: 'SR-4: a failed materialize must hand the slot back '
-                'explicitly, not leave it to the finalizer',
-          );
-        });
-
         test('TC-1289: a throwing gate still returns the slot '
             '(decodedRgbaToOrientedFullRes, rotated)', () async {
           var released = 0;

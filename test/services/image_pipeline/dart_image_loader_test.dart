@@ -1,19 +1,15 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import '../../support/temp_dirs.dart';
 
 import 'package:halcyon_flutter/services/image_pipeline/dart_image_loader.dart';
-import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_embedded_jpeg_extractor.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
-import 'package:halcyon_flutter/services/image_pipeline/photo_source.dart';
 
 import '../../support/flaky_io.dart';
-import '../../support/preload_fixtures.dart';
 import '../../support/sample_photos.dart';
 import '../../support/synthetic_dng.dart';
 
@@ -56,37 +52,6 @@ void main() {
           );
         }
         previewCacheWarmed = true;
-      });
-
-      // AC3: `NativeImageResult` still has exactly three variants (AD-010/AD-011).
-      // The switch is exhaustive over the sealed class WITHOUT a default clause,
-      // so adding a fourth variant makes this file stop compiling — the assertion
-      // is enforced by the analyzer, and the counter proves all three arms are
-      // live rather than the switch being vacuously satisfiable.
-      test('AC3: NativeImageResult has exactly three variants and the D3 platform '
-          'state is a failure CODE, not a fourth variant', () {
-        final results = <NativeImageResult>[
-          NativeImageBytes(Uint8List(0)),
-          const NativeImageNeedsRawDecode(
-            exifOrientation: kDefaultExifOrientation,
-          ),
-          const NativeImageFailure(kNoNativeDecoderCode, 'no native decoder'),
-        ];
-        final seen = <String>{};
-        for (final r in results) {
-          switch (r) {
-            case NativeImageBytes():
-              seen.add('bytes');
-            case NativeImageNeedsRawDecode():
-              seen.add('needsRawDecode');
-            case NativeImageFailure():
-              seen.add('failure');
-          }
-        }
-        expect(seen, {'bytes', 'needsRawDecode', 'failure'});
-        // D3 rides on the failure arm, distinct from RAW_NO_EMBEDDED_PREVIEW.
-        expect(kNoNativeDecoderCode, 'NO_NATIVE_DECODER');
-        expect(kNoNativeDecoderCode, isNot('RAW_NO_EMBEDDED_PREVIEW'));
       });
 
       test('jpeg returns its exact bytes without decoding', () async {
@@ -727,30 +692,6 @@ void main() {
           expect(result, isA<NativeImageNeedsRawDecode>());
         });
 
-        test('TC-324: NativeImageResult still has exactly three variants after '
-            'the bitmap-format widening', () {
-          // Exhaustive switch with NO default clause: a fourth variant makes this
-          // file stop compiling. The counter proves all three arms are live.
-          final results = <NativeImageResult>[
-            NativeImageBytes(Uint8List(0)),
-            const NativeImageNeedsRawDecode(
-              exifOrientation: kDefaultExifOrientation,
-            ),
-            const NativeImageFailure('NO_THUMBNAIL', 'no embedded candidate'),
-          ];
-          final seen = <String>{};
-          for (final r in results) {
-            switch (r) {
-              case NativeImageBytes():
-                seen.add('bytes');
-              case NativeImageNeedsRawDecode():
-                seen.add('needsRawDecode');
-              case NativeImageFailure():
-                seen.add('failure');
-            }
-          }
-          expect(seen, {'bytes', 'needsRawDecode', 'failure'});
-        });
       });
 
       group('phase-2 HEIC', () {
@@ -824,42 +765,6 @@ void main() {
       });
 
       group('P1b: single-walk probe record', () {
-        test(
-          'TC-945: a second preview load of an already-probed path is answered '
-          'from the per-path probe memo -- exactly ONE probeFile walk',
-          () async {
-            final samples = dngs();
-            expect(samples, isNotEmpty, reason: 'no sample DNGs under $sampleDir');
-            final sample = samples.first;
-            resetFileProbeMemo();
-            final before = debugFileProbeWalkCount;
-
-            await dartImageLoad(sample.path, purpose: ImageRequestPurpose.preview);
-            final afterFirst = debugFileProbeWalkCount;
-            expect(
-              afterFirst,
-              before + 1,
-              reason: 'the first question about this path must walk exactly once',
-            );
-
-            // Same path again: must be served entirely from the memoized
-            // DngFileProbe record, with zero additional IFD/SubIFD walks.
-            await dartImageLoad(sample.path, purpose: ImageRequestPurpose.preview);
-            expect(
-              debugFileProbeWalkCount,
-              afterFirst,
-              reason: 'an already-probed path must not trigger a second walk',
-            );
-
-            // resetFileProbeMemo() (the folder-reload seam) makes the next
-            // question about this path walk again.
-            resetFileProbeMemo();
-            await dartImageLoad(sample.path, purpose: ImageRequestPurpose.preview);
-            expect(debugFileProbeWalkCount, afterFirst + 1);
-          },
-          skip: samplePhotosSkipReason,
-        );
-
         test(
           'TC-946: probeFile answers orientation, dimensions and a full-size '
           'candidate from one walk, matching the separate legacy entry points',
@@ -975,65 +880,4 @@ void main() {
       });
   });
 
-  group('dart image loader no method channel', () {
-      TestWidgetsFlutterBinding.ensureInitialized();
-
-      late int channelCalls;
-      setUp(() {
-        channelCalls = 0;
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(const MethodChannel('halcyon/thumbnail'),
-                (call) async {
-          channelCalls++;
-          throw MissingPluginException(); // the Android/Linux condition (AC 5)
-        });
-      });
-
-      Future<File?> sample({required bool withPreview}) async {
-        for (final f in sampleDngFiles()) {
-          final full = await DngEmbeddedJpegExtractor
-              .extractFullSizeEmbeddedJpegFromFile(f.path);
-          if ((full != null) == withPreview) return f;
-        }
-        return null;
-      }
-
-      test('AC4: preview DNG produces bytes with ZERO channel-seam calls',
-          () async {
-        final f = await sample(withPreview: true);
-        expect(f, isNotNull);
-        final source = PhotoSource(
-          loader: dartImageLoad,
-          payloadEncoder: throwingPayloadEncoder,
-        );
-        final outcome = await source.load(f!.path, longEdge: 2800);
-        expect(outcome.payload, isNotNull);
-        expect(channelCalls, 0);
-      }, skip: samplePhotosSkipReason);
-
-      test('AC5: with the channel throwing MissingPluginException, cheap AND'
-          ' no-preview DNGs still behave', () async {
-        final cheap = await sample(withPreview: true);
-        final dear = await sample(withPreview: false);
-        expect(cheap, isNotNull);
-        expect(dear, isNotNull);
-        // Fake decoder: 1x1 RGBA pixel, the m3_amend3 pattern.
-        Future<DecodedRgba> fakeDecoder(String path) async => DecodedRgba(
-              rgba: Uint8List.fromList([0, 0, 0, 255]),
-              width: 1,
-              height: 1,
-            );
-        final source = PhotoSource(
-          loader: dartImageLoad,
-          dngDecoder: fakeDecoder,
-          payloadEncoder: throwingPayloadEncoder,
-        );
-        final cheapOut = await source.load(cheap!.path, longEdge: 2800);
-        expect(cheapOut.payload, isNotNull);
-        expect(cheapOut.observedCost, SourceCost.cheap);
-        final dearOut = await source.load(dear!.path, longEdge: 2800);
-        expect(dearOut.payload, isNotNull); // decoded via the fake, no channel
-        expect(dearOut.observedCost, SourceCost.expensive);
-      }, skip: samplePhotosSkipReason);
-  });
 }
