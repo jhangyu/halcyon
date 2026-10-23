@@ -215,6 +215,20 @@ List<int>? halcyonDecodeWidthRecommendations() {
   return CeyxDecodePool.shared.nativeRecommendations;
 }
 
+/// Test seam for [halcyonMemoryLimitedDecodeWidth].
+@visibleForTesting
+int? Function()? debugMemoryLimitedDecodeWidthOverride;
+
+/// Decodes that actually run at once for a default-size frame: the user's lane
+/// width limited by free GPU memory (further decodes queue). Null until a
+/// decode worker has reported. DISPLAY ONLY — the user's setting is never
+/// clamped by it.
+int? halcyonMemoryLimitedDecodeWidth() {
+  final override = debugMemoryLimitedDecodeWidthOverride;
+  if (override != null) return override();
+  return CeyxDecodePool.shared.nativeMemoryLimitedSlots;
+}
+
 /// R4 item 1: this same assignment now ALSO configures the ceyx native slot
 /// cap. `CeyxDecodePool.width` broadcasts the value to its workers, which call
 /// the native configure entry in this same process against the process-global

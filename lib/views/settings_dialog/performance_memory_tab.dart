@@ -69,7 +69,8 @@ class PerformanceMemoryTab extends StatelessWidget {
                 settingsRowLabel(t, 'Concurrent RAW decodes'),
                 settingsCaption(
                   t,
-                  '${state.decodeLaneWidth} of ${state.maxDecodeLaneWidth} max',
+                  '${state.decodeLaneWidth} of ${state.maxDecodeLaneWidth} max'
+                  '${_effectiveSuffix(state)}',
                 ),
                 settingsSlider(
                   key: const Key('decodeLaneWidthSlider'),
@@ -91,6 +92,13 @@ class PerformanceMemoryTab extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// " · effective N": decodes that run at once after GPU memory limits (the
+  /// rest queue). Display only — the setting is never clamped.
+  String _effectiveSuffix(AppState state) {
+    final effective = state.memoryLimitedDecodeWidth;
+    return effective == null ? '' : ' · effective $effective';
   }
 
   /// R4 item 1 / ruling r-6: this machine's RECOMMENDED decode widths for three

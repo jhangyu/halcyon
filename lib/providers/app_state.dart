@@ -17,7 +17,7 @@ import '../services/image_pipeline/dng_decode_contract.dart';
 // R4 item 1: the advisory decode-width recommendations the settings dialog
 // displays. Read-only accessor; it carries no clamping authority.
 import '../services/image_pipeline/dng_decode_service.dart'
-    show halcyonDecodeWidthRecommendations;
+    show halcyonDecodeWidthRecommendations, halcyonMemoryLimitedDecodeWidth;
 import '../services/image_pipeline/idle_publish_scheduler.dart';
 import '../services/rename/exif_metadata_service.dart';
 import '../services/image_pipeline/image_preload_controller.dart';
@@ -485,6 +485,11 @@ class AppState extends ChangeNotifier {
   /// constrained.
   List<int>? get decodeWidthRecommendations =>
       halcyonDecodeWidthRecommendations();
+
+  /// Decodes that actually run at once, after GPU memory limits (null until a
+  /// decode worker has reported). DISPLAY ONLY: [decodeLaneWidth] is never
+  /// clamped by it.
+  int? get memoryLimitedDecodeWidth => halcyonMemoryLimitedDecodeWidth();
 
   int get exportJpegQuality => _settings.exportJpegQuality;
 
