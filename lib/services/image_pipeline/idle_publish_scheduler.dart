@@ -140,7 +140,7 @@ class IdlePublishScheduler {
   /// yet been initialized") when no Flutter binding exists at all -- e.g. a
   /// plain `test()` (not `testWidgets()`) unit test that constructs an
   /// `AppState` and never touches the widget tree. That is a real, reachable
-  /// caller shape (`app_state_test.dart`'s `loadFolder`/selection groups),
+  /// caller shape (a unit test that drives `loadFolder`/selection),
   /// not a caller bug: this class's whole job is to hand out slots without
   /// knowing or caring who is asking, so it degrades structurally instead of
   /// crashing the caller. `_run`'s already-armed [_safeguard] `Timer` (which

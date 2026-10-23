@@ -150,8 +150,7 @@ class PerformanceMemoryTab extends StatelessWidget {
           // plain Row. Round 4's IntrinsicWidth+Wrap swap (9394a9e) was an
           // attempt to fix a perceived checkbox misalignment, but the user
           // reviewed a real build and preferred the original two-column
-          // look; TC-484 (which pinned the round-4 single-line height
-          // guard) is removed accordingly -- see settings_dialog_test.dart.
+          // look.
           Row(
             children: [
               Expanded(

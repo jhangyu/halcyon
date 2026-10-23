@@ -117,7 +117,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **適用平台**: all platforms with the ceyx native library (callers: `lib/perf/perf_driver.dart`,
   `tools/memgate/memgate.py`).
 - **驗證方式**: code review of the two call sites (fix commit `d5bf7ec`).
-- **對應測試名**: no test pins the pointer count (`test/perf/perf_driver_memgate_test.dart` only checks counter printing).
+- **對應測試名**: none — code review of the two call sites.
 - **裁決出處**: Task 6 ruling R4 (2026-10-04), held in the ceyx repo's `INVARIANTS.md` (R4).
 
 ## INV-8 Default decode lane width is 2

@@ -140,9 +140,7 @@ class ImagePreloadController {
     // all.
     //
     // PRODUCTION MUST PASS THIS. `app_state.dart` supplies the real decoder
-    // explicitly, and TC-1230 in
-    // test/providers/app_state_deferred_residency_test.dart fails if that
-    // argument is ever dropped -- otherwise compressed residency would go
+    // explicitly; if that argument were dropped, compressed residency would go
     // silently absent in a shipped binding while every test stayed green.
     DngFullDecoder? Function()? deferredEncodeDecoder,
   }) : _deferredEncodeDecoder = deferredEncodeDecoder,
@@ -366,9 +364,8 @@ class ImagePreloadController {
   /// argument, so the "clamped exactly once, in the lane's setter" property
   /// the pool relied on before P2 is unchanged.
   ///
-  /// There is deliberately NO equality guard: TC-938/TC-966
-  /// (`decode_pool_wiring_test.dart`) pin push-on-EVERY-call as the pool's
-  /// contract -- `pushed.last` after any `setDecodeLaneWidth` must be that
+  /// There is deliberately NO equality guard: push-on-EVERY-call
+  /// is the pool's contract -- `pushed.last` after any `setDecodeLaneWidth` must be that
   /// call's clamped width, which a "skip the redundant push" short-circuit
   /// turns into a stale read (or, on the first call, no element at all).
   /// Suppressing pushes would also be a behaviour change at default widths,

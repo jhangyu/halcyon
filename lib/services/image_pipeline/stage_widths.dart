@@ -19,9 +19,8 @@ class StageWidths {
   /// differently-shaped clamp.
   ///
   /// LOWER BOUND ONLY (lead ruling 2026-09-06). An earlier revision also
-  /// clamped to `kMaxDecodeLaneWidth`, which broke TC-966
-  /// (`decode_pool_wiring_test.dart`): that test pins "clamps exactly once"
-  /// to mean the `< 1` guard alone, and asserts a requested width of 9
+  /// clamped to `kMaxDecodeLaneWidth`, which broke the
+  /// "clamps exactly once" contract, meaning the `< 1` guard alone, and asserts a requested width of 9
   /// reaches the lane as 9. Capping the user's setting is `AppState`'s job,
   /// where the persisted preference is read; duplicating it here would make
   /// the ceiling live in two places and silently narrow the lane below what
