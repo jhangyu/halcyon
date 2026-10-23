@@ -33,6 +33,9 @@ Future<DecodedRgba> stillImageToDecodedRgba({
   required Uint8List rgba,
   required int width,
   required int height,
+  int nativeAddress = 0,
+  Object? nativeKeepAlive,
+  void Function()? releaseNative,
 }) async {
   final expectedLength = width * height * 4;
   if (rgba.length != expectedLength) {
@@ -41,11 +44,20 @@ Future<DecodedRgba> stillImageToDecodedRgba({
       'width*height*4=$expectedLength (width=$width, height=$height)',
     );
   }
-  return DecodedRgba(rgba: rgba, width: width, height: height);
+  return DecodedRgba(
+    rgba: rgba,
+    width: width,
+    height: height,
+    nativeAddress: nativeAddress,
+    nativeKeepAlive: nativeKeepAlive,
+    releaseNative: releaseNative,
+  );
 }
 
 /// [DngFullDecoder]-shaped still arm.
 ///
+/// The pixels live in a native pool slot: [DecodedRgba.releaseNative] returns
+/// it (exactly once, by the pipeline's end-of-consumption release).
 /// `decodeOnWorker` returns null -- never throws -- when this build of the
 /// native library has no still-decode route or the decode itself fails; that
 /// becomes the named [StateError] below, an ordinary decoder throw
@@ -61,6 +73,9 @@ Future<DecodedRgba> decodeStillFull(String path) async {
     rgba: image.rgba,
     width: image.width,
     height: image.height,
+    nativeAddress: image.nativeAddress,
+    nativeKeepAlive: image,
+    releaseNative: image.releaseToPool,
   );
 }
 

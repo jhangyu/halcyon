@@ -26,10 +26,7 @@ const CeyxOutputFormat kHalcyonDecodeOutputFormat = CeyxOutputFormat.yuv420;
 ///   `TransferableTypedData` copy. `image.rgbaData` is therefore a zero-copy
 ///   view over native memory whose lifetime is bound to that typed list by a
 ///   `NativeFinalizer` inside ceyx's pool; the ~97MB never enters the Dart
-///   heap. Nothing here changes: the length check and [DecodedRgba]
-///   construction below are backing-store-agnostic. The LEGACY arm at :57-58
-///   still returns `TransferableTypedData`-materialised bytes — it is the A/B
-///   control and is deliberately left alone;
+///   heap;
 /// * unchanged — the seam's signature and the "any throw ⇒ fall back to the
 ///   old path" contract. Every existing fake decoder in the test suite is
 ///   untouched by this file.
@@ -63,16 +60,9 @@ Future<DecodedRgba> decodeDngFull(String path) async {
     width: image.width,
     height: image.height,
     format: kHalcyonDecodeOutputFormat,
-    // R2b (gc-remediation): `image.nativeAddress` is 0 on the legacy
-    // TransferableTypedData arm (`DngDecoderService().decodeOnWorker`), so
-    // `nativeKeepAlive` is harmless to set unconditionally -- a zero address
-    // makes every downstream pointer-path gate refuse regardless of what
-    // this field holds.
     nativeAddress: image.nativeAddress,
     nativeKeepAlive: image,
-    // WP6 (gc-remediation): end-of-consumption pool return. Safe on BOTH arms
-    // -- `DngImage.releaseToPool` is idempotent and a documented no-op when no
-    // pooled buffer backs this image, which is exactly the legacy arm's case.
+    // End-of-consumption pool return; `DngImage.releaseToPool` is idempotent.
     releaseNative: image.releaseToPool,
   );
 }

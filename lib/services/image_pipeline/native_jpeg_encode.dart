@@ -1,32 +1,54 @@
-import 'dart:ffi' show Finalizable;
+import 'dart:ffi' show Finalizable, Pointer, Uint8, Uint8Pointer;
 import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart' show malloc;
 
 import 'package:ceyx/ceyx.dart' show CeyxEncodeService;
 
-/// Production binding for [PayloadEncoder] (user ruling 2026-08-30, after the
-/// Task 0 STOP gate): pure-Dart `encodeJpegFromRgba` measured 4102ms median at
-/// q80, 8x over the 500ms lane-budget gate. This calls ceyx's native
-/// libjpeg-turbo encoder instead (in-process gate median 89ms). The pure-Dart
-/// encoder is UNCHANGED and remains the sidebar codec's encoder and the
-/// default test/seam binding -- only the controller's default wiring changes.
-Future<Uint8List> encodeJpegNative(
+/// Runs [body] with the address of a native copy of [rgba], freeing the copy
+/// when [body] completes. For callers whose pixels are ALREADY in the Dart heap
+/// (a `package:image` decode, a resized export frame): ceyx's encoders read
+/// native memory in place, so this one copy is the bridge. Pixels that ceyx
+/// decoded never come through here -- they keep their pool address.
+Future<T> withNativeRgbaCopy<T>(
+  Uint8List rgba,
+  Future<T> Function(int rgbaAddress) body,
+) async {
+  final Pointer<Uint8> buffer = malloc.allocate<Uint8>(rgba.length);
+  try {
+    buffer.asTypedList(rgba.length).setAll(0, rgba);
+    return await body(buffer.address);
+  } finally {
+    malloc.free(buffer);
+  }
+}
+
+/// Production binding for [PayloadEncoder]: the byte arm, taken only when the
+/// frame has no native address (pixels decoded into the Dart heap). Encodes
+/// through ceyx's native libjpeg-turbo encoder via [withNativeRgbaCopy].
+/// The pure-Dart `encodeJpegFromRgba` (`jpeg_encoder.dart`) stays the
+/// sidebar codec's encoder and the test seam binding.
+Future<Uint8List> encodeJpegFromHeapRgba(
   Uint8List rgba, {
   required int width,
   required int height,
   required int quality,
 }) {
-  return CeyxEncodeService().encodeJpegNative(
+  return withNativeRgbaCopy(
     rgba,
-    width: width,
-    height: height,
-    quality: quality,
+    (address) => CeyxEncodeService().encodeJpegFromNativeRgba(
+      rgbaAddress: address,
+      width: width,
+      height: height,
+      quality: quality,
+    ),
   );
 }
 
 /// Production binding for [PointerPayloadEncoder] (R2b, gc-remediation
 /// 2026-09-06): the WP3/WP3b pointer entry, wired end-to-end so a
 /// native-backed identity-path decode skips the `TransferableTypedData.
-/// fromList` copy [encodeJpegNative] pays. [keepAlive] arrives as `Object?`
+/// fromList` copy [encodeJpegFromHeapRgba] pays. [keepAlive] arrives as `Object?`
 /// (the `PointerPayloadEncoder` typedef, `payload_reencoder.dart`, is
 /// decoder-package-agnostic by design -- E-WP3b); ceyx's entry point wants a
 /// `Finalizable` specifically.

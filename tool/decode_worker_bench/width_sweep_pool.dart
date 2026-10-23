@@ -3,7 +3,7 @@
 // FROZEN as evidence for the completed legacy-path A/B and is deliberately
 // not edited here.
 //
-// width_sweep.dart calls DngDecoderService().decodeOnWorker() directly --
+// width_sweep.dart calls CeyxDecodePool.shared.decode directly --
 // one fresh Isolate spawn plus one fresh dylib load per decode. Its own
 // header claimed that was "the SAME call path the app's DecodeLane bodies
 // use in production"; that claim went stale when the resident decode pool

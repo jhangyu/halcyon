@@ -225,7 +225,7 @@ void main() {
           );
           // Preload via absolute path once; subsequent bare-leaf-name
           // DynamicLibrary.open calls made inside dng_bindings.dart (including
-          // from the decodeOnWorker isolate) then resolve against this
+          // from the the pool decode isolate) then resolve against this
           // already-loaded image (dlopen state is process-wide).
           DynamicLibrary.open(dylibPath);
 

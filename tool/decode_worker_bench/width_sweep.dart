@@ -4,10 +4,10 @@
 // lane width; it cannot -- that script is the cold/warm DngDecoderService
 // gate from spec-tier2-bias-and-persistent-decoder.md §B.5, and it has no
 // concept of a controller or a width. This file replaces it for the width
-// sweep only: it drives `DngDecoderService.decodeOnWorker` directly (same as
+// sweep only: it drives `CeyxDecodePool.shared.decode` directly (same as
 // bench.dart's `throwaway` variant) -- a fresh worker Isolate spawn plus a
 // fresh dylib load per call. `width` concurrent async workers pull from a
-// shared queue and call `decodeOnWorker`, matching how `DecodeLane` admits up
+// shared queue and call the pool decode, matching how `DecodeLane` admits up
 // to `width` task bodies at once.
 //
 // CORRECTED 2026-09-05 (parallel-decode ticket #15): this file's original
@@ -16,7 +16,7 @@
 // true when the resident decode pool landed (commit 0b08152): production now
 // calls `decodeDngFull` (lib/services/image_pipeline/dng_decode_service.dart)
 // which branches into `CeyxDecodePool.shared.decode()`, NOT
-// `DngDecoderService().decodeOnWorker` directly. Nobody updated this comment
+// `DngDecoderService().the pool decode` directly. Nobody updated this comment
 // when that landed, and a stale "drives the production path" claim survived
 // long enough to be picked as ticket #15's AC1 instrument before the
 // discrepancy was found. This file measures the LEGACY per-decode isolate
@@ -36,7 +36,7 @@
 // via spread = c_last - c_first, instead of eyeballed.
 //
 // Instrumentation constraints (see ticket #15 pre-registration addendum):
-//  - No changes to DngDecoderService / decodeOnWorker (the code under test).
+//  - No changes to DngDecoderService / the pool decode (the code under test).
 //  - No I/O inside the timed region: each worker's completion offset is
 //    buffered in memory (`completions`) and everything is printed only
 //    after `sw.stop()`, so printing itself cannot perturb the measured wall
@@ -71,7 +71,7 @@ Future<void> main(List<String> args) async {
     while (next < files.length) {
       final i = next++;
       try {
-        await DngDecoderService().decodeOnWorker(files[i]);
+        (await CeyxDecodePool.shared.decode(files[i])).releaseToPool();
         // Buffer only -- no I/O here, so this cannot perturb the timed batch.
         completions.add(sw.elapsedMilliseconds);
       } catch (e) {

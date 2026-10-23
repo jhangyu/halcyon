@@ -7,8 +7,8 @@ build?** Spec: `docs/logs/2026-08-28/spec-tier2-bias-and-persistent-decoder.md`
 
 Two variants over the same real samples, in one run:
 
-- `throwaway` — a fresh `DngDecoderService()` and `decodeOnWorker(path)` per
-  call. This is exactly what `halcyonDngFullDecoder` does today.
+- `throwaway` — `CeyxDecodePool.shared.decode(path)` per
+  call, released to the pool after each. This is what `halcyonDngFullDecoder` does today.
 - `warm` — one `DngDecoderService()..initialize()` reused for every call via
   the synchronous same-isolate `decode(path)`. The dylib load and the pipeline
   build are paid once for the whole run, which is the state a persistent

@@ -13,6 +13,7 @@ import '../image_pipeline/dart_image_loader.dart';
 import '../image_pipeline/dng_decode_contract.dart';
 import '../image_pipeline/exif_orientation.dart';
 import '../image_pipeline/image_source_types.dart';
+import '../image_pipeline/native_jpeg_encode.dart' show withNativeRgbaCopy;
 
 /// Result of a "Thumbnail Starred" export batch. [failures] entries are
 /// `"<filename>: <error message>"`, mirroring [RecycleOutcome]'s shape in
@@ -168,14 +169,17 @@ Future<Uint8List> _defaultStillEncode(
   required bool lossless,
   Uint8List? exif,
 }) =>
-    CeyxEncodeService().encodeNative(
+    withNativeRgbaCopy(
       rgba,
-      format: format,
-      width: width,
-      height: height,
-      quality: quality,
-      lossless: lossless,
-      exif: exif,
+      (rgbaAddress) => CeyxEncodeService().encodeNative(
+        rgbaAddress: rgbaAddress,
+        format: format,
+        width: width,
+        height: height,
+        quality: quality,
+        lossless: lossless,
+        exif: exif,
+      ),
     );
 
 class PhotoExportService {

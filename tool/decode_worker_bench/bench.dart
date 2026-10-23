@@ -2,7 +2,7 @@
 //
 // Measures the per-decode cost of the two shapes the proposal is about:
 //   variant `throwaway` = today's production shape -- a fresh
-//     DngDecoderService and decodeOnWorker() per call, so every call pays a
+//     DngDecoderService and the pool decode per call, so every call pays a
 //     fresh Isolate.run, a dylib load, and a cold GPU pipeline build.
 //   variant `warm`      = one DngDecoderService()..initialize(), reused for
 //     every call via the synchronous same-isolate decode(), so the dylib load
@@ -51,7 +51,7 @@ Future<void> main(List<String> args) async {
       DngImage image;
       try {
         if (variant == 'throwaway') {
-          image = await DngDecoderService().decodeOnWorker(path);
+          image = await CeyxDecodePool.shared.decode(path)..releaseToPool();
         } else {
           image = shared!.decode(path);
         }

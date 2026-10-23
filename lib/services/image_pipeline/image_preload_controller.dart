@@ -102,7 +102,7 @@ class ImagePreloadController {
     // `AppState.forTesting`, which this file does not own) is unaffected
     // until the composition root chooses to pass one.
     DngOrientingFullDecoder? orientingDngDecoder,
-    PayloadEncoder payloadEncoder = encodeJpegNative,
+    PayloadEncoder payloadEncoder = encodeJpegFromHeapRgba,
     PointerPayloadEncoder? pointerPayloadEncoder = encodeJpegFromNativeRgba,
     // OPTION D. Defaulted like its rgba8 sibling, so production gets the
     // direct planar encode without any call site opting in; a test that wants
