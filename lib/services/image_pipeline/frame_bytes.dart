@@ -2,16 +2,19 @@ import 'dart:math' as math;
 
 import 'retention_policy.dart';
 
-/// One full-resolution **decode-output** frame: 36,360,864 bytes, the cost of
+/// One full-resolution **decode-output** frame: 36,361,216 bytes, the cost of
 /// the MEASURED 6024x4024 extent ([kMeasuredFullFrameExtent]) under the yuv420
-/// decode output T15a flipped to (1.5 B/px).
+/// decode output T15a flipped to (about 1.5 B/px).
 ///
 /// DERIVED, NOT READ WHOLE, and the arithmetic is shown because of that
-/// (P34.2). The extent is the measurement; the byte count is what the FROZEN
-/// CONTRACT's formula says that extent costs:
-///   luma   6024*4024                        = 24,240,576
-///   chroma 2 * (ceil(6024/2)*ceil(4024/2))  = 12,120,288
-///   total                                   = 36,360,864
+/// (P34.2). The extent is the measurement; the byte count is what the
+/// contract's layout says that extent costs (planes start at 256-byte
+/// multiples, align = round up to 256):
+///   luma        6024*4024                          = 24,240,576
+///   Cb offset   align(24,240,576)                  = 24,240,640
+///   chroma      ceil(6024/2)*ceil(4024/2)          =  6,060,144
+///   Cr offset   align(24,240,640 + 6,060,144)      = 30,300,928
+///   total       align(30,300,928 + 6,060,144)      = 36,361,216
 /// and it must equal `ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, w, h)`
 /// — one formula across both repos, never a second open-coded copy. The
 /// `ceil(w/2)` term is load-bearing: an odd-dimension frame sized `(w/2)*(h/2)`
@@ -45,7 +48,7 @@ import 'retention_policy.dart';
 ///
 /// RE-DERIVED by T15b (P34.2, mandatory — the "retain it with stated
 /// reasoning" alternative was withdrawn by ruling).
-const int kNominalFullFrameBytes = 36360864;
+const int kNominalFullFrameBytes = 36361216;
 
 /// The pixel extent behind [kNominalFullFrameBytes], as read off a real decode:
 /// 6024x4024, from `2025-11-12-09-53-37.ARW` — the same file capture_173023
