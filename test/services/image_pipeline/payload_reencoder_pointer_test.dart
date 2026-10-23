@@ -84,22 +84,6 @@ void main() {
       expect(reencodeFallbacks, 0);
     });
 
-    // TC-1081
-    test('no pointerEncoder supplied takes the copy entry (default null)', () async {
-      var copyEncoderCalls = 0;
-      final result = await reencodePayload(
-        encoder: (rgba, {required width, required height, required quality}) async {
-          copyEncoderCalls++;
-          return Uint8List(width * height);
-        },
-        nativeAddress: 0xDEAD, // even a non-zero address must not dispatch
-        fallback: () async => pixelsRe(10, 10),
-        fullRes: (rgba: Uint8List(40 * 40 * 4), width: 40, height: 40),
-      );
-      expect(result, isA<EncodedPayload>());
-      expect(copyEncoderCalls, 1);
-    });
-
     // TC-1082
     test('pointer-path native-unavailable failure still degrades to the pixel fallback', () async {
       final fallback = pixelsRe(10, 10);

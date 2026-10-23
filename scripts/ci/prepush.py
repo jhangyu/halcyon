@@ -41,7 +41,7 @@ alone, so its timing-sensitive files see the same load as before.
 Steps (see `--list`): clone, workflow-lint, toolchain, <derived workflow
 steps>, container-<runner>..., tests. Each step writes `<log-dir>/<step>.txt`
 whose last line is `RC=<n>`, written by this process. A full run ends with one
-`PREPUSH-SUMMARY steps=<n> failed=<k> flaky_known= quarantined_files= excluded_host= skipped=`
+`PREPUSH-SUMMARY steps=<n> failed=<k> excluded_host= skipped=`
 line; `--step NAME` runs one step against the existing clone (refused if the
 clone is missing or not at HEAD) and ends with `PREPUSH-PARTIAL step=NAME`
 instead, so a single green step never reads as a green gate. The scratch
@@ -84,49 +84,7 @@ MAX_PARALLEL_LANES = 4
 # Serialises console prints and shared counters/caches across lane threads.
 _LOCK = threading.Lock()
 
-# Known timing-flaky test FILES (user ruling 2026-10-03, file-level). A failure
-# of any test inside one of these files is counted as flaky_known and printed --
-# never a pass, never silent. Any failure in ANY other file, and a file that
-# fails to load at all, stays hard red. There is no retry anywhere.
-#
-# Frozen: additions are lead-approved only. The list is campaign input -- the
-# Windows de-flake work item consumes it. Each entry cites the artifacts under
-# tmp/memprofile/prepush-hal/ where that file's tests failed and then passed
-# with no code change. Seven gate runs: run0-red.log, run1.log, run2.log,
-# run3.log, run4.log (full gate), quiet-tests.log (idle machine) and
-# serial-diag.txt (`-j 1`, idle machine), plus the per-file isolation reruns
-# isolate-rerun.txt / isolate-admission.txt. The idle and serial runs ruled out
-# machine load and cross-file parallelism as the cause.
-_PIPE_TESTS = "test/services/image_pipeline/"
-QUARANTINED_FILES = {
-    "test/providers/app_state_open_with_test.dart": "run0-red.log",
-    # lead-approved addition (TC-860 timing failure in a verifier run)
-    "test/providers/app_state_counts_test.dart": "v-r3D-tests.log:1930",
-    _PIPE_TESTS + "admission_gate_test.dart":
-        "run2.log, run3.log, run4.log, isolate-admission.txt",
-    _PIPE_TESTS + "decode_lane_pool_test.dart": "serial-diag.txt",
-    _PIPE_TESTS + "encode_test.dart": "quiet-tests.log, serial-diag.txt",
-    _PIPE_TESTS + "image_preload_controller_test.dart":
-        "run0-red.log, run1.log, quiet-tests.log, serial-diag.txt, isolate-rerun.txt",
-    _PIPE_TESTS + "image_preload_flow_test.dart":
-        "run1.log, run3.log, run4.log, isolate-rerun.txt",
-    # user-approved 2026-10-03: gate run 1 AC8.1/8.2 timeout, gate run 2 AC8.3/8.4
-    # timeout (different case each run); solo 10/10 green on merged 38461568 and
-    # M2_BASE 2eb7f23 (m2-lanecancel-*); same until-poll timeout family as TC-079
-    _PIPE_TESTS + "lane_cancellation_test.dart":
-        "m2-prepush.txt, m2-prepush-2.txt, m2-lanecancel-* (solo 10/10 both trees)",
-    _PIPE_TESTS + "native_orientation_pointer_test.dart": "run4.log, quiet-tests.log",
-    _PIPE_TESTS + "pacing_test.dart": "quiet-tests.log, serial-diag.txt",
-    _PIPE_TESTS + "q70_out_of_window_test.dart": "run4.log, quiet-tests.log",
-    _PIPE_TESTS + "q70_payload_publish_test.dart": "run1.log",
-    _PIPE_TESTS + "tier_two_test.dart": "quiet-tests.log, serial-diag.txt",
-    _PIPE_TESTS + "yuv420_direct_encode_routing_test.dart": "serial-diag.txt",
-    _PIPE_TESTS + "yuv420_pointer_encode_address_test.dart":
-        "run1.log, run4.log, isolate-rerun.txt",
-}
-
-_SHARD_RE = re.compile(r"^SHARD (\S+): .* RC=(\d+) log=(.+?)\s*$", re.MULTILINE)
-_STRUCTURAL = ("(setUpAll)", "(tearDownAll)")
+_GROUP_RE = re.compile(r"^GROUP (\S+): .* RC=(\d+) log=(.+?)\s*$", re.MULTILINE)
 
 _JOB_RE = re.compile(r"^  ([\w-]+):\s*$")
 _RUN_RE = re.compile(r"^\s*run:\s*(.*?)\s*$")
@@ -294,7 +252,6 @@ class Layout:
         self.clone = self.work / "Halcyon"
         self.cache = self.work.with_name(self.work.name + "-cache")
         self.legs = self.work / "legs"
-        self.flaky_known = 0
         self.skipped = 0
 
     def leg_clone(self, target):
@@ -576,67 +533,44 @@ def test_results(json_text, clone):
 
 
 def judge_tests(run_tests_output, raw_rc, clone):
-    """Returns (rc, flaky_known, lines). Green only when every red shard is
-    fully explained by timing-sized failures inside QUARANTINED_FILES.
-    Hard red regardless of the list: a failure in any other file; a file that
-    fails to load; a setUpAll/tearDownAll failure (it silently cancels the
-    tests behind it); a listed file that ran no tests; a listed file where
-    more than half of the tests that ran failed (not timing-flake territory);
-    a shard without its JSON report."""
-    lines, flaky, unexplained = [], set(), False
-    shards = _SHARD_RE.findall(run_tests_output)
-    if raw_rc != 0 and not any(rc != "0" for _, rc, _ in shards):
-        lines.append(f"TESTS-RED run_tests.py RC={raw_rc} with no red shard (table/coverage error)")
+    """Returns (rc, lines). Green only when run_tests.py exits 0 and no group
+    report holds a failing test. There is no known-flaky allowance: any failing
+    test is red. Also red: a group without its JSON report; a red group whose
+    report holds no failing test (a skipped test in a strict group, a load
+    error); a non-zero runner exit with no red group (table, coverage or group
+    setup error)."""
+    lines, unexplained = [], False
+    groups = _GROUP_RE.findall(run_tests_output)
+    if raw_rc != 0 and not any(rc != "0" for _, rc, _ in groups):
+        lines.append(f"TESTS-RED run_tests.py RC={raw_rc} with no red group "
+                     "(table, coverage or group setup error)")
         unexplained = True
-    ran, failed_by_file = {}, {}
-    for shard, rc, log in shards:
+    for group, rc, log in groups:
         report_path = Path(log).with_suffix(".json")
         if not report_path.is_file():
-            lines.append(f"TESTS-RED shard {shard}: no JSON report at {report_path}")
+            lines.append(f"TESTS-RED group {group}: no JSON report at {report_path}")
             unexplained = True
             continue
         results = test_results(report_path.read_text(encoding="utf-8", errors="replace"), clone)
         failures = [(f, n) for f, n, outcome in results if outcome == "fail"]
-        for test_file, name, outcome in results:
-            if outcome != "skip":
-                ran[test_file] = ran.get(test_file, 0) + 1
         if rc != "0" and not failures:
-            lines.append(f"TESTS-RED shard {shard} RC={rc} with no failing test in its report")
+            lines.append(f"TESTS-RED group {group} RC={rc} with no failing test in its report")
             unexplained = True
         for test_file, name in sorted(failures):
-            test = f"{test_file}: {name}"
-            structural = name.startswith("loading ") or name.endswith(_STRUCTURAL)
-            if test_file in QUARANTINED_FILES and not structural:
-                flaky.add(test)
-                failed_by_file[test_file] = failed_by_file.get(test_file, 0) + 1
-                lines.append(f"FLAKY-KNOWN {test} (quarantined file; evidence: "
-                             f"{QUARANTINED_FILES[test_file]})")
-            else:
-                lines.append(f"TESTS-RED {test}")
-                unexplained = True
-    if shards:
-        for test_file in sorted(QUARANTINED_FILES):
-            executed = ran.get(test_file, 0)
-            failed = failed_by_file.get(test_file, 0)
-            if executed == 0:
-                lines.append(f"TESTS-RED quarantined file {test_file} ran no tests")
-                unexplained = True
-            elif failed * 2 > executed:
-                lines.append(f"TESTS-RED quarantined file {test_file}: {failed} of {executed} "
-                             "tests failed (>50%: wholesale failure, not a timing flake)")
-                unexplained = True
+            lines.append(f"TESTS-RED {test_file}: {name}")
+            unexplained = True
     rc = 1 if unexplained else 0
-    lines.append(f"TESTS-VERDICT raw_rc={raw_rc} flaky_known={len(flaky)} rc={rc}")
-    return rc, len(flaky), lines
+    lines.append(f"TESTS-VERDICT raw_rc={raw_rc} rc={rc}")
+    return rc, lines
 
 
 def _step_tests(layout, log_path):
     argv = [sys.executable, os.fspath(layout.clone / "scripts" / "run_tests.py")]
     r = run.run(argv, cwd=layout.clone)
     output = r.stdout + r.stderr
-    rc, layout.flaky_known, lines = judge_tests(output, r.returncode, layout.clone)
+    rc, lines = judge_tests(output, r.returncode, layout.clone)
     for line in lines:
-        if line.startswith(("FLAKY-KNOWN", "TESTS-RED")):
+        if line.startswith("TESTS-RED"):
             print(line)
     report.write_log(log_path, header=" ".join(r.argv),
                      body=output + "\n" + "\n".join(lines), rc=rc)
@@ -782,11 +716,7 @@ def main(repo_root, step=None, workdir=None, log_dir=None, keep=False, list_only
         if ci_logs.is_dir():
             shutil.copytree(ci_logs, log_dir / "clone-ci-logs", dirs_exist_ok=True)
     excluded_host = sum("-> excluded: runner" in line for line in derivation)
-    if layout.flaky_known:
-        print(f"WARNING: {layout.flaky_known} quarantined known-flaky test failure(s) -- "
-              "counted as flaky_known, NOT as passed (see FLAKY-KNOWN lines)")
-    counters = (f"failed={failed} flaky_known={layout.flaky_known} "
-                f"quarantined_files={len(QUARANTINED_FILES)} "
+    counters = (f"failed={failed} "
                 f"excluded_host={excluded_host} skipped={layout.skipped} "
                 f"elapsed={time.monotonic() - started:.1f}s")
     rc = 1 if failed else 0

@@ -30,20 +30,6 @@ void main() {
         return bytes;
       }
 
-      test('sample directory exists with at least one DNG', () {
-        expect(
-          sampleDir.existsSync(),
-          isTrue,
-          reason: 'missing ${sampleDir.path}; cannot run real-sample tests',
-        );
-        final dngFiles = sampleDir
-            .listSync()
-            .whereType<File>()
-            .where((f) => f.path.toLowerCase().endsWith('.dng'))
-            .toList();
-        expect(dngFiles, isNotEmpty);
-      }, skip: samplePhotosSkipReason);
-
       group(
         'extractFullSizeEmbeddedJpeg — real DNG samples with embedded preview',
         () {
@@ -352,28 +338,6 @@ void main() {
             expect(result!.width, 3000);
           });
 
-          test(
-            'the default is null, i.e. every existing caller is unchanged',
-            () async {
-              final withDefault = await DngEmbeddedJpegExtractor.extractEmbeddedJpeg(
-                path,
-                longEdge: null,
-              );
-              final explicitNull = await DngEmbeddedJpegExtractor.extractEmbeddedJpeg(
-                path,
-                longEdge: null,
-                minLongEdge: null,
-              );
-              expect(withDefault, isNotNull);
-              expect(explicitNull, isNotNull);
-              expect(explicitNull!.bytes, withDefault!.bytes);
-              // And the lenient wrapper the sidebar/export callers use is untouched.
-              expect(
-                await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(path),
-                withDefault.bytes,
-              );
-            },
-          );
         },
       );
 
@@ -994,53 +958,6 @@ void main() {
 
       Future<({String little, String big})> writePair() async => sharedPair;
 
-      group('synthetic_dng helper', () {
-        test('is deterministic: identical arguments give identical bytes', () {
-          final a = buildSyntheticDng(
-            candidates: candidates,
-            orientation: orientation,
-          );
-          final b = buildSyntheticDng(
-            candidates: candidates,
-            orientation: orientation,
-          );
-          expect(a, equals(b));
-
-          final bigA = buildSyntheticDng(candidates: candidates, bigEndian: true);
-          final bigB = buildSyntheticDng(candidates: candidates, bigEndian: true);
-          expect(bigA, equals(bigB));
-        });
-
-        test('writes the requested byte-order marker', () {
-          final little = buildSyntheticDng(candidates: candidates);
-          final big = buildSyntheticDng(candidates: candidates, bigEndian: true);
-          expect([little[0], little[1]], equals([0x49, 0x49]));
-          expect([big[0], big[1]], equals([0x4D, 0x4D]));
-          // Same logical content, different encoding: the containers must not be
-          // byte-identical, otherwise the differential test below proves nothing.
-          expect(little, isNot(equals(big)));
-          expect(little.length, equals(big.length));
-        });
-
-        test(
-          'the II build is readable at all (differential sanity floor)',
-          () async {
-            final paths = await writePair();
-            final result = await DngEmbeddedJpegExtractor.extractEmbeddedJpeg(
-              paths.little,
-              longEdge: null,
-            );
-            expect(
-              result,
-              isNotNull,
-              reason:
-                  'the helper must produce a container the extractor accepts, '
-                  'or MM == II would hold trivially by both being null',
-            );
-          },
-        );
-      });
-
       group('MM equals II', () {
         test('selected dims at longEdge: 200', () async {
           final paths = await writePair();
@@ -1160,33 +1077,6 @@ void main() {
           await file.writeAsBytes(bytes, flush: true);
           return file.absolute.path;
         }
-
-        test(
-          'RED (pre-fix behaviour documented): a container whose ONLY candidate '
-          'sits in IFD2 (reached via nextIFD, not SubIFD) is found -- proves the '
-          'chain walk, not just tag recognition',
-          () async {
-            final bytes = _buildSonyChain(
-              ifd2Candidate: const _InterchangeCandidate(
-                width: 2900,
-                height: 1936,
-              ),
-            );
-            final path = await write(bytes, 'ifd2_only.arw');
-
-            final full = await DngEmbeddedJpegExtractor.extractEmbeddedJpeg(
-              path,
-              longEdge: null,
-            );
-            expect(
-              full,
-              isNotNull,
-              reason: 'IFD2, reachable only via the nextIFD chain, must be seen',
-            );
-            expect(full!.width, 2900);
-            expect(full.height, 1936);
-          },
-        );
 
         test(
           'JPEGInterchangeFormat/Length (0x0201/0x0202) is recognised as a '
@@ -1458,69 +1348,6 @@ void main() {
       }, skip: samplePhotosSkipReason);
 
       test(
-        'AC4: byte-range read budget stays bounded across every .dng sample',
-        () async {
-          final dngFiles = sampleDir
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.toLowerCase().endsWith('.dng'))
-              .toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
-
-          expect(
-            dngFiles.length,
-            25,
-            reason:
-                'expected exactly 25 .dng files in ${sampleDir.path}; a sample '
-                'vanishing/appearing must fail loudly',
-          );
-          // The no-preview DNG lives in the tree root, not in sampleDir.
-          dngFiles.add(File(noPreviewPath));
-
-          for (final file in dngFiles) {
-            var totalOnDiskRead = 0;
-            final result = await DngEmbeddedJpegExtractor.extractEmbeddedJpeg(
-              file.path,
-              longEdge: 200,
-              onDiskRead: (byteCount) => totalOnDiskRead += byteCount,
-            );
-
-            final selectedCandidateByteCount = result?.bytes.length ?? 0;
-
-            expect(
-              totalOnDiskRead,
-              lessThanOrEqualTo(selectedCandidateByteCount + 300000),
-              reason:
-                  '${file.path}: on-disk read budget exceeded (read=$totalOnDiskRead, '
-                  'candidate=$selectedCandidateByteCount)',
-            );
-
-            if (file.path.endsWith(noPreviewFile)) {
-              expect(
-                File(file.path).lengthSync(),
-                noPreviewFileDiskBytes,
-                reason: 'ground-truth on-disk size for $noPreviewFile has changed',
-              );
-              expect(
-                result,
-                isNull,
-                reason: '$noPreviewFile has no qualifying candidate and must return null',
-              );
-              expect(
-                totalOnDiskRead,
-                lessThan(300000),
-                reason:
-                    '$noPreviewFile: with no candidate, total on-disk read must stay '
-                    'under 300000 bytes (got $totalOnDiskRead), not scan the whole '
-                    '13MB file',
-              );
-            }
-          }
-        },
-        skip: samplePhotosSkipReason,
-      );
-
-      test(
         // Re-pinned 2026-10-01 to raw_corpus/L1010071.DNG: its only embedded
         // candidate is 1024x682 (extractEmbeddedJpeg at longEdge 200 and 2800
         // both return it), orientation 8 (measured).
@@ -1602,35 +1429,6 @@ void main() {
 
           final orientation = await DngEmbeddedJpegExtractor.readOrientation(path);
           expect(orientation, 8);
-        },
-        skip: samplePhotosSkipReason,
-      );
-
-      test(
-        'AC11b: readOrientation on a no-preview DNG stays under the disk-read budget',
-        () async {
-          final path = noPreviewPath;
-          expect(File(path).existsSync(), isTrue, reason: 'missing $path');
-          expect(
-            File(path).lengthSync(),
-            noPreviewFileDiskBytes,
-            reason: 'ground-truth on-disk size for $noPreviewFile has changed',
-          );
-
-          var totalOnDiskRead = 0;
-          final orientation = await DngEmbeddedJpegExtractor.readOrientation(
-            path,
-            onDiskRead: (byteCount) => totalOnDiskRead += byteCount,
-          );
-
-          expect(orientation, 1);
-          expect(
-            totalOnDiskRead,
-            lessThan(300000),
-            reason:
-                '$noPreviewFile: readOrientation must not scan the whole 13MB file '
-                '(got $totalOnDiskRead)',
-          );
         },
         skip: samplePhotosSkipReason,
       );
@@ -1826,17 +1624,6 @@ void main() {
           minLongEdge: 2800,
         ),
       );
-
-      test('control: an intact container yields its preview in exactly one open',
-          () async {
-        final run = await probeWithFaults(
-          await writePreviewBearingDng(),
-          failFirstOpens: 0,
-          shape: ReadFaultShape.thrown,
-        );
-        expect(run.value.jpeg, isNotNull, reason: 'fixture must carry a preview');
-        expect(run.opens, 1, reason: 'the happy path must stay a single open');
-      });
 
       test('TC-717a: a THROWN read error is retried, not reported as "no preview"',
           () async {

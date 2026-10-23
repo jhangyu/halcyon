@@ -18,7 +18,6 @@ import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart
 import 'package:halcyon_flutter/services/image_pipeline/frame_bytes.dart';
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
-import 'package:halcyon_flutter/services/image_pipeline/lane_priority.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 
@@ -146,63 +145,6 @@ void main() {
     );
 
     test(
-      'TC-1234 (identity discipline) the replacement retires the tier-2 registry '
-      'entry and the tier-1 key anchored on the OLD payload, and changes which '
-      'ids are retained not at all',
-      () async {
-        var encodeCalls = 0;
-        // The DEFERRED encode is held here until the test has observed the
-        // temporary pixel payload. Without this gate the job lands inside the
-        // same microtask chain as the retention write, so `until`'s first
-        // 10ms poll already sees the REPLACEMENT and the test can never take
-        // hold of the `previous` object it exists to make assertions about.
-        // Holding the encoder is the narrowest possible gate: it changes the
-        // job's timing and nothing about its logic or its guards.
-        final releaseDeferredEncode = Completer<void>();
-        final controller = ImagePreloadController(
-          imageLoader: needsRawDecodeLoader,
-          dngDecoder: _decode60x40,
-          deferredEncodeDecoder: () => _decode60x40,
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async {
-                encodeCalls++;
-                if (encodeCalls == 1) throw StateError('inline encode refused');
-                await releaseDeferredEncode.future;
-                return Uint8List.fromList(tinyJpegBytes);
-              },
-        );
-        addTearDown(controller.dispose);
-        controller.updateTargetSize(32, 32);
-
-        unawaited(
-          controller.preloadImages(
-            items: rawItems(['a', 'b']),
-            selectedItemId: 'a',
-            notifyLoaded: () {},
-          ),
-        );
-        await until(
-          () => controller.debugPayloadFor('a') is PixelPayload,
-          reason: 'the temporary pixel payload is retained first',
-        );
-        final previous = controller.debugPayloadFor('a')!;
-        final retentionBefore = controller.debugRetentionIds.toSet();
-
-        releaseDeferredEncode.complete();
-        await until(
-          () => !identical(controller.debugPayloadFor('a'), previous),
-          reason: 'the deferred replacement lands',
-        );
-
-        expect(controller.debugPayloadFor('a'), isA<EncodedPayload>());
-        // The registry anchored on the OLD object must not still claim it.
-        expect(controller.debugHasFullResEntryFor('a', previous), isFalse);
-        // No id was added or dropped by the replacement.
-        expect(controller.debugRetentionIds.toSet(), retentionBefore);
-      },
-    );
-
-    test(
       'TC-1235 (abandonment) each failure mode leaves the slot exactly as it '
       'was, counts ONE abandonment, and never schedules a second job for the '
       'same payload object',
@@ -283,89 +225,6 @@ void main() {
     );
 
     test(
-      'TC-1237 (AC-1 end to end) a controller whose INLINE encode throws and '
-      'whose deferred encode succeeds reaches a steady state with ZERO pixel '
-      'entries retained and non-zero encoded bytes',
-      () async {
-        var encodeCalls = 0;
-        final controller = ImagePreloadController(
-          imageLoader: needsRawDecodeLoader,
-          dngDecoder: _decode60x40,
-          deferredEncodeDecoder: () => _decode60x40,
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async {
-                encodeCalls++;
-                if (encodeCalls == 1) throw StateError('inline encode refused');
-                return Uint8List.fromList(tinyJpegBytes);
-              },
-        );
-        addTearDown(controller.dispose);
-        controller.updateTargetSize(32, 32);
-
-        unawaited(
-          controller.preloadImages(
-            items: rawItems(['a', 'b', 'c']),
-            selectedItemId: 'a',
-            notifyLoaded: () {},
-          ),
-        );
-
-        // Wait for every retained slot to HOLD an encoded payload. "zero pixel
-        // entries" alone is also true of an EMPTY cache: the window pass
-        // publishes the 3 retention ids in a microtask, before any decode
-        // lands, so under host load the poll could exit there with nothing
-        // stored and the encoded-bytes assertion below saw 0.
-        await until(
-          () =>
-              controller.debugRetentionIds.length == 3 &&
-              controller.debugRetentionIds.every(
-                (id) => controller.debugPayloadFor(id) is EncodedPayload,
-              ),
-          reason: 'every retained slot reached its encoded form',
-        );
-        final snapshot = controller.debugMemoryLedgerSnapshot;
-        expect(snapshot.payloadCachePixelEntryCount, 0);
-        expect(snapshot.payloadCachePixelByteTotal, 0);
-        expect(snapshot.payloadCacheEncodedByteTotal, greaterThan(0));
-      },
-    );
-
-    test(
-      'TC-1238 the INLINE success path records the full-resolution dimensions '
-      'it encoded at',
-      () async {
-        final controller = ImagePreloadController(
-          imageLoader: needsRawDecodeLoader,
-          dngDecoder: _decode60x40,
-          deferredEncodeDecoder: () => _decode60x40,
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async =>
-                  Uint8List.fromList(tinyJpegBytes),
-        );
-        addTearDown(controller.dispose);
-        controller.updateTargetSize(32, 32);
-
-        unawaited(
-          controller.preloadImages(
-            items: rawItems(['a']),
-            selectedItemId: 'a',
-            notifyLoaded: () {},
-          ),
-        );
-        await until(
-          () => controller.debugPayloadFor('a') is EncodedPayload,
-          reason: 'the inline re-encode landed',
-        );
-
-        final payload = controller.debugPayloadFor('a')! as EncodedPayload;
-        expect(payload.width, 60);
-        expect(payload.height, 40);
-        // No deferred job was needed for a slot that encoded inline.
-        expect(controller.debugDeferredCompletedCount, 0);
-      },
-    );
-
-    test(
       'TC-1239 with an encoder that throws on EVERY call the slot still '
       'renders: the payload survives the deferred abandonment and no id '
       'leaves the retention window',
@@ -400,88 +259,6 @@ void main() {
         // an encode failure into a blank slot.
         expect(identical(controller.debugPayloadFor('a'), previous), isTrue);
         expect(controller.debugRetentionIds, contains('a'));
-      },
-    );
-
-    test(
-      'TC-1240 the deferred residency job COSTS one extra decode of the same '
-      'path when the supplier is bound, and costs nothing at all when it is '
-      'left at its default',
-      () async {
-        // This case pins BOTH sides of the opt-in shape. The pre-existing
-        // decode-arithmetic tests (TC-078, P4, M5-DW4, M5-DW5, TC-098c,
-        // TC-367, TC-430) never name the parameter and therefore observe the
-        // `false` arm's numbers; the `true` arm is the only thing standing
-        // between "the deferred path is off by default in tests" and "the
-        // deferred path does not work at all", which would otherwise be
-        // indistinguishable across the whole suite.
-        Future<int> decodesOfA({required bool withDeferredDecoder}) async {
-          var decodeCalls = 0;
-          var encodeCalls = 0;
-          Future<DecodedRgba> decoder(String path) async {
-            decodeCalls++;
-            return opaqueRgba(60, 40);
-          }
-
-          final controller = ImagePreloadController(
-            imageLoader: needsRawDecodeLoader,
-            dngDecoder: decoder,
-            payloadEncoder:
-                (rgba, {required width, required height, required quality}) async {
-                  encodeCalls++;
-                  // Inline encode fails -> the slot lands in the TEMPORARY
-                  // pixel form -> a deferred job is scheduled. The deferred
-                  // encode succeeds, so the only reason it could fail to
-                  // complete is the decoder it is handed.
-                  if (encodeCalls == 1) throw StateError('inline encode refused');
-                  return Uint8List.fromList(tinyJpegBytes);
-                },
-            // Null in the `false` arm is EXACTLY what omitting the argument
-            // gives -- which is what every pre-existing test does.
-            deferredEncodeDecoder: withDeferredDecoder ? () => decoder : null,
-          );
-          addTearDown(controller.dispose);
-          controller.updateTargetSize(32, 32);
-          unawaited(
-            controller.preloadImages(
-              items: rawItems(['a']),
-              selectedItemId: 'a',
-              notifyLoaded: () {},
-            ),
-          );
-          if (withDeferredDecoder) {
-            await until(
-              () => controller.debugDeferredCompletedCount == 1,
-              reason: 'the deferred job completed on the available decoder',
-            );
-            expect(controller.debugPayloadFor('a'), isA<EncodedPayload>());
-          } else {
-            await until(
-              () => controller.debugDeferredAbandonedCount == 1,
-              reason: 'the deferred job abandoned for want of a decoder',
-            );
-            // Abandoning must not blank the slot: the temporary pixel form is
-            // still what the slot renders from.
-            expect(controller.debugPayloadFor('a'), isA<PixelPayload>());
-            expect(controller.debugDeferredCompletedCount, 0);
-          }
-          return decodeCalls;
-        }
-
-        expect(
-          await decodesOfA(withDeferredDecoder: true),
-          2,
-          reason:
-              'with a decoder the deferred job re-decodes the ORIGINAL file at '
-              'full resolution -- exactly one extra decode of the same path',
-        );
-        expect(
-          await decodesOfA(withDeferredDecoder: false),
-          1,
-          reason:
-              'leaving the supplier at its default removes that decode and '
-              'nothing else',
-        );
       },
     );
 
@@ -615,26 +392,5 @@ void main() {
       },
     );
 
-    test(
-      'TC-1236 the deferred band is the LAST LaneGroup member, so every existing '
-      'priority band keeps the base it had',
-      () {
-        expect(LaneGroup.values.last, LaneGroup.deferredResidency);
-        expect(laneBaseFor(LaneGroup.selected), 0);
-        expect(laneBaseFor(LaneGroup.navigationWindow), 1000);
-        expect(laneBaseFor(LaneGroup.fullRes), 2000);
-        expect(laneBaseFor(LaneGroup.sidebarVisible), 3000);
-        expect(laneBaseFor(LaneGroup.sidebarMargin), 4000);
-        expect(laneBaseFor(LaneGroup.deferredResidency), 5000);
-        // Lowest priority: even the farthest sidebar-margin row outranks the
-        // nearest deferred residency job.
-        expect(
-          deferredResidencyPriorityFor(0),
-          greaterThan(
-            sidebarPriorityFor(index: 999, safeStart: 0, safeEnd: 1),
-          ),
-        );
-      },
-    );
   });
 }

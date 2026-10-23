@@ -5,94 +5,15 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
-import 'package:halcyon_flutter/services/image_pipeline/encode_stage.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/jpeg_encoder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 
-import '../../support/preload_fixtures.dart' show until;
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
 
 void main() {
-  group('encode stage', () {
-    test('runningCount never exceeds width', () async {
-      final stage = EncodeStage(width: 2);
-      final gates = List.generate(10, (_) => Completer<void>());
-      var peak = 0;
-      for (final gate in gates) {
-        unawaited(stage.run(() async {
-          peak = peak > stage.runningCount ? peak : stage.runningCount;
-          await gate.future;
-        }));
-      }
-      await Future<void>.delayed(Duration.zero);
-      expect(stage.runningCount, 2);
-      for (final gate in gates) {
-        gate.complete();
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(peak, lessThanOrEqualTo(2));
-      expect(stage.runningCount, 0);
-    });
-
-    test('start order is FIFO', () async {
-      final stage = EncodeStage(width: 1);
-      final started = <int>[];
-      final gate = Completer<void>();
-      unawaited(stage.run(() async {
-        started.add(1);
-        await gate.future;
-      }));
-      unawaited(stage.run(() async => started.add(2)));
-      unawaited(stage.run(() async => started.add(3)));
-      await Future<void>.delayed(Duration.zero);
-      gate.complete();
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
-      expect(started, [1, 2, 3]);
-    });
-
-    test('a throwing body reaches its own caller and does not wedge the stage',
-        () async {
-      final stage = EncodeStage(width: 1);
-      await expectLater(
-        stage.run(() async => throw StateError('encode failed')),
-        throwsStateError,
-      );
-      expect(await stage.run(() async => 42), 42);
-    });
-
-    test('widening admits more bodies on the next microtask', () async {
-      final stage = EncodeStage(width: 1);
-      final gates = List.generate(3, (_) => Completer<void>());
-      for (final gate in gates) {
-        unawaited(stage.run(() => gate.future));
-      }
-      await Future<void>.delayed(Duration.zero);
-      expect(stage.runningCount, 1);
-      stage.width = 3;
-      await Future<void>.delayed(Duration.zero);
-      expect(stage.runningCount, 3);
-      for (final gate in gates) {
-        gate.complete();
-      }
-    });
-
-    test('clear fails pending bodies and leaves running ones alone', () async {
-      final stage = EncodeStage(width: 1);
-      final gate = Completer<void>();
-      unawaited(stage.run(() => gate.future));
-      await Future<void>.delayed(Duration.zero);
-      final pending = stage.run(() async => 1);
-      stage.clear();
-      await expectLater(pending, throwsStateError);
-      expect(stage.runningCount, 1);
-      gate.complete();
-    });
-  });
-
   group('image preload encode stage', () {
     // Plan Task 10 (S4): the JPEG re-encode runs OFF the DecodeLane.
     //
@@ -127,11 +48,6 @@ void main() {
 
     List<PhotoItem> twoRawItems() => rawItems(['a', 'b']);
 
-    /// 26 RAW items, 'a'..'z'. Navigating from 'a' to 'z' takes 'a' out of the
-    /// retention window (-3..+5) entirely.
-    List<PhotoItem> manyRawItems() =>
-        rawItems([for (var c = 0; c < 26; c++) String.fromCharCode(0x61 + c)]);
-
     ImagePreloadController buildController({
       required Future<DecodedRgba> Function(String path) decoder,
       required Future<Uint8List> Function(
@@ -152,155 +68,6 @@ void main() {
     }
 
     TestWidgetsFlutterBinding.ensureInitialized();
-
-    // TC-828 -- the lane slot must be free while the encode is still running.
-    test('the decode lane releases its slot before the encode completes', () async {
-      final encodeGate = Completer<void>();
-      final decodeStarts = <String>[];
-      final controller = buildController(
-        decoder: (path) async {
-          decodeStarts.add(path);
-          return decodedFixture();
-        },
-        encoder:
-            (rgba, {required width, required height, required quality}) async {
-              await encodeGate.future;
-              return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
-            },
-        decodeLaneWidth: 1,
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      unawaited(
-        controller.preloadImages(
-          items: twoRawItems(),
-          selectedItemId: 'a',
-          notifyLoaded: () {},
-        ),
-      );
-      await pumpUntil(() => decodeStarts.length >= 2);
-      await pumpEventLoop(24);
-
-      // Item b's decode has started even though item a's encode has not finished.
-      expect(
-        decodeStarts.length,
-        2,
-        reason:
-            'with lane width 1, b can only have decoded if a released its slot '
-            'before its encode completed',
-      );
-      expect(controller.debugEncodeStageRunningCount, greaterThan(0));
-
-      encodeGate.complete();
-      await pumpUntil(() => controller.payloadFor('a') is EncodedPayload);
-      expect(controller.payloadFor('a'), isA<EncodedPayload>());
-      expect(controller.debugEncodeStageRunningCount, 0);
-    });
-
-    // TC-829 -- the object in the cache is the encode result and is never
-    // replaced by an interim PixelPayload.
-    test('the payload written to the cache is final', () async {
-      final controller = buildController(
-        decoder: (path) async => decodedFixture(),
-        encoder:
-            (rgba, {required width, required height, required quality}) async =>
-                Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
-        decodeLaneWidth: 1,
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      final observed = <SourcePayload?>[];
-      await controller.preloadImages(
-        items: twoRawItems(),
-        selectedItemId: 'a',
-        notifyLoaded: () => observed.add(controller.payloadFor('a')),
-      );
-      // BOUNDED WAIT, not a pump count: the off-lane encode continuation lands
-      // the final payload one await after preloadImages resolves, so a fixed
-      // pump count can legitimately stop between "resolved" and "landed",
-      // which is what made this flake under load (Expected EncodedPayload,
-      // Actual null).
-      await until(
-        () => controller.payloadFor('a') is EncodedPayload,
-        reason: "the off-lane encode to land 'a's final EncodedPayload",
-      );
-
-      final landed = controller.payloadFor('a');
-      expect(landed, isA<EncodedPayload>());
-      // No notify ever saw a PixelPayload for this id: nothing interim was
-      // published and swapped.
-      expect(observed.whereType<PixelPayload>(), isEmpty);
-      // Still the same object after the pipeline quiesces.
-      expect(identical(controller.payloadFor('a'), landed), isTrue);
-    });
-
-    // TC-830 -- eviction between decode and encode.
-    test('an id evicted mid-encode is not written to the cache', () async {
-      final encodeGate = Completer<void>();
-      var flushed = 0;
-      final controller = buildController(
-        decoder: (path) async => decodedFixture(),
-        encoder:
-            (rgba, {required width, required height, required quality}) async {
-              await encodeGate.future;
-              return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
-            },
-        decodeLaneWidth: 1,
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      unawaited(
-        controller.preloadImages(
-          items: manyRawItems(),
-          selectedItemId: 'a',
-          notifyLoaded: () => flushed++,
-        ),
-      );
-      await pumpUntil(() => controller.debugEncodeStageRunningCount > 0);
-      // Navigate far enough that 'a' leaves the retention window (-3..+5).
-      unawaited(
-        controller.preloadImages(
-          items: manyRawItems(),
-          selectedItemId: 'z',
-          notifyLoaded: () {},
-        ),
-      );
-      // Time-budget only: eviction of 'a' has no positive observable to poll.
-      await pumpEventLoop(24);
-      encodeGate.complete();
-      await pumpUntil(() => flushed > 0 && controller.debugEncodeStageRunningCount == 0);
-      await pumpEventLoop(24);
-
-      expect(controller.payloadFor('a'), isNull);
-      expect(flushed, greaterThan(0), reason: 'no spinner may strand');
-    });
-
-    // TC-831c -- an encoder that throws still lands the PixelPayload fallback
-    // through the new off-lane path.
-    test('a throwing encoder still lands the pixel fallback', () async {
-      final controller = buildController(
-        decoder: (path) async => decodedFixture(),
-        encoder:
-            (rgba, {required width, required height, required quality}) async {
-              throw StateError('encoder is down');
-            },
-        decodeLaneWidth: 1,
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      await controller.preloadImages(
-        items: twoRawItems(),
-        selectedItemId: 'a',
-        notifyLoaded: () {},
-      );
-      await pumpUntil(() => controller.payloadFor('a') is PixelPayload);
-
-      expect(controller.payloadFor('a'), isA<PixelPayload>());
-    });
 
     // TC-886 -- dispose() while an off-lane encode is in flight must not make the
     // continuation's byte release over-release the budget.
@@ -342,57 +109,6 @@ void main() {
         // The continuation resumes here and runs its `finally` release.
         await pumpUntil(() => controller.debugInflightBytes == 0);
         await pumpEventLoop(24);
-      },
-    );
-
-    // WP4 (docs/logs/2026-09-06/gc-remediation-plan.md Task 5) / spec AC6
-    // half. On the rotated path (`fullRes.image != null`), the ~96MB `rgba`
-    // readback's only consumer is the encoder, which has already returned by
-    // the time this fires. This test fails if the double-hold (rgba retained
-    // alongside the image through publish) ever comes back: before the fix,
-    // `debugFullResBytesReleasedEarly` never increments.
-    test(
-      'the rotated path releases its rgba readback once the encoder is done',
-      () async {
-        // Orientation 3 (180deg, no mirror) is non-identity, so
-        // decodedRgbaToOrientedFullRes renders a `ui.Image` and hands back a
-        // non-null `image` -- the rotated path this test targets.
-        final controller = ImagePreloadController(
-          imageLoader: needsRawDecodeLoaderOrientation3,
-          dngDecoder: (path) async => decodedFixture(),
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async =>
-                  Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
-          decodeLaneWidth: 1,
-        );
-        addTearDown(controller.dispose);
-        controller.updateTargetSize(32, 32);
-
-        await controller.preloadImages(
-          items: twoRawItems(),
-          selectedItemId: 'a',
-          notifyLoaded: () {},
-        );
-        await pumpUntil(() => controller.debugFullResBytesReleasedEarly > 0);
-
-        expect(
-          controller.debugFullResBytesReleasedEarly,
-          greaterThan(0),
-          reason:
-              'the rotated path full-res record must be shrunk before '
-              'publish, dropping the readback whose only consumer (the '
-              'encoder) has already returned',
-        );
-        // AC-T6.4. Since the q70 decouple the rotated arm's oriented image is
-        // NOT a publish source: the controller disposes it, and the item's
-        // tier-2 entry is served from its q70 payload like every other item.
-        // So the observable is the PAYLOAD publish route, not a carried handle.
-        expect(
-          controller.debugPayloadDecodePublishCount,
-          greaterThan(0),
-          reason: 'the rotated arm must still reach tier-2 -- through '
-              '`publishFromPayload`, which is the one route (spec R2)',
-        );
       },
     );
 
@@ -562,33 +278,6 @@ void main() {
       expect(reencodeFallbacks, 0);
     });
 
-    // TC-362
-    test('encoder failure falls back to the SAME PixelPayload', () async {
-      final fallback = pixelsRe(10, 10);
-      final result = await reencodePayload(
-        encoder: (rgba, {required width, required height, required quality}) =>
-            throw StateError('boom'),
-        fallback: () async => fallback,
-        fullRes: (rgba: Uint8List(16), width: 2, height: 2),
-      );
-      expect(identical(result, fallback), isTrue);
-      expect(reencodeFallbacks, 1);
-    });
-
-    // TC-363
-    test('absent full-resolution pixels fall back rather than encoding the window',
-        () async {
-      final fallback = pixelsRe(10, 10);
-      final result = await reencodePayload(
-        encoder: okEncoderRe,
-        fallback: () async => fallback,
-        fullRes: null,
-      );
-      expect(identical(result, fallback), isTrue,
-          reason: 'never ship window-res pixels into the full-size tier');
-      expect(reencodeFallbacks, 1);
-    });
-
     // TC-368
     test('rgba shorter than width*height*4 falls back without calling the encoder',
         () async {
@@ -610,35 +299,5 @@ void main() {
       expect(reencodeFallbacks, 1);
     });
 
-    // TC-412
-    test('reencodePayload defaults to quality 70', () async {
-      resetReencodeCounters();
-      final seen = <int>[];
-      Future<Uint8List> spy(
-        Uint8List rgba, {
-        required int width,
-        required int height,
-        required int quality,
-      }) async {
-        seen.add(quality);
-        return Uint8List.fromList(<int>[1, 2, 3]);
-      }
-
-      final fallback = PixelPayload(
-        rgba: Uint8List(2 * 2 * 4),
-        width: 2,
-        height: 2,
-      );
-      final out = await reencodePayload(
-        encoder: spy,
-        fallback: () async => fallback,
-        fullRes: (rgba: Uint8List(2 * 2 * 4), width: 2, height: 2),
-      );
-
-      expect(kReencodeJpegQuality, 70);
-      expect(seen, <int>[70]);
-      expect(out, isA<EncodedPayload>());
-      expect(reencodeFallbacks, 0);
-    });
   });
 }

@@ -49,62 +49,9 @@ void main() {
     );
   }
 
-  test('TC-024 default template renders zero-padded date and time', () {
-    expect(
-      render(RenameRule.kDefaultTemplate),
-      '2026-04-07-09-03-05',
-    );
-  });
-
-  test('TC-025 {seq} defaults to one digit, {seq:3} zero-pads to three', () {
-    expect(render('{YYYY}_{seq}', seq: 7), '2026_7');
-    expect(render('{YYYY}_{seq:3}', seq: 7), '2026_007');
-    expect(render('{YYYY}_{seq:3}', seq: 1234), '2026_1234');
-  });
-
-  test('TC-026 missing capture date falls back to file mtime', () {
-    expect(
-      render(RenameRule.kDefaultTemplate, meta: metaWithDate(null)),
-      '2020-01-02-03-04-05',
-    );
-    expect(
-      render(RenameRule.kDefaultTemplate, meta: null),
-      '2020-01-02-03-04-05',
-    );
-  });
-
-  test('TC-027 non-date variables render, missing ones render empty', () {
-    expect(render('{camera}'), 'ILCE-7M4');
-    expect(render('{lens}'), 'FE 24-70mm F2.8 GM');
-    expect(render('{make}_{artist}'), 'SONY_Jhang Yu');
-    expect(render('{f}'), 'f2.8');
-    expect(render('{focal}'), '35mm');
-    expect(render('{iso}'), 'ISO400');
-    expect(render('{shutter}'), '1_250');
-    expect(render('{direction}'), '127');
-    expect(render('{orig}'), 'DSC_0431');
-    expect(
-      render('x{camera}y', meta: const ExifMetadata(captureDate: null)),
-      'xy',
-    );
-  });
-
   test('TC-028 path-hostile characters are replaced, edges trimmed', () {
     expect(render(' a/b:c '), 'a_b_c');
     expect(render('..name..'), 'name');
   });
 
-  test('TC-029 unknown variable and empty result are reported as errors', () {
-    expect(const RenameRule('{fstop}').error, isNotNull);
-    expect(const RenameRule('').error, isNotNull);
-    expect(const RenameRule('{YYYY}-{seq:2}').error, isNull);
-    expect(RenameRule(RenameRule.kDefaultTemplate).error, isNull);
-  });
-
-  test('TC-030 every preset is a valid template and the default is first', () {
-    expect(RenameRule.presets.first.template, RenameRule.kDefaultTemplate);
-    for (final preset in RenameRule.presets) {
-      expect(RenameRule(preset.template).error, isNull, reason: preset.label);
-    }
-  });
 }

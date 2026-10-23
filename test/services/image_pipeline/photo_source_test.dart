@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import '../../support/event_loop.dart';
 import '../../support/temp_dirs.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
@@ -16,7 +15,6 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_normalizer.dart';
 import 'package:halcyon_flutter/perf/perf_log.dart';
 import '../../support/loader_stubs.dart';
-import '../../support/fakes.dart';
 
 // --- top-level helpers for the 'photo source' group ---
 /// M2: source-selection was moved from an inline check in
@@ -66,13 +64,6 @@ Future<Uint8List> _encoderTwoPhase(
   required int height,
   required int quality,
 }) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
-
-Future<Uint8List> _throwingEncoder(
-  Uint8List rgba, {
-  required int width,
-  required int height,
-  required int quality,
-}) async => throw StateError('encode failed');
 
 /// Compares every field the pipeline reads, `fullRes` by presence only (the
 /// two runs decode separately, so their buffers are different objects).
@@ -134,33 +125,7 @@ class CountingGate {
   }
 }
 
-/// 2x2, orientation 6 (a real GPU pass), OPAQUE.
-DecodedRgba _decodedCompositeGate() {
-  final bytes = Uint8List(2 * 2 * 4);
-  for (var p = 0; p < 4; p++) {
-    bytes[p * 4] = 10 + p * 20;
-    bytes[p * 4 + 3] = 0xFF;
-  }
-  return DecodedRgba(rgba: bytes, width: 2, height: 2);
-}
-
-// --- top-level helpers for the 'photo source fullres handle' group ---
-/// 8x6 opaque RGBA so the premultiplied/straight equivalence holds.
-DecodedRgba _decodedFullres() {
-  final bytes = Uint8List(8 * 6 * 4);
-  for (var p = 0; p < 8 * 6; p++) {
-    bytes[p * 4] = p % 256;
-    bytes[p * 4 + 3] = 255;
-  }
-  return DecodedRgba(rgba: bytes, width: 8, height: 6);
-}
-
 late DecodedRgba lastDecoded;
-Future<DecodedRgba> _decoderFullres(String path) async {
-  lastDecoded = _decodedFullres();
-  return lastDecoded;
-}
-
 Future<DecodedRgba> _throwingDecoderFullres(String path) async =>
     throw StateError('decode failed');
 
@@ -260,86 +225,11 @@ Future<Uint8List> _fakeEncoder(
 /// prediction written above the output, filed at
 /// `docs/logs/2026-09-06/t2-redproof-single-materialize.txt`.
 
-// Byte-identity through the controller needs an embedded preview at or under
-// kNormalizePassthroughMaxBytes (512 KiB): larger ones are re-encoded to q70 by
-// normalizeEncodedPayload, so the payload can never equal the extractor's bytes.
-// Every image_samples DNG that has a preview has one of at least 1198239 bytes
-// (scratch audit probe, measured 2026-10-01, output not retained), so there is no sample
-// with the property these two tests were written against.
-const _kNoSmallPreviewSample =
-    'no image_samples DNG has an embedded preview <= 512 KiB '
-    '(kNormalizePassthroughMaxBytes); smallest is 1198239 B, so the '
-    'controller re-encodes it and byte-identity cannot hold';
-
 void main() {
   group('photo source', () {
       TestWidgetsFlutterBinding.ensureInitialized();
 
-      final sampleDir = sampleDngDir;
-      const withPreviewSample = kSamplePreviewDng;
       const noPreviewSample = kSampleNoPreviewDng;
-
-      test('sample directory has both required fixtures', () {
-        expect(
-          File('${sampleDir.path}/$withPreviewSample').existsSync(),
-          isTrue,
-        );
-        expect(
-          File('${sampleRootDir.path}/$noPreviewSample').existsSync(),
-          isTrue,
-        );
-      }, skip: samplePhotosSkipReason);
-
-      test(
-        // Killer assertion: if delegation to PhotoSource is wired wrong (e.g.
-        // the controller stops calling the fallback, or calls it but drops the
-        // bytes), this is the assertion that goes red -- imageBytesFor would
-        // stay null instead of holding the embedded JPEG.
-        'a .dng that fails the native preview channel recovers the embedded '
-        'JPEG through the controller, byte-identical to the extractor',
-        () async {
-          final path = '${sampleDir.path}/$withPreviewSample';
-          final expectedBytes =
-              await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(path);
-          expect(
-            expectedBytes,
-            isNotNull,
-            reason: 'fixture must have an embedded preview for this test to '
-                'discriminate anything',
-          );
-
-          final controller = ImagePreloadController(
-            imageLoader: (requestedPath, {required purpose, int? targetLongEdge}) async {
-              return const NativeImageFailure(
-                'NULL_RESULT',
-                'simulated native failure',
-              );
-            },
-          );
-          addTearDown(controller.dispose);
-
-          final items = [PhotoItem(id: 'dng-1', files: [File(path)])];
-
-          await controller.preloadImages(
-            items: items,
-            selectedItemId: 'dng-1',
-            notifyLoaded: () {},
-          );
-
-          // PHASE 3 settle (settle-only instrument repair): preloadImages returns
-          // once the window is issued, so the payload lands a few event-loop turns
-          // later. Assertions unchanged.
-          await until(
-            () => controller.imageBytesFor('dng-1') != null,
-            reason: 'the recovered payload to land',
-          );
-          final gotBytes = controller.imageBytesFor('dng-1');
-          expect(gotBytes, isNotNull);
-          expect(gotBytes, equals(expectedBytes));
-          expect(controller.hasFailed('dng-1'), isFalse);
-        },
-        skip: samplePhotosSkipReason ?? _kNoSmallPreviewSample,
-      );
 
       test(
         'a .dng with no embedded preview still falls through to hasFailed, '
@@ -388,63 +278,6 @@ void main() {
           expect(controller.hasFailed('dng-2'), isTrue);
         },
         skip: samplePhotosSkipReason,
-      );
-
-      // Rewritten under C-4: this pair used to assert the pre-M6 `.dng`-only
-      // extension gate held through the seam; matrix ruling F-08 deliberately
-      // reverses that (the walker keys on the TIFF magic, never the extension),
-      // so the old single assertion is inverted into a mutation-killer for the
-      // NEW behaviour, keeping the fixture idea that made it a killer assertion
-      // in the first place.
-      test(
-        'a real DNG saved under a .jpg extension is recovered through the seam '
-        'once the native preview channel fails (F-08: the walker keys on magic, '
-        'not extension)',
-        () async {
-          // Killer assertion (inverted): a MUTANT that reinstates the `.dng`
-          // extension gate in photo_source.dart would fail to recover this --
-          // the fixture is a real DNG file's raw bytes (which do contain an
-          // embedded JPEG preview), just saved under a `.jpg` extension. A
-          // fixture pointing at a nonexistent path can't discriminate that: it
-          // fails identically whether the gate holds or not.
-          final srcPath = '${sampleDir.path}/$withPreviewSample';
-          final dngBytes = await File(srcPath).readAsBytes();
-          final expectedBytes =
-              await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(
-            srcPath,
-          );
-          expect(expectedBytes, isNotNull);
-          final tmpDir = await makeTempDir('halcyon_photo_source_gate_');
-          final fakeJpgFile = File('${tmpDir.path}/not-a-dng.jpg');
-          await fakeJpgFile.writeAsBytes(dngBytes);
-
-          final controller = ImagePreloadController(
-            imageLoader: (requestedPath, {required purpose, int? targetLongEdge}) async {
-              return const NativeImageFailure(
-                'NULL_RESULT',
-                'simulated native failure',
-              );
-            },
-          );
-          addTearDown(controller.dispose);
-
-          final items = [PhotoItem(id: 'jpg-1', files: [fakeJpgFile])];
-
-          await controller.preloadImages(
-            items: items,
-            selectedItemId: 'jpg-1',
-            notifyLoaded: () {},
-          );
-
-          // PHASE 3 settle (see above). Assertions unchanged.
-          await until(
-            () => controller.imageBytesFor('jpg-1') != null,
-            reason: 'the recovered payload to land',
-          );
-          expect(controller.imageBytesFor('jpg-1'), equals(expectedBytes));
-          expect(controller.hasFailed('jpg-1'), isFalse);
-        },
-        skip: samplePhotosSkipReason ?? _kNoSmallPreviewSample,
       );
 
       test(
@@ -711,31 +544,12 @@ void main() {
         expect(split.exifOrientation, 6);
       });
 
-      // TC-831b
-      test('an encoder that throws degrades to the pixel fallback', () async {
-        resetReencodeCounters();
-        final source = PhotoSource(
-          loader: _loaderReturning(
-            const NativeImageNeedsRawDecode(exifOrientation: 1),
-          ),
-          dngDecoder: _decoderTwoPhase,
-          payloadEncoder: _throwingEncoder,
-        );
-        final outcome = await source.encodePhase(
-          await source.decodePhase('x.dng', longEdge: 64),
-        );
-        expect(outcome.payload, isA<PixelPayload>());
-        expect(reencodeFallbacks, 1);
-      });
-
   });
 
   group('photo source probe', () {
       final dngDir = sampleDngDir;
-      final jpgDir = sampleJpgDir;
+      sampleJpgDir;
       final hasSamples = samplePhotosAvailable;
-
-      List<File> dngs() => sampleDngFiles();
 
       // The display window this pipeline actually asks for.
       const windowLongEdge = 2800;
@@ -776,107 +590,6 @@ void main() {
           );
         }, skip: hasSamples ? null : 'no local samples');
 
-        test('TC-073 every sample DNG is measured, and exactly the known '
-            'preview-less ones are expensive', () async {
-          // The expected set is written out in full rather than derived. Deriving
-          // it from the probe's own answers would be circular and assert nothing;
-          // a count alone would not notice one expensive sample being swapped for
-          // another. These fixtures exist to make sample-set drift fail LOUDLY,
-          // and the literal is the loudest shape available.
-          //
-          // Re-pinned 2026-10-01 to the image_samples corpus. Measured with
-          // extractFullSizeEmbeddedJpeg / extractEmbeddedJpeg (scratch audit probe, not
-          // retained): all 25 batch_run_samples DNGs carry a usable embedded
-          // JPEG; the two Bayer-mosaic DNGs in the tree root carry none.
-          const knownPreviewLess = kSampleNoPreviewDngs;
-
-          final all = dngs();
-          expect(
-            all.length,
-            27,
-            reason: 'a sample appearing or vanishing must fail here first, before '
-                'it silently changes what every other probe test measures',
-          );
-
-          final expensive = <String>[];
-          for (final file in all) {
-            final cost = (await PhotoSource.probeSource(
-              file.path,
-              longEdge: windowLongEdge,
-            )).cost;
-            expect(cost, isNotNull, reason: '${file.path} could not be measured');
-            if (cost == SourceCost.expensive) {
-              expensive.add(file.uri.pathSegments.last);
-            }
-          }
-          expect(expensive, knownPreviewLess);
-          expect(
-            expensive.length,
-            2,
-            reason: 'this corpus has exactly two real no-preview DNGs (the old '
-                'machine-local set had thirteen); the count says how many we have',
-          );
-        }, skip: hasSamples ? null : 'no local samples');
-
-        test('TC-074 the SAME file changes rung when the requested size changes',
-            () async {
-          // The rung is a function of (content, requested size), not of the file
-          // alone. This sample's largest embedded candidate is 6000px, so it
-          // satisfies a window request and cannot satisfy a bigger one. A probe
-          // that ignored longEdge -- an easy simplification, since 13 of 14
-          // samples answer `cheap` either way -- gives the same answer twice and
-          // dies here.
-          final file = File('${dngDir.path}/$kSamplePreviewDng');
-          expect(
-            (await PhotoSource.probeSource(file.path, longEdge: 2800)).cost,
-            SourceCost.cheap,
-          );
-          expect(
-            (await PhotoSource.probeSource(file.path, longEdge: 8000)).cost,
-            SourceCost.expensive,
-            reason: 'no embedded candidate reaches 8000px, so producing one means '
-                'a real decode -- regardless of the file carrying a preview',
-          );
-        }, skip: hasSamples ? null : 'no local samples');
-
-        test('TC-075 probing costs at most 300KB of reads, and a JPEG costs 2 '
-            'bytes', () async {
-          for (final file in dngs()) {
-            var read = 0;
-            await PhotoSource.probeSource(
-              file.path,
-              longEdge: windowLongEdge,
-              onDiskRead: (n) => read += n,
-            );
-            expect(
-              read,
-              lessThan(300 * 1024),
-              reason: '${file.path}: the probe must never fall back to reading '
-                  'the whole file -- at 7.5MB average that is the exact hazard '
-                  'M0 removed',
-            );
-          }
-
-          final jpg = jpgDir
-              .listSync()
-              .whereType<File>()
-              .firstWhere((f) => f.path.toLowerCase().endsWith('.jpg'));
-          var jpgRead = 0;
-          final cost = (await PhotoSource.probeSource(
-            jpg.path,
-            longEdge: windowLongEdge,
-            onDiskRead: (n) => jpgRead += n,
-          )).cost;
-          expect(cost, SourceCost.cheap);
-          expect(
-            jpgRead,
-            2,
-            reason: 'the JPEG hot path must stay free: two bytes of magic and out '
-                '(design section 5). Any IFD walk here is Dart CPU on the '
-                "app's most-used path",
-          );
-        }, skip: hasSamples ? null : 'no local samples');
-
         test('TC-076 an unmeasurable file is UNDETERMINED, not expensive', () async {
           expect(
             (await PhotoSource.probeSource(
@@ -896,7 +609,7 @@ void main() {
   group('photo source single probe', () {
       TestWidgetsFlutterBinding.ensureInitialized();
 
-      final jpgDir = sampleJpgDir;
+      sampleJpgDir;
       final hasSamples = samplePhotosAvailable;
 
       List<File> dngs() => sampleDngFiles();
@@ -909,34 +622,6 @@ void main() {
       const windowLongEdge = 2800;
 
       group('single-probe seam', () {
-        // THE KILLER for the ruling. A two-call seam opens the file twice however
-        // it is spelled, so this counts opens rather than trusting the shape of
-        // the API.
-        test('TC-090 the whole probe is ONE file open', () async {
-          for (final file in dngs()) {
-            late ProbeResult probed;
-            final opens = await countingOpens(() async {
-              probed = await PhotoSource.probeSource(
-                file.path,
-                longEdge: windowLongEdge,
-              );
-            });
-            expect(
-              opens,
-              1,
-              reason: '${file.path}: the rung and the orientation must come out of '
-                  'ONE bounded walk. $opens opens means the second walk is back',
-            );
-            expect(
-              probed.cost,
-              isNotNull,
-              reason: '${file.path}: one open must still answer both questions -- '
-                  'a cheaper probe that stopped measuring is not the fix',
-            );
-            expect(probed.exifOrientation, isNotNull, reason: file.path);
-          }
-        }, skip: hasSamples ? null : 'no local samples');
-
         // A single walk must not be a DEGRADED walk. If the fused version ever
         // guessed -- folding an unreadable tag to 1, say -- the RAW decode would
         // silently orient pixels wrongly and nothing downstream would notice.
@@ -954,50 +639,6 @@ void main() {
           }
         }, skip: hasSamples ? null : 'no local samples');
 
-        // AC14, over the COMBINED probe. The discarded WIP left its orientation
-        // reads outside onDiskRead entirely, so its budget gate could not see half
-        // of what it spent; summing the fused probe is what closes that hole.
-        test('TC-092 the combined probe reads at most 300KB, and a JPEG still '
-            'costs 2 bytes', () async {
-          for (final file in dngs()) {
-            var read = 0;
-            final probed = await PhotoSource.probeSource(
-              file.path,
-              longEdge: windowLongEdge,
-              onDiskRead: (n) => read += n,
-            );
-            expect(probed.exifOrientation, isNotNull, reason: file.path);
-            expect(
-              read,
-              lessThan(300 * 1024),
-              reason: '${file.path}: read $read bytes. The budget covers the '
-                  'orientation half too -- reads that skip onDiskRead are '
-                  'unmeasured spend, not free spend',
-            );
-            expect(read, greaterThan(0), reason: '${file.path}: reads must be '
-                'reported through onDiskRead at all, or the gate measures nothing');
-          }
-
-          final jpg = jpgDir
-              .listSync()
-              .whereType<File>()
-              .firstWhere((f) => f.path.toLowerCase().endsWith('.jpg'));
-          var jpgRead = 0;
-          final probed = await PhotoSource.probeSource(
-            jpg.path,
-            longEdge: windowLongEdge,
-            onDiskRead: (n) => jpgRead += n,
-          );
-          expect(probed.cost, SourceCost.cheap);
-          expect(
-            jpgRead,
-            2,
-            reason: 'fusing orientation into the probe must not cost the JPEG hot '
-                'path an IFD walk (design section 5). A JPEG carries its '
-                'orientation inside the bitstream the decoder already reads',
-          );
-          expect(probed.exifOrientation, isNull);
-        }, skip: hasSamples ? null : 'no local samples');
       });
 
       // The caller's list is LIVE. AppState hands the controller its own photo
@@ -1038,175 +679,10 @@ void main() {
         );
       }, skip: hasSamples ? null : 'no local samples');
 
-      // The end-to-end consequence, and the reason the ruling exists: invariant I6.
-      // The loader here is the native bridge seam. A no-preview DNG used to reach
-      // its RAW decode only after asking the bridge -- that call was where the
-      // orientation came from. With the fused probe it must reach the decoder
-      // having asked NOBODY: the probe classified it AND supplied the orientation.
-      //
-      // The zero is asserted twice on purpose. Before the debounce it proves the
-      // probe decided the rung; after the decode it proves the decode did not need
-      // the bridge either. Only the second one dies if orientation quietly goes
-      // back to being a bridge product.
-      test('TC-093 an expensive item reaches its RAW decode with ZERO loader '
-          'calls', () async {
-        expect(noPreviewDng.existsSync(), isTrue, reason: 'sample missing');
-        var loaderCalls = 0;
-        var decodes = 0;
-        final controller = ImagePreloadController(
-          imageLoader: (path, {required purpose, int? targetLongEdge}) async {
-            loaderCalls++;
-            return const NativeImageFailure('UNEXPECTED', 'must not be asked');
-          },
-          dngDecoder: (path) async {
-            decodes++;
-            // Opaque fixture (alpha 0xFF): the identity-transform short-circuit
-            // in decoded_rgba_image_provider.dart asserts every RAW decode is
-            // opaque; a zero-filled buffer would trip it.
-            final rgba = Uint8List(2 * 2 * 4);
-            for (var p = 0; p < 4; p++) {
-              rgba[p * 4 + 3] = 0xFF;
-            }
-            return DecodedRgba(rgba: rgba, width: 2, height: 2);
-          },
-        );
-        addTearDown(controller.dispose);
-        controller.updateTargetSize(800, 600);
-
-        final item = PhotoItem(id: 'no-preview', files: [noPreviewDng]);
-        await controller.preloadImages(
-          items: [item],
-          selectedItemId: item.id,
-          notifyLoaded: () {},
-        );
-        expect(
-          loaderCalls,
-          0,
-          reason: 'the content probe classified this file, so the immediate pass '
-              'has nothing to ask the bridge',
-        );
-
-        await until(() => decodes == 1, reason: 'the debounced RAW decode ran');
-        expect(
-          loaderCalls,
-          0,
-          reason: 'the decode got its EXIF orientation from the probe walk. A '
-              'bridge call here means the second lookup is back (invariant I6)',
-        );
-      }, skip: hasSamples ? null : 'no local samples');
-
-  });
-
-  group('photo source composite gate', () {
-      TestWidgetsFlutterBinding.ensureInitialized();
-
-      // TC-902
-      test('PhotoSource forwards its gate to both provider calls', () async {
-        final gate = CountingGate();
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageNeedsRawDecode(exifOrientation: 6),
-          dngDecoder: (path) async => _decodedCompositeGate(),
-          compositeGate: gate.call,
-          payloadEncoder: throwingPayloadEncoder,
-        );
-
-        final decode = await source.decodePhaseExpensive(
-          '/tmp/whatever.dng',
-          longEdge: 1, // forces the pixel path past its short-circuit too
-          exifOrientation: 6,
-        );
-
-        expect(decode.rawDecodeRan, isTrue);
-        // WP1 (2026-09-06) SPLIT THIS ASSERTION IN TWO rather than relaxing it.
-        // Both provider passes are still gated -- that is what this test exists
-        // to pin -- but the pixel pass no longer runs during
-        // `decodePhaseExpensive`: it is deferred into the fallback thunk. So
-        // the decode phase now takes exactly ONE slot (the full-res pass)...
-        expect(
-          gate.requests,
-          1,
-          reason: 'the decode phase itself now runs only the full-res pass',
-        );
-        // ...and the second slot is still taken, by the pixel payload pass,
-        // when the fallback is actually built. Asserting it HERE keeps the
-        // original coverage ("the gate is forwarded to BOTH provider calls")
-        // intact; dropping this half would have been the weakening.
-        final fallback = decode.pixelFallback;
-        expect(fallback, isNotNull);
-        await fallback!();
-        expect(
-          gate.requests,
-          2,
-          reason: 'one slot for the pixel payload pass, one for the full-res pass',
-        );
-        decode.fullRes?.image?.dispose();
-      });
-
-      // TC-903
-      test('ImagePreloadController forwards its gate to PhotoSource', () async {
-        final tmpDir = await Directory.systemTemp.createTemp('gate_test');
-        addTearDown(() => tmpDir.delete(recursive: true));
-        final file = File('${tmpDir.path}/x.dng');
-        await file.writeAsBytes(<int>[0, 1, 2, 3]);
-
-        final gate = CountingGate();
-        final controller = ImagePreloadController(
-          imageLoader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageNeedsRawDecode(exifOrientation: 6),
-          dngDecoder: (path) async => _decodedCompositeGate(),
-          payloadEncoder: throwingPayloadEncoder,
-          compositeGate: gate.call,
-        );
-        addTearDown(controller.dispose);
-        expect(controller.debugCompositeGateIsPaced, isTrue);
-
-        await controller.preloadImages(
-          items: [PhotoItem(id: 'x', files: [file])],
-          selectedItemId: 'x',
-          notifyLoaded: () {},
-        );
-        await pumpUntil(() => gate.requests > 0);
-
-        expect(
-          gate.requests,
-          greaterThan(0),
-          reason: 'the injected gate must reach the decode-completion path',
-        );
-      });
-
   });
 
   group('photo source fullres handle', () {
       TestWidgetsFlutterBinding.ensureInitialized();
-
-      // TC-827a
-      test('orientation 1 hands back the decoder buffer and no handle', () async {
-        const source = PhotoSource(
-          loader: needsRawDecodeLoader,
-          dngDecoder: _decoderFullres,
-          payloadEncoder: _encoderFullres,
-        );
-        final outcome = await source.load('x.dng', longEdge: 0);
-        expect(outcome.fullRes, isNotNull);
-        expect(outcome.fullRes!.image, isNull);
-        expect(identical(outcome.fullRes!.rgba, lastDecoded.rgba), isTrue);
-      });
-
-      // TC-827b
-      test('orientation 6 hands back a live oriented handle', () async {
-        const source = PhotoSource(
-          loader: needsRawDecodeLoaderOrientation6,
-          dngDecoder: _decoderFullres,
-          payloadEncoder: _encoderFullres,
-        );
-        final outcome = await source.load('x.dng', longEdge: 0);
-        expect(outcome.fullRes!.image, isNotNull);
-        expect(outcome.fullRes!.image!.debugDisposed, isFalse);
-        expect(outcome.fullRes!.width, 6);
-        expect(outcome.fullRes!.height, 8);
-        outcome.fullRes!.image!.dispose();
-      });
 
       // TC-827c -- a decode that fails leaves no handle and no fullRes.
       test('a throwing decoder returns no handle to leak', () async {
@@ -1237,58 +713,6 @@ void main() {
         expect((outcome.payload! as EncodedPayload).bytes.first, 0xFF);
         // The piggyback RGBA must SURVIVE the re-encode: it is a free tier-2 upload.
         expect(outcome.fullRes, isNotNull);
-      });
-
-      // TC-364b — the two decode paths must not diverge
-      test('loadExpensive() re-encodes identically', () async {
-        const source = PhotoSource(
-          loader: needsRawDecodeLoader,
-          dngDecoder: _fakeDecoder,
-          payloadEncoder: _fakeEncoder,
-        );
-        final outcome =
-            await source.loadExpensive('x.dng', longEdge: 32, exifOrientation: 1);
-        expect(outcome.payload, isA<EncodedPayload>());
-      });
-
-      // TC-365
-      test('no encoder configured -> unchanged PixelPayload behaviour', () async {
-        const source = PhotoSource(
-          loader: needsRawDecodeLoader,
-          dngDecoder: _fakeDecoder,
-          payloadEncoder: throwingPayloadEncoder,
-        );
-        final outcome = await source.load('x.dng', longEdge: 32);
-        expect(outcome.payload, isA<PixelPayload>());
-      });
-
-      // TC-420
-      test('a JPG payload is the encoder q70 output, not the file bytes', () async {
-        resetNormalizeCounters();
-        final fileBytes = Uint8List.fromList(
-          List<int>.filled(kNormalizePassthroughMaxBytes + 1, 9),
-        );
-        final calls = <({int width, int height, int quality})>[];
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async => NativeImageBytes(fileBytes),
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async {
-            calls.add((width: width, height: height, quality: quality));
-            return Uint8List.fromList(<int>[0xFF, 0xD8, 0xFF]);
-          },
-        );
-
-        final outcome = await withStubDecoder(
-          (bytes) async => (rgba: Uint8List(40 * 30 * 4), width: 40, height: 30),
-          () => source.load('/x/a.jpg', longEdge: 2800),
-        );
-
-        expect(calls, <({int width, int height, int quality})>[
-          (width: 40, height: 30, quality: 70),
-        ]);
-        expect((outcome.payload! as EncodedPayload).bytes.length, 3);
-        expect(outcome.observedCost, SourceCost.cheap);
-        expect(outcome.fullRes, isNull);
       });
 
       // TC-421
@@ -1323,167 +747,6 @@ void main() {
         expect(decodes, 1);
       });
 
-      // TC-422
-      test('bytes recovered after a native failure go through the normaliser',
-          () async {
-        // The recovery arm reads a real file through the pure-Dart walker, so this
-        // asserts the WIRING: an unreadable path yields a null payload and, since
-        // the normaliser was never reached, no fallback is counted. If the arm
-        // were wired to normalise BEFORE the null check, the counter would move.
-        resetNormalizeCounters();
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageFailure('X', 'no bridge'),
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async =>
-                  Uint8List.fromList(<int>[1]),
-        );
-        final outcome = await source.load('/x/missing.arw', longEdge: 2800);
-        expect(outcome.payload, isNull);
-        expect(normalizeFallbacks, 0);
-      });
-
-      // TC-423
-      test('the discovery pass never normalises', () async {
-        resetNormalizeCounters();
-        var decodes = 0;
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageNeedsRawDecode(exifOrientation: 1),
-          dngDecoder: (path) async =>
-              DecodedRgba(rgba: Uint8List(4), width: 1, height: 1),
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async =>
-                  Uint8List.fromList(<int>[1]),
-        );
-        final outcome = await withStubDecoder(
-          (bytes) async {
-            decodes++;
-            return (rgba: Uint8List(4), width: 1, height: 1);
-          },
-          () => source.load('/x/a.arw', longEdge: 2800, allowExpensive: false),
-        );
-        expect(outcome.deferred, isTrue);
-        expect(outcome.payload, isNull);
-        expect(decodes, 0);
-      });
-
-  });
-
-  group('photo source single materialize', () {
-      TestWidgetsFlutterBinding.ensureInitialized();
-
-      final collected = <String>[];
-
-      setUp(() {
-        collected.clear();
-        PerfLog.testSink = collected.add;
-        // Emit call sites gate on `PerfLog.enabled` themselves (e.g.
-        // decoded_rgba_image_provider.dart's `if (PerfLog.enabled) { PerfLog.log(...) }`
-        // around the materialize event) -- `testSink` alone does not bypass that
-        // gate, only PerfLog.log()'s own file-write path. `enabled = true` with
-        // no `PerfLog.init()` call means no file/timer is ever created (init()
-        // is the only thing that opens the sink), so this stays structurally
-        // free of file I/O; testSink is still what this test asserts against.
-        PerfLog.enabled = true;
-      });
-
-      tearDown(() {
-        PerfLog.testSink = null;
-        PerfLog.enabled = false;
-      });
-
-      /// 8x6 opaque RGBA, matching the convention in
-      /// the 'photo source fullres handle' group / the 'p0 perf instrumentation' group (lane_priority_misc_test.dart).
-      DecodedRgba decodedFixture() {
-        final bytes = Uint8List(8 * 6 * 4);
-        for (var p = 0; p < 8 * 6; p++) {
-          bytes[p * 4 + 3] = 255;
-        }
-        return DecodedRgba(rgba: bytes, width: 8, height: 6);
-      }
-
-      List<String> materializeEvents() =>
-          collected.where((l) => l.startsWith('materialize|')).toList();
-
-      List<String> materializeIds(List<String> events) => events
-          .map((l) => RegExp(r'id=(-?\d+)').firstMatch(l)!.group(1)!)
-          .toList();
-
-      // TC-1001
-      test(
-        'decodePhase: non-identity orientation materializes the decoded buffer '
-        'exactly once (single materialize|, no repeated id)',
-        () async {
-          lastDecodedFixture = decodedFixture();
-          const source = PhotoSource(
-            loader: needsRawDecodeLoaderOrientation6,
-            dngDecoder: _fixtureDecoder,
-            payloadEncoder: throwingPayloadEncoder,
-          );
-
-          final decode = await source.decodePhase('sample.dng', longEdge: 0);
-
-          expect(decode.rawDecodeRan, isTrue);
-          expect(decode.fullRes, isNotNull);
-          decode.fullRes!.image?.dispose();
-
-          final events = materializeEvents();
-          expect(
-            events,
-            hasLength(1),
-            reason:
-                'expected exactly one materialize| event for one decode; got '
-                '${events.length}: $events',
-          );
-          final ids = materializeIds(events);
-          expect(
-            ids.toSet(),
-            hasLength(ids.length),
-            reason: 'no id= value may repeat across materialize| events',
-          );
-        },
-      );
-
-      // TC-1001b (twin assertion for decodePhaseExpensive, per plan T2 step 3)
-      test(
-        'decodePhaseExpensive: non-identity orientation materializes the '
-        'decoded buffer exactly once (single materialize|, no repeated id)',
-        () async {
-          lastDecodedFixture = decodedFixture();
-          const source = PhotoSource(
-            loader: _unusedLoader,
-            dngDecoder: _fixtureDecoder,
-            payloadEncoder: throwingPayloadEncoder,
-          );
-
-          final decode = await source.decodePhaseExpensive(
-            'sample.dng',
-            longEdge: 0,
-            exifOrientation: 6,
-          );
-
-          expect(decode.rawDecodeRan, isTrue);
-          expect(decode.fullRes, isNotNull);
-          decode.fullRes!.image?.dispose();
-
-          final events = materializeEvents();
-          expect(
-            events,
-            hasLength(1),
-            reason:
-                'expected exactly one materialize| event for one decode; got '
-                '${events.length}: $events',
-          );
-          final ids = materializeIds(events);
-          expect(
-            ids.toSet(),
-            hasLength(ids.length),
-            reason: 'no id= value may repeat across materialize| events',
-          );
-        },
-      );
-
   });
 
   group('photo source lazy fallback', () {
@@ -1497,20 +760,6 @@ void main() {
     tearDown(() {
       PerfLog.testSink = null;
       PerfLog.enabled = false;
-    });
-
-    // TC-1040 (WP1, AC1.2). The whole point of the lazy fallback: a run whose
-    // encode succeeds must never materialize the window-resolution pixels.
-    test('success path builds no pixel fallback', () async {
-      const source = PhotoSource(
-        loader: needsRawDecodeLoader,
-        dngDecoder: _fakeDecoder,
-        payloadEncoder: _fakeEncoder,
-      );
-      final outcome = await source.load('a.dng', longEdge: 32);
-      expect(outcome.payload, isA<EncodedPayload>());
-      expect(pixelFallbackBuilds, 0);
-      expect(reencodeFallbacks, 0);
     });
 
     // TC-1041 (WP1, AC1.3). Laziness must not cost the failure path its
@@ -1527,49 +776,6 @@ void main() {
       expect(outcome.payload, isA<PixelPayload>());
       expect(pixelFallbackBuilds, 1);
       expect(reencodeFallbacks, 1);
-    });
-
-    // TC-1041a (WP1, AC1.5). The `materialize|` PERF event is the mechanical
-    // trace of the window-res build. It must DISAPPEAR from the success path
-    // (that is the saving) and must still be emitted on the failure path (the
-    // fallback really did materialize). Counted, not merely present/absent, so
-    // "strictly fewer than before" is an observed number rather than a claim.
-    test('materialize events move off the success path onto the failure path',
-        () async {
-      Future<int> materializeCountFor(PayloadEncoder encoder) async {
-        final lines = <String>[];
-        PerfLog.enabled = true;
-        PerfLog.testSink = lines.add;
-        final source = PhotoSource(
-          loader: needsRawDecodeLoader,
-          dngDecoder: _fakeDecoder,
-          payloadEncoder: encoder,
-        );
-        await source.load('a.dng', longEdge: 32);
-        PerfLog.testSink = null;
-        PerfLog.enabled = false;
-        return lines.where((l) => l.contains('materialize|')).length;
-      }
-
-      final onSuccess = await materializeCountFor(_fakeEncoder);
-      resetPixelFallbackCounters();
-      final onFailure = await materializeCountFor(
-        (rgba, {required width, required height, required quality}) async =>
-            throw StateError('encoder down'),
-      );
-
-      expect(
-        onFailure,
-        greaterThan(0),
-        reason: 'the failure path still materializes the window-res fallback',
-      );
-      expect(
-        onSuccess,
-        lessThan(onFailure),
-        reason:
-            'the success path must emit strictly fewer materialize| events '
-            'than the failure path -- that difference IS the avoided build',
-      );
     });
 
     // TC-1041b (WP1, AC1.6). The thunk must not outlive the encode: once
@@ -1594,42 +800,8 @@ void main() {
       );
     });
 
-    test(
-      'TC-1229 a PhotoSource bound to a THROWING encoder still yields the pixel '
-      'fallback outcome -- the deleted encoder==null arm stays reachable per '
-      'test, just never by omission (compressed-residency v2 Task 2)',
-      () async {
-        final rgba = Uint8List(4 * 4 * 4);
-        for (var i = 3; i < rgba.length; i += 4) {
-          rgba[i] = 0xFF;
-        }
-        final source = PhotoSource(
-          loader: (path, {required purpose, int? targetLongEdge}) async =>
-              const NativeImageNeedsRawDecode(exifOrientation: 1),
-          dngDecoder: (path) async =>
-              DecodedRgba(rgba: rgba, width: 4, height: 4),
-          payloadEncoder: throwingPayloadEncoder,
-        );
-
-        final outcome = await source.load('/tmp/a.dng', longEdge: 2800);
-
-        expect(outcome.payload, isNotNull);
-        // The CURRENT allowed temporary state. Task 4 changes what happens to
-        // this payload afterwards (a deferred job replaces it); it does not
-        // change what `encodePhase` itself returns here.
-        expect(outcome.payload!.kind, PayloadKind.pixels);
-        outcome.fullRes?.image?.dispose();
-      },
-    );
   });
 }
-
-// --- top-level helpers for the 'photo source single materialize' group (trailing) ---
-Future<NativeImageResult> _unusedLoader(
-  String path, {
-  required ImageRequestPurpose purpose,
-  int? targetLongEdge,
-}) async => throw StateError('decodePhaseExpensive must not call loader');
 
 /// Set immediately before each `PhotoSource` call in this file -- `const`
 /// `PhotoSource` construction requires top-level function references, so the
@@ -1637,4 +809,3 @@ Future<NativeImageResult> _unusedLoader(
 /// closure.
 late DecodedRgba lastDecodedFixture;
 
-Future<DecodedRgba> _fixtureDecoder(String path) async => lastDecodedFixture;

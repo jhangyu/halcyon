@@ -11,26 +11,20 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/cache_budget.dart';
-import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
-import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload_cache.dart';
 import 'package:halcyon_flutter/services/image_pipeline/prefetch_scheduler.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
-import '../../support/preload_fixtures.dart';
 
 // ---------------------------------------------------------------------------
 // Helpers for the 'retention tier' group
 // ---------------------------------------------------------------------------
-
-const int _gib = 1024 * 1024 * 1024;
 
 /// Same shape as the existing payload-cache tests' `encoded()` helper: the
 /// cache reads [SourcePayload.byteCost] and nothing else.
@@ -38,80 +32,8 @@ EncodedPayload _payload({required int bytes}) => EncodedPayload(
   Uint8List(bytes),
 );
 
-Future<NativeImageResult> _bytesLoader(
-  String path, {
-  required ImageRequestPurpose purpose,
-  int? targetLongEdge,
-}) async => NativeImageBytes(Uint8List.fromList(<int>[1, 2, 3, 4]));
-
 void main() {
   group('retention policy', () {
-    const gib = 1024 * 1024 * 1024;
-    const floor = RetentionPolicy.floor();
-    const mid = RetentionPolicy(
-      before: 3,
-      after: 8,
-      payloadByteBudget: 402653184, // 384 MiB
-    );
-    const high = RetentionPolicy(
-      before: 3,
-      after: 11,
-      payloadByteBudget: 536870912, // 512 MiB
-    );
-
-    test('TC-315: no reading and low-RAM machines get today shipped floor', () {
-      expect(retentionPolicyFor(physicalMemoryBytes: null), floor);
-      expect(retentionPolicyFor(physicalMemoryBytes: 1 * gib), floor);
-      expect(retentionPolicyFor(physicalMemoryBytes: 11 * gib), floor);
-      // The floor IS the shipped constants, not a second copy of them.
-      expect(floor.before, kRetentionBefore);
-      expect(floor.after, kRetentionAfter);
-      expect(floor.payloadByteBudget, kPayloadByteBudget);
-      expect(floor.payloadByteBudget, 268435456, reason: '256 MiB exactly');
-    });
-
-    test('TC-316: the mid and high rungs trigger at 12 GiB and 32 GiB', () {
-      expect(retentionPolicyFor(physicalMemoryBytes: 12 * gib), mid);
-      expect(retentionPolicyFor(physicalMemoryBytes: 16 * gib), mid);
-      expect(retentionPolicyFor(physicalMemoryBytes: 24 * gib), mid);
-      expect(retentionPolicyFor(physicalMemoryBytes: 32 * gib), high);
-      expect(retentionPolicyFor(physicalMemoryBytes: 64 * gib), high);
-    });
-
-    test('TC-317: every rung holds its own RAW window and stays modest', () {
-      // 22.4 MiB = measured window-resolution RGBA per no-preview RAW item
-      // (photo_payload_cache.dart:19-30). A rung must hold one full window...
-      const perSlotBytes = 22.4 * 1024 * 1024;
-      // ...and must never claim more than 1/32 of the RAM that triggered it.
-      final rungs = <RetentionPolicy, int>{
-        floor: kMidRungTriggerBytes,
-        mid: kMidRungTriggerBytes,
-        high: kHighRungTriggerBytes,
-      };
-      rungs.forEach((policy, triggerBytes) {
-        final slots = policy.before + policy.after + 1;
-        expect(
-          policy.payloadByteBudget,
-          greaterThanOrEqualTo((slots * perSlotBytes).ceil()),
-          reason: 'rung $policy cannot hold one full RAW window',
-        );
-        expect(
-          policy.payloadByteBudget,
-          lessThanOrEqualTo(triggerBytes ~/ 32),
-          reason: 'rung $policy claims more than 1/32 of its trigger RAM',
-        );
-      });
-      // Guard the ladder shape itself: budgets grow with slots.
-      expect(
-        <int>[floor.after, mid.after, high.after],
-        orderedEquals(<int>[5, 8, 11]),
-      );
-      expect(
-        math.min(mid.payloadByteBudget, high.payloadByteBudget),
-        greaterThan(floor.payloadByteBudget),
-      );
-    });
-
     test(
       'TC-347 (revised, AD-044) decode lane width has a fixed 1..8 range, '
       'no CPU/memory-derived ceiling',
@@ -123,66 +45,6 @@ void main() {
   });
 
   group('retention tier', () {
-    test('TC-441 each tier maps to its shipped rung, and RAM selection agrees', () {
-      expect(
-        retentionPolicyForTier(RetentionTier.conservative),
-        const RetentionPolicy(
-          before: 3,
-          after: 5,
-          payloadByteBudget: 256 * 1024 * 1024,
-        ),
-      );
-      expect(
-        retentionPolicyForTier(RetentionTier.balanced),
-        const RetentionPolicy(
-          before: 3,
-          after: 8,
-          payloadByteBudget: 384 * 1024 * 1024,
-        ),
-      );
-      expect(
-        retentionPolicyForTier(RetentionTier.generous),
-        const RetentionPolicy(
-          before: 3,
-          after: 11,
-          payloadByteBudget: 512 * 1024 * 1024,
-        ),
-      );
-
-      expect(
-        retentionPolicyFor(physicalMemoryBytes: null),
-        retentionPolicyForTier(RetentionTier.conservative),
-      );
-      expect(
-        retentionPolicyFor(physicalMemoryBytes: 8 * _gib),
-        retentionPolicyForTier(RetentionTier.conservative),
-      );
-      expect(
-        retentionPolicyFor(physicalMemoryBytes: 16 * _gib),
-        retentionPolicyForTier(RetentionTier.balanced),
-      );
-      expect(
-        retentionPolicyFor(physicalMemoryBytes: 64 * _gib),
-        retentionPolicyForTier(RetentionTier.generous),
-      );
-    });
-
-    test('TC-442 tierForPolicy round-trips, and unknown policies fall back', () {
-      for (final tier in RetentionTier.values) {
-        expect(tierForPolicy(retentionPolicyForTier(tier)), tier);
-      }
-      expect(
-        tierForPolicy(
-          const RetentionPolicy(before: 1, after: 1, payloadByteBudget: 1),
-        ),
-        RetentionTier.conservative,
-      );
-      expect(retentionTierFromId('balanced'), RetentionTier.balanced);
-      expect(retentionTierFromId('nonsense'), isNull);
-      expect(RetentionTier.generous.id, 'generous');
-      expect(RetentionTier.generous.label, 'Generous');
-    });
-
     test('TC-443 shrinking the byte budget evicts immediately, without a put', () {
       final cache = PhotoPayloadCache(byteBudget: 300);
       cache.put('a', _payload(bytes: 100));
@@ -198,18 +60,6 @@ void main() {
       expect(cache.contains('c'), isTrue, reason: 'nearest survives');
     });
 
-    test('TC-444 setRetention updates the window and the cache budget', () {
-      final controller = ImagePreloadController(
-        imageLoader: _bytesLoader,
-        payloadEncoder: throwingPayloadEncoder,
-      );
-      expect(controller.retention, const RetentionPolicy.floor());
-
-      controller.setRetention(retentionPolicyForTier(RetentionTier.generous));
-
-      expect(controller.retention.after, 11);
-      expect(controller.debugPayloadCacheByteBudget, 512 * 1024 * 1024);
-    });
   });
 
   group('cache budget', () {

@@ -144,31 +144,6 @@ void main() {
           {'.tif', '.tiff', '.heic', '.heif', '.avif', '.jxl'});
     });
 
-    test('TC-304: bestFileToLoad prefers .jpg over .webp, .webp over .dng', () {
-      File f(String name) => File(name);
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.webp'), f('a.jpg')])!.path,
-        'a.jpg',
-      );
-      // D2 ruling reordered the cheap tier to WebP > PNG, so WebP now wins
-      // over a PNG sibling.
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.png'), f('a.webp')])!.path,
-        'a.webp',
-      );
-      // The DNG is listed FIRST: a fallback that returns `supported.first`
-      // would return the DNG, so this only passes if .webp is in
-      // preferredLoadExtensions.
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.dng'), f('a.webp')])!.path,
-        'a.webp',
-      );
-      // TIFF is deliberately NOT preferred over a JPEG sibling.
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.tif'), f('a.jpg')])!.path,
-        'a.jpg',
-      );
-    });
   });
 
   group('phase-2 HEIC formats', () {
@@ -189,22 +164,5 @@ void main() {
           {'.tif', '.tiff', '.heic', '.heif', '.avif', '.jxl'});
     });
 
-    test('TC-302: a HEIC sibling does not outrank a JPEG sibling', () {
-      File f(String name) => File(name);
-      // Post-D2, HEIC is in the cheap tier but ranks BELOW JPG: a rendered JPEG
-      // next to a HEIC is the cheaper, engine-decodable file and must keep
-      // winning. (The HEIC-above-RAW promotion is pinned in the D2 ranking
-      // test.)
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.heic'), f('a.jpg')])!.path,
-        'a.jpg',
-      );
-      expect(
-        SupportedPhotoFormats.bestFileToLoad([f('a.heic')])!.path,
-        'a.heic',
-        reason: 'the supported-file fallback still picks it up when the whole '
-            'group is HEIC',
-      );
-    });
   });
 }

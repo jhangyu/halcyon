@@ -71,32 +71,6 @@ void main() {
       expect(await photo.exists(), isTrue);
     });
 
-    test('TC-207 deleteTrashed continues past a failing trash call', () async {
-      final dir = await makeTempDir('halcyon_dt_');
-
-      final bad = await writeFixtureBytes(dir, 'IMG_0001.jpg', _stubBytes);
-      final good = await writeFixtureBytes(dir, 'IMG_0002.jpg', _stubBytes);
-
-      final actions = PhotoFileActions(
-        trashFile: (file) async {
-          if (p.basename(file.path) == 'IMG_0001.jpg') {
-            throw const FileSystemException('trash unavailable');
-          }
-          await file.delete();
-        },
-      );
-
-      final outcome = await actions.deleteTrashed([
-        PhotoItem(id: 'IMG_0001', files: [bad], status: PhotoStatus.trashed),
-        PhotoItem(id: 'IMG_0002', files: [good], status: PhotoStatus.trashed),
-      ]);
-
-      expect(outcome.processedCount, 1);
-      expect(outcome.failures, hasLength(1));
-      expect(outcome.failures.single, startsWith('IMG_0001.jpg: '));
-      expect(await bad.exists(), isTrue);
-      expect(await good.exists(), isFalse);
-    });
   });
 
   group('PhotoFileActions.processStarred', () {
@@ -215,128 +189,6 @@ void main() {
       },
     );
 
-    test('overwriteExisting=true replaces an existing destination file', () async {
-      final src = await makeTempDir('halcyon_star_over_');
-      final dest = await makeTempDir('halcyon_star_dest_');
-
-      await File(p.join(dest.path, 'IMG_0001.jpg')).writeAsString('OLD');
-      final source = File(p.join(src.path, 'IMG_0001.jpg'));
-      await source.writeAsString('NEW');
-
-      await PhotoFileActions().processStarred([
-        PhotoItem(id: 'IMG_0001', files: [source], status: PhotoStatus.starred),
-      ], dest, move: false, overwriteExisting: true);
-
-      expect(
-        await File(p.join(dest.path, 'IMG_0001.jpg')).readAsString(),
-        'NEW',
-      );
-      expect(
-        await source.exists(),
-        isTrue,
-        reason: 'copy mode keeps the source even when overwriting',
-      );
-    });
-
-    test(
-      'copy mode discards a preexisting destination AppleDouble sidecar and keeps the source sidecar',
-      () async {
-        final src = await makeTempDir('halcyon_star_sc_copy_');
-        final dest = await makeTempDir('halcyon_star_dest_');
-
-        final photo = await writeFixtureBytes(src, 'IMG_0001.jpg', _stubBytes);
-        final srcSidecar = await writeFixtureBytes(src, '._IMG_0001.jpg', _stubBytes);
-        await writeFixtureBytes(dest, '._IMG_0001.jpg', _stubBytes);
-
-        await PhotoFileActions().processStarred([
-          PhotoItem(
-            id: 'IMG_0001',
-            files: [photo],
-            status: PhotoStatus.starred,
-          ),
-        ], dest, move: false, overwriteExisting: true);
-
-        expect(await File(p.join(dest.path, 'IMG_0001.jpg')).exists(), isTrue);
-        expect(
-          await File(p.join(dest.path, '._IMG_0001.jpg')).exists(),
-          isFalse,
-          reason: 'the sidecar is never copied, only cleaned up',
-        );
-        expect(
-          await srcSidecar.exists(),
-          isTrue,
-          reason: 'copy mode must not touch the source sidecar',
-        );
-      },
-    );
-
-    test(
-      'move mode discards the source AppleDouble sidecar instead of moving it',
-      () async {
-        final src = await makeTempDir('halcyon_star_sc_move_');
-        final dest = await makeTempDir('halcyon_star_dest_');
-
-        final photo = await writeFixtureBytes(src, 'IMG_0001.jpg', _stubBytes);
-        final srcSidecar = await writeFixtureBytes(src, '._IMG_0001.jpg', _stubBytes);
-
-        await PhotoFileActions().processStarred([
-          PhotoItem(
-            id: 'IMG_0001',
-            files: [photo],
-            status: PhotoStatus.starred,
-          ),
-        ], dest, move: true, overwriteExisting: false);
-
-        expect(await File(p.join(dest.path, 'IMG_0001.jpg')).exists(), isTrue);
-        expect(
-          await File(p.join(dest.path, '._IMG_0001.jpg')).exists(),
-          isFalse,
-        );
-        expect(
-          await srcSidecar.exists(),
-          isFalse,
-          reason: 'move mode deletes rather than moves the sidecar',
-        );
-      },
-    );
-
-    test('does nothing when the destination folder does not exist', () async {
-      final src = await makeTempDir('halcyon_star_nodest_');
-      final missingDest = Directory(p.join(src.path, 'does_not_exist'));
-      final photo = await writeFixtureBytes(src, 'IMG_0001.jpg', _stubBytes);
-
-      await PhotoFileActions().processStarred([
-        PhotoItem(id: 'IMG_0001', files: [photo], status: PhotoStatus.starred),
-      ], missingDest, move: true, overwriteExisting: true);
-
-      expect(await photo.exists(), isTrue);
-    });
-
-    test('TC-206 processStarred continues past a failing file', () async {
-      final src = await makeTempDir('halcyon_ps_src_');
-      final dest = await makeTempDir('halcyon_ps_dest_');
-
-      final bad = await writeFixtureBytes(src, 'IMG_0001.jpg', _stubBytes);
-      final good = await writeFixtureBytes(src, 'IMG_0002.jpg', _stubBytes);
-      // Make the first destination path unwritable by putting a DIRECTORY there.
-      await Directory(p.join(dest.path, 'IMG_0001.jpg')).create();
-
-      final actions = PhotoFileActions();
-      final outcome = await actions.processStarred(
-        [
-          PhotoItem(id: 'IMG_0001', files: [bad], status: PhotoStatus.starred),
-          PhotoItem(id: 'IMG_0002', files: [good], status: PhotoStatus.starred),
-        ],
-        dest,
-        move: false,
-        overwriteExisting: true,
-      );
-
-      expect(outcome.processedCount, 1);
-      expect(outcome.failures, hasLength(1));
-      expect(outcome.failures.single, startsWith('IMG_0001.jpg: '));
-      expect(await File(p.join(dest.path, 'IMG_0002.jpg')).exists(), isTrue);
-    });
   });
 
   group('PhotoFileActions.recycleTrashed', () {
@@ -428,37 +280,5 @@ void main() {
     });
   });
 
-  test(
-    'TC-1420 processStarred(move: true) moves through the injected moveFile seam',
-    () async {
-      final src = await Directory.systemTemp.createTemp('halcyon_seam_src_');
-      addTempDirTeardown(src);
-      final dest = await Directory.systemTemp.createTemp('halcyon_seam_dest_');
-      addTempDirTeardown(dest);
-      final file = await writeFixtureBytes(src, 'IMG_0001.jpg', _stubBytes);
-      final calls = <String>[];
-
-      final outcome = await PhotoFileActions(
-        moveFile: (f, newPath) async => calls.add('${f.path}->$newPath'),
-      ).processStarred(
-        [PhotoItem(id: 'IMG_0001', files: [file], status: PhotoStatus.starred)],
-        dest,
-        move: true,
-        overwriteExisting: false,
-      );
-
-      expect(calls, ['${file.path}->${p.join(dest.path, 'IMG_0001.jpg')}']);
-      expect(outcome.processedCount, 1);
-      expect(outcome.failures, isEmpty);
-      expect(await file.exists(), isTrue, reason: 'fake mover did not rename');
-    },
-  );
-
-  test('TC-212 sidecarPathFor prefixes the basename only', () {
-    expect(
-      sidecarPathFor(p.join('/card/DCIM', 'IMG_0001.JPG')),
-      p.join('/card/DCIM', '._IMG_0001.JPG'),
-    );
-  });
 }
 

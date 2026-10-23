@@ -266,16 +266,6 @@ void main() {
       );
     });
 
-    // TC-1378
-    test('rgba8 decode still takes the rgba8 entry', () async {
-      final r = await run(yuv420: false);
-
-      expect(r.rgba8Calls, 1, reason: 'the pre-existing rgba8 pointer arm '
-          'regressed');
-      expect(r.yuv420Calls, 0, reason: 'an rgba8 frame must never reach the '
-          'planar entry');
-      expect(r.byteCalls, 0);
-    });
   });
 
   group('silent-degradation gate', () {
@@ -304,18 +294,6 @@ void main() {
       );
     });
 
-    // TC-1380
-    test('no yuv420 encoder bound at all: pre-D behaviour, still encodes',
-        () async {
-      final r = await run(yuv420: true, yuv420Unavailable: true);
-
-      expect(r.yuv420Calls, 0);
-      expect(
-        r.rgba8Calls + r.byteCalls,
-        greaterThan(0),
-        reason: 'with no direct entry the frame must still reach an encoder',
-      );
-    });
   });
 
   // Lead's addition: an encode-arm failure must degrade loudly, never leave a

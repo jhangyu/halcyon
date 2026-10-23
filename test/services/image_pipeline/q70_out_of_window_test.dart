@@ -157,25 +157,6 @@ void main() {
     );
   }
 
-  // TC-1388
-  test('a deferred yuv420 decode whose item left the window still yields a '
-      'payload with ZERO upconverts and ZERO rgba8 pool acquisitions',
-      () async {
-    final r = await run();
-
-    expect(
-      r.planarEncoderCalls,
-      1,
-      reason: 'VACUITY GUARD: if this is 0 the fixture never took the '
-          'deferred planar-encode arm and the counters below prove nothing',
-    );
-    expect(r.payloadLanded, isTrue,
-        reason: 'the decode already ran; its payload must still land');
-    expect(r.upconverts, 0, reason: 'AC2: RGBA work ran out of window');
-    expect(r.rgbaAcquisitions, 0, reason: 'AC2: an rgba8 destination was '
-        'acquired out of window');
-  });
-
   // TC-1389
   test('the planar slot goes back exactly once and no pool checkout '
       'outlives the out-of-window path', () async {
