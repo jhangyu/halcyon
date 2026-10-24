@@ -43,8 +43,10 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   (cadence/thrash, slot re-fault ≤ 1.5×, first-decode-after-idle ≤ +15 ms, reclaim-call caller-thread p95 ≤ 8 ms,
   cold-page re-access ≤ 2.0×). Remote CI only checks that the `ceyx_native_idle_shrink` export symbol exists.
 - **對應測試名**: `F7c_no_slots_no_drop`, `F7_slot_discard_returns_resident`, `F8_discarded_slot_reusable`,
-  `F9_allocator_trim_returns_free_pages`, `F10_cold_pages_handoff`, `G2_slot_refault_cost`,
-  `G4_reclaim_call_duration`, `G5_cold_page_refault_cost` (ceyx `native/tests/test_idle_funnel.cpp`);
+  `F9_allocator_trim_returns_free_pages`, `F10_cold_pages_handoff`, `G5_cold_page_refault_cost` (ceyx
+  `native/tests/test_idle_funnel.cpp`); `G2_slot_refault_cost` and `G4_reclaim_call_duration` moved out of the suite into the
+  perf tool `idle_funnel_perf` (ceyx `native/tools/perf/idle_funnel_perf.cpp`) by user ruling R15 2026-10-24
+  (`TEST_SUITE_90S_CONTRACT.md`), run with `cmake --build native/build --target idle_funnel_perf && ./native/build/idle_funnel_perf`;
   `plugin/test/reclaim_cadence_test.dart` (G1), `plugin/test/reclaim_request_test.dart`. Landed in ceyx v0.1.33 / Halcyon
   v1.0.19.
 - **裁決出處**: `memreclaim-spec.md` §9 OQ-1 "RULED 2026-10-04 (OQ-1 resolution)" items 1–4 (Windows binding of item 6 is
