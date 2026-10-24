@@ -141,3 +141,36 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **對應測試名**: `selectSmallestReachingTarget picks the smallest preview that reaches the target`
   (`dart_image_loader_test.dart:378`).
 - **裁決出處**: user ruling 2026-10-23 (export preview floor = export long edge), commit `9e0fca5`.
+
+## INV-10 Full-resolution viewer decodes into the native GPU display surface
+
+- **行為**: The full-resolution viewer shows the decode through the native GPU display surface of the ceyx plugin, on every
+  platform. `decodeImageFromPixels` stays only on thumbnail paths.
+- **適用平台**: all platforms with the ceyx native library.
+- **驗證方式**: grep `lib/` for `decodeImageFromPixels` finds hits only on thumbnail paths; flutter analyze = 0 issues.
+- **對應測試名**: none — code review and grep.
+- **裁決出處**: user ruling 2026-10-23 (D9): Halcyon full-resolution viewer also moves to the native GPU display surface;
+  `decodeImageFromPixels` stays only for thumbnails in both repositories.
+
+## INV-11 Decode device option and effective parallelism are shown to the user
+
+- **行為**: Settings expose a user-facing GPU device option (default: the integrated GPU on machines with an integrated
+  and a discrete GPU). Decodes queue for free VRAM; the settings UI shows the effective (VRAM-limited) parallelism next to
+  the user's own lane setting. The user's setting itself stays unclamped (INV-8 range 1..8 holds).
+- **適用平台**: all.
+- **驗證方式**: user review of the settings UI on a dual-GPU machine.
+- **對應測試名**: none — user visual review.
+- **裁決出處**: user rulings 2026-10-23 (D2 "Default to the integrated GPU; add a user-facing device option." and D3).
+
+## INV-12 Single test entry within 40 s
+
+- **行為**: `python3 scripts/run_tests.py` with no arguments is the only test entry and finishes in under 40 s with zero
+  failures. It exits non-zero when the total or any single test exceeds its limit (slowest cases listed), fails on
+  fixed-delay wait words in the test directories, and prints the skip count. No flag, environment switch or default
+  skips tests to meet the budget. The idle-funnel wiring test stays. Polling tests use a production completion signal and an
+  injectable clock for the debounce. `scripts/capture_perf.py` and `scripts/analyze_perf.py` are spare perf tools kept outside
+  the suite. Test Python requirements are a tracked file and the entry fails fast naming a missing module.
+- **適用平台**: all.
+- **驗證方式**: run the entry; the last lines carry total time and skip count.
+- **對應測試名**: the entry itself (`scripts/run_tests.py`).
+- **裁決出處**: user rulings 2026-10-24 R2, R3, R4, R6, R7b, R8 and amendment A7 in `docs/logs/2026-10-24/TEST_SUITE_90S_CONTRACT.md`.
