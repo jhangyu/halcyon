@@ -51,18 +51,14 @@ Future<void> main() async {
   } else {
     await runLegacyPrefsMigration();
   }
-  // GPU pipeline cache file, set before the first decode so compiled GPU
-  // pipelines persist across launches (Vulkan; the native side answers -1 on
-  // Metal). Without a file the cache lives in memory only. A cache problem
-  // must never block startup or decoding.
-  try {
-    final cacheDirectory = await getApplicationCacheDirectory();
-    DngDecoderService().setPipelineCachePath(
-      '${cacheDirectory.path}/dng_vk_pipeline.cache',
-    );
-  } catch (error) {
-    debugPrint('startup.pipelineCache|failed=$error');
-  }
+  // GPU pipeline cache file (Vulkan pipeline cache, Metal binary archive),
+  // set before the first decode so compiled GPU pipelines persist across
+  // launches. A failing setup throws and stops startup: the call names the
+  // path and the native code.
+  final cacheDirectory = await getApplicationCacheDirectory();
+  DngDecoderService().setPipelineCachePath(
+    '${cacheDirectory.path}/dng_pipeline.cache',
+  );
   // ONE reading, taken before runApp, from the same native function the
   // ceyx decoder's own width recommendation reads (fork A2 removed).
   final physicalMemoryBytes = ceyxPhysicalMemoryBytes();
