@@ -695,7 +695,6 @@ class TierTwoScheduler {
 
     for (final i in indices) {
       final item = items[i];
-      if (_shownOnDisplaySurface(item.id)) continue;
       final payload = _currentPayloadFor(item.id);
       if (payload == null) {
         if (!enqueueMissingLoads) continue;
@@ -713,6 +712,9 @@ class TierTwoScheduler {
         );
         continue;
       }
+      // A display-surface item still gets the catch-up LOAD above (its payload
+      // feeds the sidebar thumbnail), but never a tier-2 entry.
+      if (_shownOnDisplaySurface(item.id)) continue;
       // Only skip if the ready flag was set for THIS payload -- if the item's
       // payload was replaced since the last decode (e.g. it briefly left the
       // retention window), the flag is stale and the decode must be redone
