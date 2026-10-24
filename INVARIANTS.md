@@ -180,7 +180,10 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **行為**: `scripts/run_tests.py` totals at most 40 s (`SUITE_BUDGET_S`, `scripts/run_tests.py:93`) and each test at most 1 s
   (`PER_TEST_LIMIT_S`, `:94`). Ceyx's entry stays at 90 s total and 1 s per case (ceyx `INVARIANTS.md`); any standalone gate
   run takes at most 150 s. The limits are never raised and no extension is requested. Every app operation finishes within
-  500 ms, so a slow test means a root cause in production code or in the test, to be found and fixed.
+  500 ms, so a slow test means a root cause in production code or in the test, to be found and fixed. The 1 s is the test
+  allowance over the 500 ms app figure and is a hard deadline for every individual check: a check over 1 s is by definition
+  a defect in the code (production or test) to fix, never a limit to raise. In a multi-check case with a recorded case
+  limit, the case total is a ceiling that only goes down and each check inside it is still bound by 1 s.
 - **適用平台**: all.
 - **驗證方式**: the entry's own budget enforcement (non-zero exit over a limit).
 - **對應測試名**: the entry itself (`scripts/run_tests.py`).
