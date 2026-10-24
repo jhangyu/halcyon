@@ -17,6 +17,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decode_lane.dart';
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
+
+import '../../support/preload_fixtures.dart';
 
 void main() {
   group('DecodeLane re-enqueue estimate', () {
@@ -27,7 +30,12 @@ void main() {
       'an UNCHARGED re-enqueue does not zero a pending charged estimate',
       () async {
         final budget = InflightBytesBudget(maxBytes: 100);
-        final lane = DecodeLane(width: 1, budget: budget);
+        final progress = PipelineProgress();
+        final lane = DecodeLane(
+          width: 1,
+          budget: budget,
+          onBodySettled: progress.markSettled,
+        );
         final blockerGate = Completer<void>();
         final victimGate = Completer<void>();
 
@@ -73,9 +81,11 @@ void main() {
         );
 
         victimGate.complete();
-        while (lane.pendingCount > 0 || lane.isBusy) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
+        await waitForState(
+          progress,
+          () => lane.pendingCount == 0 && !lane.isBusy,
+          reason: 'the lane to drain',
+        );
         expect(budget.inFlightBytes, 0);
       },
     );

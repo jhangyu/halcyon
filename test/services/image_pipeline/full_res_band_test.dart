@@ -31,10 +31,10 @@ Future<NativeImageResult> _loader(
 }) async =>
     NativeImageBytes(Uint8List.fromList(tinyPngBytes));
 
-ImagePreloadController _controller() {
+ImagePreloadController _controller(ManualTimers timers) {
   final controller = ImagePreloadController(
     scheduleFrameCallback: immediateFrameCallback,
-    navigationDebounce: Duration.zero,
+    createTimer: timers.create,
     imageLoader: _loader,
     dngDecoder: (path) async => fail('cheap rung must not RAW-decode'),
   );
@@ -75,7 +75,8 @@ void main() {
       'neighbours outside keep payload only',
       (tester) async {
         await tester.runAsync(() async {
-          final controller = _controller();
+          final timers = ManualTimers();
+          final controller = _controller(timers);
           addTearDown(controller.dispose);
           final photos = paddedItems(16);
           const cur = 6;
@@ -86,13 +87,15 @@ void main() {
             selectedItemId: photos[cur].id,
             notifyLoaded: () {},
           );
-          await until(
+          await waitForState(
+            controller.progress,
             () => band.every(controller.isFullSizeReady),
             reason: 'band -1..+2 to reach full resolution',
           );
-          // Let any stray out-of-band publish/eviction land before asserting
-          // the set (a superset must not slip through on timing).
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          // Let the debounced sweep and every stray out-of-band
+          // publish/eviction land before asserting the set (a superset must
+          // not slip through on timing).
+          await settleWithClock(controller, timers);
 
           expect(controller.debugTierTwoKeyIds, band);
           for (final i in [cur - 2, cur + 3]) {
@@ -111,7 +114,8 @@ void main() {
       'entrants decode, set equals the new band exactly',
       (tester) async {
         await tester.runAsync(() async {
-          final controller = _controller();
+          final timers = ManualTimers();
+          final controller = _controller(timers);
           addTearDown(controller.dispose);
           final photos = paddedItems(16);
           Set<String> bandAt(int cur) =>
@@ -123,11 +127,13 @@ void main() {
               selectedItemId: photos[cur].id,
               notifyLoaded: () {},
             );
-            await until(
+            await waitForState(
+              controller.progress,
               () => bandAt(cur).every(controller.isFullSizeReady),
               reason: 'band around $cur to reach full resolution',
             );
-            await until(
+            await waitForState(
+              controller.progress,
               () => controller.debugTierTwoKeyIds.length == bandAt(cur).length,
               reason: 'leavers of the previous band to be evicted',
             );
@@ -142,7 +148,8 @@ void main() {
       'TC-1464 clamped at both list ends the band shrinks, never wraps',
       (tester) async {
         await tester.runAsync(() async {
-          final controller = _controller();
+          final timers = ManualTimers();
+          final controller = _controller(timers);
           addTearDown(controller.dispose);
           final photos = paddedItems(10);
 
@@ -152,9 +159,10 @@ void main() {
             notifyLoaded: () {},
           );
           final head = {photos[0].id, photos[1].id, photos[2].id};
-          await until(() => head.every(controller.isFullSizeReady),
+          await waitForState(
+              controller.progress, () => head.every(controller.isFullSizeReady),
               reason: 'clamped head band 0..+2');
-          await Future<void>.delayed(const Duration(milliseconds: 400));
+          await settleWithClock(controller, timers);
           expect(controller.debugTierTwoKeyIds, head);
 
           await controller.preloadImages(
@@ -163,9 +171,11 @@ void main() {
             notifyLoaded: () {},
           );
           final tail = {photos[8].id, photos[9].id};
-          await until(() => tail.every(controller.isFullSizeReady),
+          await waitForState(
+              controller.progress, () => tail.every(controller.isFullSizeReady),
               reason: 'clamped tail band -1..0');
-          await until(() => controller.debugTierTwoKeyIds.length == 2,
+          await waitForState(
+              controller.progress, () => controller.debugTierTwoKeyIds.length == 2,
               reason: 'head band to be evicted');
           expect(controller.debugTierTwoKeyIds, tail);
         });
@@ -180,6 +190,7 @@ void main() {
       () async {
         final controller = ImagePreloadController(
           scheduleFrameCallback: immediateFrameCallback,
+          createTimer: ManualTimers().create,
           imageLoader: _loader,
           dngDecoder: (path) async => fail('cheap rung must not RAW-decode'),
         );
@@ -204,7 +215,8 @@ void main() {
         notifier.addListener(record);
         addTearDown(() => notifier.removeListener(record));
 
-        await until(
+        await waitForState(
+          controller.progress,
           () => notifier.value.stage == PayloadStage.tierTwoReady,
           reason: 'first convergence to full resolution (seen: $stages)',
         );
@@ -212,11 +224,13 @@ void main() {
 
         // Beyond the band: selection 8 -> band 7..10, target at -3.
         state.selectItem(state.items[8].id);
-        await until(
+        await waitForState(
+          controller.progress,
           () => !controller.isFullSizeReady(target.id),
           reason: 'band leaver to lose its full-size entry',
         );
-        await until(
+        await waitForState(
+          controller.progress,
           () => notifier.value.stage != PayloadStage.tierTwoReady,
           reason: 'notifier must leave tierTwoReady on eviction — a stale '
               'ready state is the gap this test closes (seen: $stages)',
@@ -225,7 +239,8 @@ void main() {
         // Return.
         final ticksBeforeReturn = stages.length;
         state.selectItem(target.id);
-        await until(
+        await waitForState(
+          controller.progress,
           () => notifier.value.stage == PayloadStage.tierTwoReady,
           reason: 're-entry to converge again (seen: $stages)',
         );

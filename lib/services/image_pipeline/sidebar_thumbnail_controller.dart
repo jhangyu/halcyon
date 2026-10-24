@@ -8,6 +8,7 @@ import 'lane_priority.dart';
 import 'derive_queue.dart';
 import 'image_preload_controller.dart' show thumbnailPrefetchMargin;
 import 'photo_payload.dart';
+import 'pipeline_progress.dart';
 import 'thumbnail_derivation.dart';
 
 /// Everything the sidebar thumbnail strip owns.
@@ -32,6 +33,8 @@ class SidebarThumbnailController {
     required Future<void> Function(PhotoItem item) ensurePayload,
     required Set<String> Function() retentionIds,
     required VoidCallback republishEvictionPriority,
+    required PipelineProgress progress,
+    required TimerFactory createTimer,
     void Function(String id)? onTileLanded,
     // Construction default for this class's OWN unit tests only: production
     // always passes the derived width explicitly (`deriveQueueWidth:
@@ -48,8 +51,19 @@ class SidebarThumbnailController {
        _decodeLane = decodeLane,
        _ensurePayload = ensurePayload,
        _retentionIds = retentionIds,
-       _deriveQueue = DeriveQueue(width: deriveQueueWidth),
+       _progress = progress,
+       _createTimer = createTimer,
+       _deriveQueue = DeriveQueue(
+         width: deriveQueueWidth,
+         onJobSettled: progress.markSettled,
+       ),
        _republishEvictionPriority = republishEvictionPriority;
+
+  /// The owner's completion signal: every sweep and derive job reports to it.
+  final PipelineProgress _progress;
+
+  /// The clock behind the scroll debounce (see [TimerFactory]).
+  final TimerFactory _createTimer;
 
   final SourcePayload? Function(String id) _peekPayload;
   final bool Function(String id) _hasPayload;
@@ -195,6 +209,10 @@ class SidebarThumbnailController {
   /// [StageWidths.derive] clamped the configured value once at the source.
   /// NARROWING never pre-empts -- see [DeriveQueue.width].
   void setDeriveQueueWidth(int width) => _deriveQueue.width = width;
+
+  /// Whether no derive job is queued or running.
+  bool get isDeriveQueueIdle =>
+      _deriveQueue.pendingCount == 0 && _deriveQueue.runningCount == 0;
 
   /// Read-through to the queue, never a shadow field (same rule as
   /// [ImagePreloadController.decodeLaneWidth]). Public rather than
@@ -471,7 +489,7 @@ class SidebarThumbnailController {
     final generation = ++_batchGeneration;
 
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 100), () async {
+    Future<void> sweep() async {
       // Visible first, top to bottom; then outward from the viewport edges,
       // one row below then one row above, so the direction the user is more
       // likely to scroll is never starved by the other side.
@@ -596,7 +614,12 @@ class SidebarThumbnailController {
           );
         }
       }
-    });
+    }
+
+    _debounceTimer = _createTimer(
+      const Duration(milliseconds: 100),
+      () => _progress.track(sweep()),
+    );
   }
 
   void reset() {

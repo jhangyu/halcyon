@@ -10,6 +10,7 @@ import 'package:halcyon_flutter/services/image_pipeline/decode_lane.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_service.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
@@ -31,7 +32,8 @@ import '../../support/preload_fixtures.dart';
 void main() {
   group('decode lane', () {
     test('TC-345 a throwing body does not wedge any runner', () async {
-      final lane = DecodeLane(width: 2);
+      final progress = PipelineProgress();
+      final lane = DecodeLane(width: 2, onBodySettled: progress.markSettled);
       final done = <String>[];
       lane.enqueue(
         (LaneTaskKind.payload, 'bad'),
@@ -43,9 +45,11 @@ void main() {
         priority: 1,
         body: () async => done.add('good'),
       );
-      while (lane.pendingCount > 0 || lane.isBusy) {
-        await Future<void>.delayed(const Duration(milliseconds: 1));
-      }
+      await waitForState(
+        progress,
+        () => lane.pendingCount == 0 && !lane.isBusy,
+        reason: 'the lane to drain',
+      );
       expect(done, ['good']);
     });
 
@@ -150,11 +154,13 @@ void main() {
       () async {
         final loadsByPath = <String, int>{};
         final gate = Completer<void>();
+        final firstLoadStarted = Completer<void>();
 
         final controller = ImagePreloadController(
           decodeLaneWidth: 2,
           imageLoader: (path, {required purpose, int? targetLongEdge}) async {
             loadsByPath[path] = (loadsByPath[path] ?? 0) + 1;
+            if (!firstLoadStarted.isCompleted) firstLoadStarted.complete();
             // Hold the FIRST load open so a second entrant, if the claim is
             // still taken after the probe await, has every opportunity to
             // start its own load. Later loads are not gated, so a defective
@@ -187,7 +193,7 @@ void main() {
         );
 
         // Let both entrants get past the probe await before anything lands.
-        await pumpUntil(() => loadsByPath.isNotEmpty);
+        await firstLoadStarted.future;
         for (var i = 0; i < 8; i++) {
           await Future<void>.delayed(Duration.zero);
         }
@@ -206,7 +212,8 @@ void main() {
         // preloadImages futures no longer implies the load has landed -- the
         // pass returns once the window is issued. The single-load and
         // no-replacement assertions around this line are unchanged.
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.payloadFor(selected.id) != null,
           reason: 'the contended payload to land',
         );
@@ -215,9 +222,7 @@ void main() {
 
         // A late second load would replace the cached payload object and
         // silently orphan the tier-1 ImageCache key (bytes identity).
-        for (var i = 0; i < 8; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
+        await pumpEventLoop(8);
         expect(
           identical(controller.payloadFor(selected.id), landed),
           isTrue,

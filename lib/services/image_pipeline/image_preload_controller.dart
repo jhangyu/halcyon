@@ -21,6 +21,7 @@ import 'payload_state.dart';
 import 'photo_payload.dart';
 import 'photo_payload_cache.dart';
 import 'photo_source.dart';
+import 'pipeline_progress.dart';
 import 'prefetch_scheduler.dart';
 import 'raw_full_res_image.dart';
 import 'raw_pixels_image.dart';
@@ -125,6 +126,9 @@ class ImagePreloadController {
     // the production 250ms tier-2 quiet period instead of waiting it out in
     // real time. Production callers must not pass this.
     Duration navigationDebounce = tierTwoNavigationDebounce,
+    // The clock behind the tier-2 navigation debounce and the sidebar's scroll
+    // debounce. Production passes nothing and gets the real timer.
+    TimerFactory createTimer = Timer.new,
     // The decoder supplier the DEFERRED full-size residency job consults
     // (compressed-residency v2 Task 4). OPT-IN: null -- the default -- means
     // the job takes the already-specced "no decoder" abandon exit (plan Task 3
@@ -145,6 +149,7 @@ class ImagePreloadController {
     DngFullDecoder? Function()? deferredEncodeDecoder,
   }) : _deferredEncodeDecoder = deferredEncodeDecoder,
        _navigationDebounce = navigationDebounce,
+       _createTimer = createTimer,
        _retention = retention,
        _explicitInflightByteBudgetOverride = inflightByteBudget,
        _physicalMemoryBytes = physicalMemoryBytes,
@@ -191,6 +196,7 @@ class ImagePreloadController {
     _decodeLane = DecodeLane(
       width: _decodeLaneWidthAtBuild,
       budget: _inflight,
+      onBodySettled: _progress.markSettled,
     );
     // Push the widths the stages were BUILT with, not just later changes:
     // until the stored preference hydrates and calls [setDecodeLaneWidth], the
@@ -215,6 +221,42 @@ class ImagePreloadController {
 
   /// See the constructor's test-only seam note; wired into [_tierTwoScheduler].
   final Duration _navigationDebounce;
+
+  /// The debounce clock (constructor `createTimer`).
+  final TimerFactory _createTimer;
+
+  /// The debounce clock as the scheduler and the sidebar receive it: each
+  /// fired debounce also reports to [progress], so a listener re-reads state
+  /// after a sweep even when the sweep started no work.
+  Timer _signallingTimer(Duration duration, void Function() callback) =>
+      _createTimer(duration, () {
+        callback();
+        _progress.markSettled();
+      });
+
+  final PipelineProgress _progress = PipelineProgress();
+
+  /// The pipeline's completion signal: notifies every time a unit of work
+  /// settles (see [PipelineProgress]). Pair it with [isIdle] or any other
+  /// read of this controller's state to wait for that state without a clock.
+  Listenable get progress => _progress;
+
+  /// Whether no pipeline work is queued, running or armed to start: no
+  /// pending navigation pass, no lane/encode/derive body, no tracked off-lane
+  /// future, no publish waiting for a frame and no full-size decode in flight.
+  /// A debounce timer that has not fired is NOT covered: whoever owns the
+  /// clock decides when it fires.
+  bool get isIdle =>
+      !_intentPassScheduled &&
+      _pendingIntent == null &&
+      _progress.inFlight == 0 &&
+      _decodeLane.pendingCount == 0 &&
+      !_decodeLane.isBusy &&
+      _encodeStage.pendingCount == 0 &&
+      _encodeStage.runningCount == 0 &&
+      _sidebar.isDeriveQueueIdle &&
+      _pacer.queuedCount == 0 &&
+      !_tierTwo.hasPendingDecode;
 
   /// Re-tunes retention at runtime (the user's memory-tier setting).
   ///
@@ -436,6 +478,8 @@ class ImagePreloadController {
     ),
     retentionIds: () => _retentionIds,
     republishEvictionPriority: _republishEvictionPriority,
+    progress: _progress,
+    createTimer: _signallingTimer,
     onTileLanded: _markThumbnailReady,
     deriveQueueWidth: _stageWidths.derive,
   );
@@ -853,6 +897,7 @@ class ImagePreloadController {
   /// derived on first [stateFor] anyway, so materialising a notifier here
   /// would grow the map for items nobody is watching.
   void _markStage(String id, PayloadStage stage) {
+    _progress.markSettled();
     final notifier = _payloadStates[id];
     if (notifier == null) return;
     final current = notifier.value;
@@ -886,6 +931,7 @@ class ImagePreloadController {
   /// Runs synchronously inside `_cache.put` or a registry mutation: it touches
   /// [_payloadStates] only and never calls back into either's mutating API.
   void _refreshPayloadState(String id) {
+    _progress.markSettled();
     final notifier = _payloadStates[id];
     if (notifier == null) return;
     notifier.trySetValue(_derivedStateFor(id));
@@ -894,6 +940,7 @@ class ImagePreloadController {
   /// The sidebar wrote a derived tile for [id]. A separate axis from the stage
   /// ladder -- see [PayloadState.thumbnailReady].
   void _markThumbnailReady(String id) {
+    _progress.markSettled();
     final notifier = _payloadStates[id];
     if (notifier == null) return;
     notifier.trySetValue(notifier.value.copyWith(thumbnailReady: true));
@@ -1085,6 +1132,7 @@ class ImagePreloadController {
     dngDecoder: () => _source.dngDecoder,
     exifOrientationFor: (id) => _exifOrientations[id],
     navigationDebounce: _navigationDebounce,
+    createTimer: _signallingTimer,
     compositeGate: _compositeGate,
     // Contract deliverable 2: tier-2 full-resolution publishes now go
     // through the controller's ONE pacer instance, not a second pacing
@@ -1476,7 +1524,7 @@ class ImagePreloadController {
     if (thumbItems != null && startIdx != null && endIdx != null) {
       // Unawaited by design: the sidebar's own contract is "the sweep has been
       // SCHEDULED", and its 100ms debounce owns the rest.
-      unawaited(
+      _progress.track(
         _sidebar.preloadThumbnails(
           items: thumbItems,
           startIdx: startIdx,
@@ -1654,7 +1702,7 @@ class ImagePreloadController {
       final routeAfter = routedGate;
       final routed = Completer<void>();
       routedGate = routed.future;
-      unawaited(
+      _progress.track(
         _issueWindowItem(
           items[i],
           routeAfter: routeAfter,
@@ -2156,7 +2204,7 @@ class ImagePreloadController {
           (LaneTaskKind.payload, id),
           _encodePublishTailBytes,
         );
-        unawaited(
+        _progress.track(
           _finishOffLane(
             item,
             decode: decode,

@@ -1,4 +1,4 @@
-import 'package:flutter_test/flutter_test.dart';
+import 'dart:async';
 
 /// [rounds] zero-delay event-loop turns (microtasks + zero-duration timers).
 /// NO default on purpose: every call site states its round count, so the
@@ -9,32 +9,53 @@ Future<void> pumpEventLoop(int rounds) async {
   }
 }
 
-/// Polls (10 ms real-time steps, up to [timeout]) until [condition] holds.
-/// Never fails by itself: on timeout it returns false and the caller's own
-/// `expect` reports the failure with its original reason. A fixed
-/// [pumpEventLoop] count cannot wait for real I/O, so under CPU load it ends
-/// before the work does.
-Future<bool> pumpUntil(
-  bool Function() condition, {
-  Duration timeout = const Duration(seconds: 5),
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  while (!condition()) {
-    if (DateTime.now().isAfter(deadline)) return false;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  return true;
-}
-
 /// Runs a scheduled frame callback immediately (synchronously) instead of
 /// waiting for a real frame, which a headless test binding never produces.
 void immediateFrameCallback(void Function() callback) => callback();
 
-/// Bounded stand-in for `pumpAndSettle()`: one pump, then 20 frames of 16 ms —
-/// enough for dialog/menu/scroll animations without polling for full rest.
-Future<void> settleFrames(WidgetTester tester) async {
-  await tester.pump();
-  for (var i = 0; i < 20; i++) {
-    await tester.pump(const Duration(milliseconds: 16));
+/// A debounce clock the test drives: a timer made by [create] fires only when
+/// the test calls [fireAll], never because wall time passed. Pass [create] as
+/// a `createTimer` argument.
+class ManualTimers {
+  final List<_ManualTimer> _timers = [];
+
+  Timer create(Duration duration, void Function() callback) {
+    final timer = _ManualTimer(callback);
+    _timers.add(timer);
+    return timer;
+  }
+
+  /// Timers created and neither fired nor cancelled.
+  int get activeCount => _timers.where((timer) => timer.isActive).length;
+
+  /// Fires every active timer once, in creation order. A timer a callback
+  /// creates waits for the next call.
+  void fireAll() {
+    final due = _timers.where((timer) => timer.isActive).toList();
+    _timers.clear();
+    for (final timer in due) {
+      timer.fire();
+    }
+  }
+}
+
+class _ManualTimer implements Timer {
+  _ManualTimer(this._callback);
+
+  void Function()? _callback;
+
+  @override
+  bool get isActive => _callback != null;
+
+  @override
+  int get tick => 0;
+
+  @override
+  void cancel() => _callback = null;
+
+  void fire() {
+    final callback = _callback;
+    _callback = null;
+    callback?.call();
   }
 }

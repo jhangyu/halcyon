@@ -8,9 +8,8 @@ import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
-import '../../support/preload_fixtures.dart' show until;
+import '../../support/preload_fixtures.dart' show waitForState;
 import '../../support/loader_stubs.dart';
-import '../../support/event_loop.dart';
 
 void main() {
   // S1.1/S1.4 (2026-09-11). Replaces the `inflightByteBudgetFor` group, which
@@ -236,7 +235,8 @@ void main() {
             notifyLoaded: () {},
           )
           .timeout(const Duration(seconds: 5));
-      await pumpUntil(
+      await waitForState(
+          controller.progress,
           () => controller.debugAdmissionAdjustmentCount == 1 &&
               controller.debugInflightBytes == 0);
       expect(controller.debugInflightBytes, 0);
@@ -251,11 +251,14 @@ void main() {
 
     // TC-1135 (AC1)
     test('an encode that throws still releases its tail charge', () async {
+      var encodeCalls = 0;
       final controller = buildController(
         decoder: (path) async => decodedFixture(),
         encoder:
-            (rgba, {required width, required height, required quality}) async =>
-                throw StateError('encoder down'),
+            (rgba, {required width, required height, required quality}) async {
+              encodeCalls++;
+              throw StateError('encoder down');
+            },
         decodeLaneWidth: 1,
       );
       addTearDown(controller.dispose);
@@ -267,8 +270,16 @@ void main() {
           notifyLoaded: () {},
         ),
       );
-      await until(
-        () => controller.debugInflightBytes == 0,
+      // The ledger also reads 0 before anything is admitted, so wait for the
+      // encode to have run and every charge to have settled.
+      await waitForState(
+        controller.progress,
+        () => encodeCalls == 1 && controller.isIdle,
+        reason: 'the throwing encode to run and the pipeline to settle',
+      );
+      expect(
+        controller.debugInflightBytes,
+        0,
         reason: 'a throwing encode must still release its tail charge',
       );
     });

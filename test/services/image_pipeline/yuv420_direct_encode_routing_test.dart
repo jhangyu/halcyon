@@ -37,6 +37,7 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_source.dart';
 import 'package:image/image.dart' as img;
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
+import '../../support/preload_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -176,7 +177,7 @@ void main() {
       selectedItemId: 'a',
       notifyLoaded: () {},
     );
-    await pumpUntil(() => yuv420Calls + rgba8Calls + byteCalls > 0);
+    await waitForState(controller.progress, () => yuv420Calls + rgba8Calls + byteCalls > 0);
     await pumpEventLoop(40);
     planarReleasedAfterEncode = planarReleased;
 
