@@ -227,25 +227,12 @@ class AppState extends ChangeNotifier {
   /// photos.
   final IdlePublishScheduler _publishScheduler;
 
-  @visibleForTesting
-  IdlePublishScheduler get debugPublishScheduler => _publishScheduler;
-
   /// Signals the idle-publish scheduler that the user is actively
   /// interacting right now (residual-jank-diagnosis.md fix #6). [selectItem]
   /// (keyboard/programmatic navigation) already calls this; pointer/scroll
   /// wiring lives in the views layer and is a follow-up outside this file's
   /// ownership boundary.
   void noteInputActivity() => _publishScheduler.noteInputActivity();
-
-  /// One mechanically checkable answer to "is production actually paced"
-  /// (contract AC1), so the test does not have to read private state.
-  @visibleForTesting
-  // ignore: invalid_use_of_visible_for_testing_member
-  bool get debugPublishPacingWired =>
-      // ignore: invalid_use_of_visible_for_testing_member
-      _preloadController.debugPacerHasFrameHook &&
-      // ignore: invalid_use_of_visible_for_testing_member
-      _preloadController.debugCompositeGateIsPaced;
 
   /// What the deferred residency job inside the controller this AppState
   /// BUILT will actually get when it asks for a decoder (v2 Task 4).

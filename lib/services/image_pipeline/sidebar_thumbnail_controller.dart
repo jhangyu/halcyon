@@ -198,11 +198,6 @@ class SidebarThumbnailController {
 
   Set<String> get enqueuedIds => Set<String>.unmodifiable(_enqueuedIds);
 
-  /// Test-only window into the derivation queue's state, so a test can assert
-  /// what would run next without racing the queue's own microtask pump.
-  @visibleForTesting
-  DeriveQueue get debugDeriveQueue => _deriveQueue;
-
   /// Live width change, pushed from [ImagePreloadController._applyStageWidths].
   ///
   /// No clamp here on purpose: [DeriveQueue.width]'s setter clamps below 1 and
@@ -219,11 +214,6 @@ class SidebarThumbnailController {
   /// `@visibleForTesting` because the owning controller reads it back to
   /// expose its own propagation assertions.
   int get deriveQueueWidth => _deriveQueue.width;
-
-  /// Test-only: this sweep's row distance for [id], or null if [id] was not
-  /// part of the latest sweep's order.
-  @visibleForTesting
-  int? debugRowDistanceFor(String id) => _rowDistanceById[id];
 
   /// A payload that can NEVER be produced is also a tile that can never be
   /// produced. Without this the sidebar would wait forever on a file the

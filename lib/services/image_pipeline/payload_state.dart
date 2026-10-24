@@ -101,9 +101,6 @@ class PayloadStateNotifier extends ValueNotifier<PayloadState> {
 
   bool _disposed = false;
 
-  @visibleForTesting
-  bool get isDisposed => _disposed;
-
   /// Writes [next] unless this notifier has been disposed. Returns true when
   /// the value actually changed.
   bool trySetValue(PayloadState next) {

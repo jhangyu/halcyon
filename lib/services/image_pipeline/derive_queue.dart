@@ -62,12 +62,6 @@ class DeriveQueue {
   int get runningCount => _running;
   int get pendingCount => _pending.length;
 
-  /// Priorities currently queued (not yet started), in submission order.
-  /// Debug-only: lets a test assert what would run next without racing the
-  /// microtask pump.
-  List<int> get debugPendingPriorities =>
-      List.unmodifiable(_pending.map((job) => job.priority));
-
   Future<T> submit<T>(int priority, Future<T> Function() body) {
     final job = _Job<T>(priority, _sequence++, body);
     _pending.add(job as _Job<Object?>);

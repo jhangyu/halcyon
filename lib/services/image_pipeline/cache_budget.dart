@@ -199,10 +199,4 @@ abstract final class ImageCacheBudget {
     PerfLog.log('cache.budget|bytes=$budget|largest_px=$pixels');
   }
 
-  @visibleForTesting
-  static void debugReset() {
-    _configured = false;
-    _largestFullResolutionPixels = kReferenceFullResolutionPixels;
-    debugLastObserved = null;
-  }
 }

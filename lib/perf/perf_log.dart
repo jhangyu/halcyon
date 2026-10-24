@@ -71,9 +71,6 @@ class StallProbeCalculator {
 
   int _expectedMs = 0;
 
-  @visibleForTesting
-  int get debugExpectedMs => _expectedMs;
-
   /// Call once per probe fire with the stopwatch's current elapsed
   /// milliseconds. Returns the drift to log, or `null` if within budget.
   int? tick(int elapsedMs) {

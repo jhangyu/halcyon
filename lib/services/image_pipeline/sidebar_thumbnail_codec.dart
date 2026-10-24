@@ -77,9 +77,3 @@ Future<Uint8List> sidebarCacheBytes(
     return encoded;
   }
 }
-
-/// The default [sidebarCacheBytes] uses, exposed so a test can assert the
-/// shared-constant wiring: a default parameter value is not otherwise
-/// reachable from outside the function.
-@visibleForTesting
-const int defaultSidebarJpegQuality = kDisplayJpegQuality;

@@ -63,23 +63,11 @@ class PublicationPacer {
   /// construction does.
   final bool Function(String id)? _isSelected;
 
-  int _downgradedExempt = 0;
-
   final Map<String, _Entry> _queued = <String, _Entry>{};
   int _seq = 0;
   bool _armed = false;
 
   int get queuedCount => _queued.length;
-
-  @visibleForTesting
-  bool get debugHasFrameHook => _frameHook != null;
-
-  /// mem8 T9 (SR-5): the configured per-frame byte quota, so the PRODUCTION
-  /// wiring can be asserted. Every other pacer test builds its own pacer, so
-  /// whether the controller passes [perFrameBytes] at all is otherwise
-  /// invisible to the entire suite -- and that wiring is T9's deliverable.
-  @visibleForTesting
-  int get debugPerFrameBytes => _perFrameBytes;
 
   /// mem8 T9 (SR-5), Step 9.3: sum of `byteCost` over the currently PARKED
   /// (queued) entries.
@@ -105,12 +93,6 @@ class PublicationPacer {
     final queued = debugQueuedBytes;
     if (queued > debugMaxQueuedBytes) debugMaxQueuedBytes = queued;
   }
-
-  /// How many exempt claims were refused and queued instead. A production
-  /// value above zero means some caller thinks a non-selected item deserves a
-  /// synchronous publish -- the exact drift this predicate exists to catch.
-  @visibleForTesting
-  int get debugDowngradedExemptCount => _downgradedExempt;
 
   /// Submits one publication.
   ///
@@ -157,7 +139,6 @@ class PublicationPacer {
       }
       return;
     }
-    if (exempt) _downgradedExempt++;
     // A re-submission supersedes the queued entry: the old one's holdings must
     // be released or they leak.
     _queued.remove(id)?.discard?.call();
@@ -183,9 +164,6 @@ class PublicationPacer {
     }
     _queued.clear();
   }
-
-  @visibleForTesting
-  void drainOnce() => _drain();
 
   void _enforceCapacity() {
     while (_queued.length > _maxQueued) {

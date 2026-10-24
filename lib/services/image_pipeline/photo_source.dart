@@ -533,9 +533,7 @@ class PhotoSource {
           // U-12), NOT the D3 no-native-decoder state (a decoder that exists
           // and threw is a real decode failure): there is no legacy channel
           // path left to degrade to, so the caller records the uniform
-          // null-payload miss (oracle-protected at
-          // test/image_preload_controller_test.dart, the "no decoder"/
-          // "throwing decoder" cases).
+          // null-payload miss.
           //
           // This is the point where the AD-022 verdict is finally FORMED
           // (user ruling 2026-08-26). The loader no longer pre-empts a

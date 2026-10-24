@@ -76,21 +76,6 @@ class IdlePublishScheduler {
   int _idleRuns = 0;
   int _safeguardRuns = 0;
 
-  @visibleForTesting
-  int get debugIdleRuns => _idleRuns;
-
-  @visibleForTesting
-  int get debugSafeguardRuns => _safeguardRuns;
-
-  @visibleForTesting
-  int get debugPendingCount => _pending.length;
-
-  /// `true` when no keyboard/pointer/scroll input has landed within
-  /// [_settleWindow]. Exposed for tests; production code never needs to poll
-  /// it directly -- [schedule]'s idle-priority attempt already checks it.
-  @visibleForTesting
-  bool get debugIsIdle => _isIdle;
-
   bool get _isIdle {
     final last = _lastInputAt;
     if (last == null) return true;

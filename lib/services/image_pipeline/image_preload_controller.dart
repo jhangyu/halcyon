@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
@@ -289,9 +288,6 @@ class ImagePreloadController {
     _cache.setByteBudget(_payloadByteBudgetOverride ?? policy.payloadByteBudget);
   }
 
-  @visibleForTesting
-  int get debugPayloadCacheByteBudget => _cache.byteBudget;
-
   // ---------------------------------------------------------------------------
   // MEMORY-PRESSURE SEAM (WP4.4 / spec S3.4).
   //
@@ -440,12 +436,6 @@ class ImagePreloadController {
     if (pushSidebar) _sidebar.setDeriveQueueWidth(widths.derive);
   }
 
-  @visibleForTesting
-  int get debugEncodeStageWidth => _encodeStage.width;
-
-  @visibleForTesting
-  int get debugDeriveQueueWidth => _sidebar.deriveQueueWidth;
-
   /// Seam for the process-wide pool-width push. Overridable so a test can
   /// observe the push without constructing a real pool.
   @visibleForTesting
@@ -490,9 +480,6 @@ class ImagePreloadController {
   /// lane's key-dedup, priority replacement and near-to-far ordering exist to
   /// schedule DECODES; an encode has neither a key space nor a distance.
   final EncodeStage _encodeStage;
-
-  @visibleForTesting
-  int get debugEncodeStageRunningCount => _encodeStage.runningCount;
 
   /// WP4 (docs/logs/2026-09-06/gc-remediation-plan.md Task 5): count of
   /// full-res records whose ~96MB `rgba` readback was dropped early because
@@ -540,13 +527,6 @@ class ImagePreloadController {
     );
   }
 
-  /// Decodes currently OCCUPYING a lane slot. Exposed so a test can establish
-  /// "the lane is busy" as a precondition instead of assuming it: an entry the
-  /// lane has already started is not pending, so an assertion about pending
-  /// ranks is only meaningful once the slots are known to be full.
-  @visibleForTesting
-  int get debugDecodeLaneRunningCount => _decodeLane.runningCount;
-
   final FrameHook? _frameHook;
   final int _publicationsPerFrame;
 
@@ -592,18 +572,6 @@ class ImagePreloadController {
     // that is now the pacer's rule rather than the call site's promise.
     isSelected: (id) => id == _selectedId,
   );
-
-  @visibleForTesting
-  // ignore: invalid_use_of_visible_for_testing_member
-  bool get debugPacerHasFrameHook => _pacer.debugHasFrameHook;
-
-  /// mem8 T9 (SR-5): the per-frame publish byte quota THIS controller built
-  /// its pacer with. Exists because every pacer unit test constructs its own
-  /// pacer, so the production wiring -- T9's entire deliverable -- is
-  /// otherwise unobservable to the suite (TC-1290).
-  @visibleForTesting
-  // ignore: invalid_use_of_visible_for_testing_member
-  int get debugPacerPerFrameBytes => _pacer.debugPerFrameBytes;
 
   /// mem8 T9 (SR-5), Step 9.3: the pacer's parked-byte high-water mark.
   /// REPORTS only -- nothing caps parked bytes (2026-09-12 ruling, option A).
@@ -664,20 +632,6 @@ class ImagePreloadController {
   int get debugInflightBytes =>
       _inflight.inFlightBytes + _encodePublishTailBytes.inFlightBytes;
 
-  /// The DECODE half of [debugInflightBytes] -- what bounds decode concurrency.
-  @visibleForTesting
-  int get debugDecodeInflightBytes => _inflight.inFlightBytes;
-
-  /// The ENCODE/PUBLISH TAIL half of [debugInflightBytes].
-  @visibleForTesting
-  int get debugEncodePublishTailBytes =>
-      _encodePublishTailBytes.inFlightBytes;
-
-  /// The current decode byte budget CEILING (not the bytes in flight). Every
-  /// tier-independence assertion is a statement about this number.
-  @visibleForTesting
-  int get debugDecodeInflightByteBudget => _inflight.maxBytes;
-
   /// Every byte ledger this controller owns, read in ONE place.
   ///
   /// Exists for the WP0.2 attribution capture, whose whole point is reporting
@@ -713,12 +667,6 @@ class ImagePreloadController {
   @visibleForTesting
   int get debugAdmissionAdjustmentCount =>
       _decodeLane.debugAdmissionAdjustmentCount;
-
-  @visibleForTesting
-  Set<String> get debugThumbPermanentMisses => _sidebar.permanentMisses;
-
-  @visibleForTesting
-  Set<String> get debugSidebarEnqueuedIds => _sidebar.enqueuedIds;
 
   /// The lane priority [id]'s payload task is currently queued at, or null.
   /// Exposed so G-027's demotion hazard is asserted directly (TC-436).
@@ -771,20 +719,6 @@ class ImagePreloadController {
   @visibleForTesting
   SourcePayload? debugPayloadFor(String id) => _cache.peek(id);
 
-  /// Test seam for TC-1157: publishes a full-size tier-2 entry by hand.
-  /// Post-L2 (l1l2 spec R1) no deterministic production route strands a
-  /// beyond-band tier-2 entry -- only the late-registration race does.
-  @visibleForTesting
-  void debugPublishTierTwoForTest(
-    String id,
-    SourcePayload payload,
-    ui.Image image,
-  ) => _tierTwo.publishFullRes(id, payload, image, () {});
-
-  @visibleForTesting
-  bool debugHasFullResEntryFor(String id, SourcePayload payload) =>
-      _tierTwo.hasFullResEntryFor(id, payload);
-
   @visibleForTesting
   int get debugDeferredCompletedCount => _deferredEncoder.debugCompletedCount;
 
@@ -815,22 +749,9 @@ class ImagePreloadController {
   // ---------------------------------------------------------------------------
   final Map<String, PayloadStateNotifier> _payloadStates = {};
 
-  // Every notifier this controller has disposed, ever. The acceptance
-  // condition "every notifier removed from the map has had dispose() called"
-  // is asserted as `disposeCount == removals`, which needs a sink that
-  // survives the removal.
-  int _payloadStateDisposeCount = 0;
-
   /// When each id was last handed to a view through [stateFor]. Entries are
   /// dropped with their notifier, so this map is bounded by [_payloadStates].
   final Map<String, DateTime> _payloadStateTouchedAt = {};
-
-  int _payloadStateDeferredCount = 0;
-
-  /// How many notifiers the last sweep kept alive purely because of
-  /// [kPayloadStateDisposalGrace].
-  @visibleForTesting
-  int get debugPayloadStateDeferredCount => _payloadStateDeferredCount;
 
   /// Seam for the grace period's clock, same shape as [decodePoolWidthSink]:
   /// a test can advance time without a faked engine clock (FakeAsync plus a
@@ -958,7 +879,6 @@ class ImagePreloadController {
     if (_payloadStates.isEmpty) return;
     final keep = _retentionIds;
     final now = payloadStateClock();
-    _payloadStateDeferredCount = 0;
     _payloadStates.removeWhere((id, notifier) {
       if (keep.contains(id)) return false;
       // A row that asked for this state moments ago is live even though the
@@ -969,11 +889,9 @@ class ImagePreloadController {
       final touchedAt = _payloadStateTouchedAt[id];
       if (touchedAt != null &&
           now.difference(touchedAt) < kPayloadStateDisposalGrace) {
-        _payloadStateDeferredCount++;
         return false;
       }
       notifier.dispose();
-      _payloadStateDisposeCount++;
       _payloadStateTouchedAt.remove(id);
       return true;
     });
@@ -982,25 +900,11 @@ class ImagePreloadController {
   void _disposeAllPayloadStates() {
     for (final notifier in _payloadStates.values) {
       notifier.dispose();
-      _payloadStateDisposeCount++;
     }
     _payloadStates.clear();
     // A folder reload destroys everything: the grace period does not apply.
     _payloadStateTouchedAt.clear();
-    _payloadStateDeferredCount = 0;
   }
-
-  /// Live per-item notifiers. The no-leak acceptance condition asserts this
-  /// against the retention union plus the sidebar's wanted set.
-  @visibleForTesting
-  int get debugPayloadStateCount => _payloadStates.length;
-
-  /// Total notifiers disposed by this controller (the dispose-count sink).
-  @visibleForTesting
-  int get debugPayloadStateDisposeCount => _payloadStateDisposeCount;
-
-  @visibleForTesting
-  PayloadState debugPayloadStateFor(String id) => _notifierFor(id).value;
 
   // Callbacks from callers who selected an item while its load was already in
   // flight (started by a previous preload pass). Flushed once the in-flight
@@ -1034,9 +938,6 @@ class ImagePreloadController {
   // Near-to-far eviction order, kept split by contributor for the same reason
   // the sets are: republished whenever either changes.
   List<String> _navPriorityIds = [];
-
-  @visibleForTesting
-  List<String> get debugEvictionPriority => _evictionPriorityOrder();
 
   /// Navigation ids near-to-far FIRST, then sidebar-only ids by distance from
   /// the viewport's first visible row.
@@ -1206,10 +1107,6 @@ class ImagePreloadController {
   /// meaning).
   int _windowGeneration = 0;
 
-  /// Test seam for [_windowGeneration].
-  @visibleForTesting
-  int get debugWindowGeneration => _windowGeneration;
-
   /// How many in-flight decodes had their downstream stages (encode +
   /// publish) skipped because the window moved past them (WP7).
   @visibleForTesting
@@ -1252,11 +1149,6 @@ class ImagePreloadController {
   @visibleForTesting
   SourcePayload? payloadFor(String? id) => _cache.peek(id);
 
-  /// Whether the DETAIL path currently has [id] in flight. Thumbnail loads
-  /// live in a separate set and deliberately do not answer true here.
-  @visibleForTesting
-  bool isLoadingForTest(String id) => _claims.isHeld(id);
-
   /// Encoded bytes for [id], or null when the item is not byte-backed (a RAW
   /// item retains pixels instead) or nothing is retained.
   Uint8List? imageBytesFor(String? id) {
@@ -1295,19 +1187,6 @@ class ImagePreloadController {
   @visibleForTesting
   Set<String> get debugTierTwoKeyIds => _tierTwo.keyIds;
 
-  /// The tier-2 provider currently registered for [id] -- a [RawFullResImage]
-  /// for a pixel-backed item, the encoded path's own provider otherwise --
-  /// or null when the item has no tier-2 entry.
-  ///
-  /// Every tier-2 key in this class IS its own provider (`obtainKey` returns
-  /// `this` for the pixel kind, and `MemoryImage` is its own key for the
-  /// encoded kind), so this is a read of the existing bookkeeping and not a
-  /// second registry. Tests use it to read [RawFullResImage.width]/[height]
-  /// off the provider instead of resolving the image (AC-M5-3).
-  @visibleForTesting
-  ImageProvider<Object>? debugTierTwoProviderFor(String id) =>
-      _tierTwo.providerFor(id);
-
   SourcePayload? thumbnailPayloadFor(String id) =>
       _sidebar.thumbnailPayloadFor(id);
 
@@ -1318,16 +1197,6 @@ class ImagePreloadController {
   /// asserted acceptance condition (TC-374) rather than an estimate in prose.
   @visibleForTesting
   int get debugThumbnailCacheByteCost => _sidebar.cacheByteCost;
-
-  /// Total retained payload cost. The successor to the old "is that ~50MB
-  /// handle disposed?" question: what bounds memory now is the sum over the
-  /// retention window, not a hand-managed lifetime.
-  @visibleForTesting
-  int get retainedByteCost => _cache.totalByteCost;
-
-  /// The ids currently retained, in least-recently-used order.
-  @visibleForTesting
-  Iterable<String> get retainedIds => _cache.ids;
 
   /// True when [id] could not be produced by any source and never will be in
   /// this session. The view shows an error instead of a spinner.
@@ -1488,10 +1357,6 @@ class ImagePreloadController {
   /// asserted on this (plan §3 Phase 6 acceptance bullet 1).
   @visibleForTesting
   int get debugSchedulingPassCount => _intentPassCount;
-
-  /// True while a burst's pass is queued but has not run yet.
-  @visibleForTesting
-  bool get debugHasPendingIntent => _pendingIntent != null;
 
   void _scheduleIntentPass() {
     if (_intentPassScheduled) return;
