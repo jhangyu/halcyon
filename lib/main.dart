@@ -1,6 +1,10 @@
 import 'dart:io' show Platform;
 import 'package:ceyx/ceyx.dart'
-    show CeyxDecodePool, DngDecoderService, ceyxPhysicalMemoryBytes;
+    show
+        CeyxDecodePool,
+        CeyxDisplaySurface,
+        DngDecoderService,
+        ceyxPhysicalMemoryBytes;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -103,6 +107,9 @@ Future<void> main() async {
     retention: retention,
     physicalMemoryBytes: physicalMemoryBytes,
     requestNativeReclaim: CeyxDecodePool.shared.requestReclaim,
+    // Ruling D9: full-resolution RAW views decode into native GPU display
+    // surfaces; `decodeFile` resizes a surface to the decoded extent.
+    createDisplaySurface: () => CeyxDisplaySurface.create(1, 1),
   );
   // PERF-INSTRUMENTATION (P0, docs/logs/2026-09-05/pool-round-contract.md
   // AC7 / pipeline-architecture-v2.md §5-P0): decodeLaneWidth is only known

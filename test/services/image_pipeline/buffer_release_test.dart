@@ -304,6 +304,7 @@ void main() {
           // markFullResFailure early return BEFORE the decode, and the spy
           // would read 0 for the wrong reason.
           exifOrientationFor: (id) => 1,
+          shownOnDisplaySurface: (id) => false,
           dngDecoder: () => (path) async {
             final rgba = Uint8List(2 * 2 * 4);
             // Opaque: the identity short-circuit in the provider asserts it.

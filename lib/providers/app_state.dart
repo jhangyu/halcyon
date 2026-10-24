@@ -5,7 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:ceyx/ceyx.dart' show CeyxEncodeService;
+import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxEncodeService;
 import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +13,8 @@ import '../models/photo_item.dart';
 import '../models/supported_photo_formats.dart';
 import '../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../services/image_pipeline/dart_image_loader.dart';
+import '../services/image_pipeline/display_surface_band.dart'
+    show DisplaySurfaceFactory;
 import '../services/image_pipeline/dng_decode_contract.dart';
 // R4 item 1: the advisory decode-width recommendations the settings dialog
 // displays. Read-only accessor; it carries no clamping authority.
@@ -96,6 +98,10 @@ class AppState extends ChangeNotifier {
     // Capability-probe seam: tests inject a service bound to a known library
     // path so the probe outcome does not depend on the machine's dylib.
     CeyxEncodeService? encodeService,
+    // Ruling D9: the full-resolution viewer's native display surfaces. Same
+    // wiring rule as orientingDngDecoder: main.dart passes
+    // `CeyxDisplaySurface.create`; null keeps every test off the native side.
+    DisplaySurfaceFactory? createDisplaySurface,
   }) : this._(
           scanner: scanner,
           statusStore: statusStore,
@@ -111,6 +117,7 @@ class AppState extends ChangeNotifier {
           exifDebounce: exifDebounce,
           requestNativeReclaim: requestNativeReclaim,
           encodeService: encodeService,
+          createDisplaySurface: createDisplaySurface,
           hydrate: true,
         );
 
@@ -151,6 +158,7 @@ class AppState extends ChangeNotifier {
     Duration exifDebounce = kSelectionExifDebounce,
     void Function()? requestNativeReclaim,
     CeyxEncodeService? encodeService,
+    DisplaySurfaceFactory? createDisplaySurface,
     required bool hydrate,
   }) : _requestNativeReclaim = requestNativeReclaim,
        _encodeService = encodeService,
@@ -194,6 +202,7 @@ class AppState extends ChangeNotifier {
           // the moment a decode result arrives.
           scheduleFrameCallback: _publishScheduler.schedule,
           compositeGate: _publishScheduler.awaitSlot,
+          createDisplaySurface: createDisplaySurface,
         );
     _renameCoordinator = RenameCoordinator(
       statusStore: _statusStore,
@@ -604,6 +613,16 @@ class AppState extends ChangeNotifier {
   /// There is no viewport-resolution decode (memory.md AD-072).
   ImageProvider? get displayProvider =>
       currentItemHasFullSize ? currentFullResProvider : currentDecodedProvider;
+
+  /// The native GPU display surface showing the current item at full
+  /// resolution (ruling D9), or null while it is not decoded yet or the item
+  /// is not shown through a surface. Takes precedence over [displayProvider].
+  CeyxDisplaySurface? get currentDisplaySurface =>
+      _preloadController.displaySurfaceFor(_selectedItemID);
+
+  /// Notifies when a display surface of the full-resolution band becomes
+  /// ready or goes away; null without a surface band.
+  Listenable? get displaySurfaces => _preloadController.displaySurfaces;
 
   /// True when the current item's file could not be read at all (corrupt or
   /// unsupported). The view shows an error instead of a spinner.

@@ -22,7 +22,9 @@ android {
         applicationId = "com.example.halcyon"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // 29: the ceyx display surface needs ImageReader with a usage argument
+        // (ruling D6, 2026-10-23).
+        minSdk = 29
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

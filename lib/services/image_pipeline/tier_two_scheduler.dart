@@ -125,6 +125,7 @@ class TierTwoScheduler {
     required EnsurePayload ensurePayload,
     required DngFullDecoder? Function() dngDecoder,
     required int? Function(String id) exifOrientationFor,
+    required bool Function(String id) shownOnDisplaySurface,
     required Duration navigationDebounce,
     TimerFactory createTimer = Timer.new,
     CompositeGate compositeGate = immediateCompositeGate,
@@ -137,6 +138,7 @@ class TierTwoScheduler {
        _ensurePayload = ensurePayload,
        _dngDecoder = dngDecoder,
        _exifOrientationFor = exifOrientationFor,
+       _shownOnDisplaySurface = shownOnDisplaySurface,
        _navigationDebounce = navigationDebounce,
        _compositeGate = compositeGate,
        _publishPacer = publishPacer;
@@ -206,6 +208,11 @@ class TierTwoScheduler {
   /// bridge round trip is bought here to rotate a frame. The memo lives for the
   /// whole folder and is owned by the controller, so this is a read-only view.
   final int? Function(String id) _exifOrientationFor;
+
+  /// True for a band member the viewer shows through a native display surface
+  /// (ruling D9, `display_surface_band.dart`): such an id gets no tier-2
+  /// entry at all -- neither the payload publish nor the file fallback.
+  final bool Function(String id) _shownOnDisplaySurface;
 
   /// `tierTwoNavigationDebounce`, passed in rather than imported so this file
   /// does not import the controller back.
@@ -688,6 +695,7 @@ class TierTwoScheduler {
 
     for (final i in indices) {
       final item = items[i];
+      if (_shownOnDisplaySurface(item.id)) continue;
       final payload = _currentPayloadFor(item.id);
       if (payload == null) {
         if (!enqueueMissingLoads) continue;
@@ -911,6 +919,7 @@ class TierTwoScheduler {
     VoidCallback notifyLoaded,
   ) async {
     final id = item.id;
+    if (_shownOnDisplaySurface(id)) return;
     // Claimed synchronously, before any await: the second concurrent caller
     // for the same id (inline chained upgrade vs. queued upgrade, S-1) is
     // turned away here instead of running a duplicate FFI decode. The other
@@ -1018,6 +1027,7 @@ class TierTwoScheduler {
     // the registry -- so a publish this same sweep already paced (queued, not
     // yet landed) is not submitted twice.
     if (!_windowIds.contains(id) ||
+        _shownOnDisplaySurface(id) ||
         !identical(_currentPayloadFor(id), payload) ||
         _hasFullResClaimFor(id, payload) ||
         // Its bytes already failed to decode: no pacer submission, and the
