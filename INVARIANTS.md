@@ -12,7 +12,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   (`577191b`) and replaced by a no-op heap call.
 - **適用平台**: Windows (first-class). Same contract on the other platforms per INV-2.
 - **驗證方式**: (a) ceyx `native/tests/test_idle_funnel` bytes-measured cases F7/F9/F10 on the Windows host (reads
-  `WorkingSetSize`, not `PrivateUsage`), run in ceyx prepush `test-bare-binaries`; (b) final acceptance of the 600–800 MB
+  `WorkingSetSize`, not `PrivateUsage`), run by ceyx `python3 native/tests/run_tests.py --group memory` (prepush step `test-group-memory`, case line `[CASE memory:test_idle_funnel]`); (b) final acceptance of the 600–800 MB
   figure = the **user's own Task Manager reading** (agents never measure app UI/RSS).
 - **對應測試名**: `F7_slot_discard_returns_resident`, `F9_allocator_trim_returns_free_pages`,
   `F10_cold_pages_handoff` (ceyx `native/tests/test_idle_funnel.cpp`); Halcyon `app_state_native_reclaim_test.dart`
@@ -38,7 +38,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   Activity Monitor counts compressed pages anyway); (ii) Android API 21–27 step 4b = `unavailable` (OQ-5; 4a still runs;
   API 28+ runs the full reclaim).
 - **適用平台**: macOS, Windows, Linux, Android (iOS/Web ship no ceyx native library — N/A).
-- **驗證方式**: ceyx prepush `test-bare-binaries` on macOS + Windows hosts; one docker run (Linux, with swap) and one adb
+- **驗證方式**: ceyx `run_tests.py --group memory` (prepush step `test-group-memory`) on macOS + Windows hosts; one docker run (Linux, with swap) and one adb
   run (Android) per OQ-6 — if F10/G5 is red there the implementer stops and reports. Perf-regression gates G1–G5
   (cadence/thrash, slot re-fault ≤ 1.5×, first-decode-after-idle ≤ +15 ms, reclaim-call caller-thread p95 ≤ 8 ms,
   cold-page re-access ≤ 2.0×). Remote CI only checks that the `ceyx_native_idle_shrink` export symbol exists.
@@ -62,7 +62,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **驗證方式**: `test_idle_funnel` self-measures its own process (Windows `WorkingSetSize`, Apple `phys_footprint`,
   Linux/Android `RssAnon`) against fixed thresholds; per-host red-proof artifact `memreclaim-redproof-<host>.txt`
   contains `F7_slot_discard_returns_resident -> FAIL`, `F9_allocator_trim_returns_free_pages -> FAIL`,
-  `F10_cold_pages_handoff -> FAIL` and `PREPUSH_BARE_CASE test_idle_funnel FAIL`.
+  `F10_cold_pages_handoff -> FAIL` and `[CASE memory:test_idle_funnel] rc=<non-zero>` in the `run_tests.py --group memory` output.
 - **對應測試名**: `F7_slot_discard_returns_resident`, `F9_allocator_trim_returns_free_pages`,
   `F10_cold_pages_handoff` (+ red-proof procedure `memreclaim-spec.md` §5.1).
 - **裁決出處**: `.claude/CLAUDE.md` 多平台實作鐵律「以實測為準」; ruling 2026-10-04 OQ-1 / OQ-3 (headless test binary may
@@ -141,7 +141,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **適用平台**: all (same Dart code path).
 - **驗證方式**: `flutter test test/services/image_pipeline/dart_image_loader_test.dart test/services/library/`.
 - **對應測試名**: `selectSmallestReachingTarget picks the smallest preview that reaches the target`
-  (`dart_image_loader_test.dart:378`).
+  (`dart_image_loader_test.dart:354`).
 - **裁決出處**: user ruling 2026-10-23 (export preview floor = export long edge), commit `9e0fca5`.
 
 ## INV-10 Full-resolution viewer decodes into the native GPU display surface
