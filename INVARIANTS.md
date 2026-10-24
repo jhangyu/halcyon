@@ -185,3 +185,15 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **驗證方式**: the entry's own budget enforcement (non-zero exit over a limit).
 - **對應測試名**: the entry itself (`scripts/run_tests.py`).
 - **裁決出處**: user ruling 2026-10-24: "本app所有操作都能在500ms內完成 ... 禁止再詢問能不能延長".
+
+## INV-14 Android minimum API is 29
+
+- **行為**: The Android build declares `minSdk = 29` (`android/app/build.gradle.kts`). Flutter renders with Impeller/Vulkan only
+  from API 29 (engine `flutter_main.cc` `kMinimumAndroidApiLevelForImpeller = 29`), and the GPU display path uses an
+  `ImageReader` usage argument, which is API 29. The ceyx plugin declares the same floor, so a lower app value fails the
+  manifest merge.
+- **適用平台**: Android.
+- **驗證方式**: `flutter build apk` succeeds; grep `minSdk` in `android/app/build.gradle.kts` finds 29.
+- **對應測試名**: none — build and grep.
+- **裁決出處**: user rulings 2026-10-25: "把android 最低版本調到api 28, 這樣應該挨可以支援GPU 硬體緩衝區顯示需要, 記入invairants.md",
+  then "如果Flutter 在 API 29 以上才用 Vulkan 繪圖, 那就改成api 29".
