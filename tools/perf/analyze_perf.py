@@ -2,9 +2,9 @@
 """Analyse Halcyon perf artifacts: PERF| event logs and macOS `sample` traces.
 
 Usage:
-  python3 scripts/analyze_perf.py log <perf_log> [--compare <other_log>]
-  python3 scripts/analyze_perf.py sample <sample_txt> [--thread SUBSTR] [--top N]
-  python3 scripts/analyze_perf.py --selftest
+  python3 tools/perf/analyze_perf.py log <perf_log> [--compare <other_log>]
+  python3 tools/perf/analyze_perf.py sample <sample_txt> [--thread SUBSTR] [--top N]
+  python3 tools/perf/analyze_perf.py --selftest
 
 Exit codes: 0 ok, 2 parse failure.
 
@@ -826,7 +826,7 @@ Binary Images:
 """
 
 
-def selftest(tmpdir="."):
+def selftest(tmpdir=None):
     import os
     import tempfile
 
@@ -1047,7 +1047,9 @@ PERF|1000100|nav|id=b
         assert r["orient_n"] == 0, r
 
         try:
-            parse_log(write("not a perf log\n", ".log"))
+            bad = write("not a perf log\n", ".log")
+            paths.append(bad)
+            parse_log(bad)
         except ValueError:
             pass
         else:

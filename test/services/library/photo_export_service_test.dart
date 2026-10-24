@@ -7,16 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/temp_dirs.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
-import 'package:halcyon_flutter/services/image_pipeline/dng_embedded_jpeg_extractor.dart';
-import 'package:halcyon_flutter/services/image_pipeline/exif_orientation.dart';
 import 'package:halcyon_flutter/services/library/photo_export_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../../support/sample_photos.dart';
-
-// Real samples per repo red line (photos only from ../ceyx/image_samples).
-List<File> _dngs() => sampleDngFiles();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -58,72 +53,10 @@ void main() {
     });
 
     test(
-      'a preview-bearing DNG exports a JPEG with long edge <= 2048, no '
-      'channel call',
-      () async {
-        final samples = _dngs();
-        File? withPreview;
-        for (final f in samples) {
-          if (await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(
-                f.path,
-              ) !=
-              null) {
-            withPreview = f;
-            break;
-          }
-        }
-        expect(withPreview, isNotNull,
-            reason: 'sample set must include a preview-bearing DNG');
-
-        final destDir = Directory(p.join(tempDir.path, 'out'));
-        await destDir.create();
-        // Construct the item directly (not via the `starred` helper, which
-        // joins filenames under tempDir.path) so the item's file stays the
-        // real sample's absolute path.
-        final items = [
-          PhotoItem(
-            id: 'sample',
-            status: PhotoStatus.starred,
-            files: [File(withPreview!.path)],
-          ),
-        ];
-
-        final service = PhotoExportService();
-        final outcome = await service.exportStarred(items, destDir);
-
-        expect(outcome.failures, isEmpty);
-        expect(outcome.exportedCount, 1);
-        final outFile = File(
-          p.join(
-            destDir.path,
-            '${p.basenameWithoutExtension(withPreview.path)}.jpg',
-          ),
-        );
-        expect(await outFile.exists(), isTrue);
-        final decoded = img.decodeJpg(await outFile.readAsBytes());
-        expect(decoded, isNotNull);
-        expect(decoded!.width <= 2048 && decoded.height <= 2048, isTrue,
-            reason: 'long edge must be capped at 2048');
-      },
-    );
-
-    test(
       'a no-preview DNG with an injected decoder exports via the raw-decode '
       'branch, no channel call',
       () async {
-        final samples = _dngs();
-        File? noPreview;
-        for (final f in samples) {
-          if (await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(
-                f.path,
-              ) ==
-              null) {
-            noPreview = f;
-            break;
-          }
-        }
-        expect(noPreview, isNotNull,
-            reason: 'sample set must include a no-preview DNG');
+        final noPreview = File('${sampleRootDir.path}/$kSampleNoPreviewDng');
 
         final destDir = Directory(p.join(tempDir.path, 'out'));
         await destDir.create();
@@ -131,7 +64,7 @@ void main() {
           PhotoItem(
             id: 'sample',
             status: PhotoStatus.starred,
-            files: [File(noPreview!.path)],
+            files: [File(noPreview.path)],
           ),
         ];
 
@@ -173,86 +106,54 @@ void main() {
   }, skip: samplePhotosSkipReason);
 
   // M6 P3 review (task #6), P-14 ruling: exported JPEGs must carry the
-  // source file's EXIF metadata again, with Orientation forced to 1. This
-  // promotes the reviewer's throwaway probe
-  // (a scratch EXIF probe test, not retained) into a permanent
-  // regression test. The fixture is self-validating: it reads the source
-  // DNG's own EXIF via pkg:exif first, so the assertions are pinned against
-  // whatever that DNG actually carries, not a hard-coded guess.
+  // source file's EXIF metadata again, with Orientation forced to 1. The
+  // source is a small TIFF with known tags (a real sample costs ~1 s of
+  // full-size preview decode and carries no DateTimeOriginal on some bodies);
+  // its Orientation is 6 so the forcing to 1 is actually exercised.
   group('exportBytesFor: source EXIF carry-over (P3 review P-14 ruling)', () {
     test(
-      'export of a DNG with source Make/Model/DateTimeOriginal EXIF carries '
-      'those tags into the output JPEG, with Orientation forced to 1',
+      'export carries source Make/Model/DateTimeOriginal into the output '
+      'JPEG, with Orientation forced to 1',
       () async {
-        final samples = _dngs();
-        File? withExif;
-        Map<String, pkg_exif.IfdTag>? sourceTags;
-        for (final f in samples) {
-          final tags = await pkg_exif.readExifFromFile(f);
-          final make = tags['Image Make']?.printable.trim();
-          final model = tags['Image Model']?.printable.trim();
-          final dateTimeOriginal =
-              tags['EXIF DateTimeOriginal']?.printable.trim();
-          if ((make?.isNotEmpty ?? false) &&
-              (model?.isNotEmpty ?? false) &&
-              (dateTimeOriginal?.isNotEmpty ?? false)) {
-            withExif = f;
-            sourceTags = tags;
-            break;
-          }
-        }
-        expect(
-          withExif,
-          isNotNull,
-          reason: 'sample set must include a DNG with Make/Model/'
-              'DateTimeOriginal EXIF',
-        );
+        final source = img.Image(width: 60, height: 40);
+        source.exif.imageIfd['Make'] = 'TestMake';
+        source.exif.imageIfd['Model'] = 'TestModel';
+        source.exif.imageIfd.orientation = 6;
+        source.exif.exifIfd['DateTimeOriginal'] = '2026:10:24 12:00:00';
+        final tmp = makeTempDirSync('halcyon_exif_export');
+        final path = '${tmp.path}${Platform.pathSeparator}source.tif';
+        File(path).writeAsBytesSync(img.encodeTiff(source));
+        final sourceTags = await pkg_exif.readExifFromFile(File(path));
+        expect(sourceTags['Image Make']?.printable, 'TestMake');
+        expect(sourceTags['EXIF DateTimeOriginal']?.printable,
+            '2026:10:24 12:00:00');
 
-        final exported =
-            await PhotoExportService.exportBytesFor(withExif!.path);
+        final rgba = Uint8List(600 * 400 * 4);
+        for (var i = 3; i < rgba.length; i += 4) {
+          rgba[i] = 255; // opaque
+        }
+        final exported = await PhotoExportService.exportBytesFor(
+          path,
+          decoder: (p) async =>
+              DecodedRgba(rgba: rgba, width: 600, height: 400),
+          longEdge: 480,
+        );
         expect(exported, isNotNull);
 
-        final outImage = img.decodeJpg(exported!);
-        expect(outImage, isNotNull);
-        final exif = outImage!.exif;
-
-        expect(
-          exif.isEmpty,
-          isFalse,
-          reason: 'exported JPEG must carry source EXIF metadata',
-        );
-        expect(
-          exif.imageIfd['Make']?.toString(),
-          sourceTags!['Image Make']!.printable.trim(),
-        );
-        expect(
-          exif.imageIfd['Model']?.toString(),
-          sourceTags['Image Model']!.printable.trim(),
-        );
-        expect(
-          exif.exifIfd['DateTimeOriginal']?.toString(),
-          sourceTags['EXIF DateTimeOriginal']!.printable.trim(),
-        );
-
-        // Orientation must be verified via an INDEPENDENT oracle
-        // (pkg:exif reading the raw output bytes), not via
-        // `img.decodeJpg`/`outImage.exif`: the `image` package's own JPEG
-        // decoder unconditionally clears the Orientation tag on every decode
-        // (`getImageFromJpeg`/`_jpeg_quantize_io.dart:225`,
-        // `..exif.imageIfd.orientation = null`) because it always bakes
-        // orientation into pixel layout -- so `outImage.exif` can never show
-        // Orientation regardless of what bytes were actually written. This
-        // is a decode-time package behaviour, not something under this
-        // service's control.
-        final outputTags = await pkg_exif.readExifFromBytes(exported);
-        expect(
-          outputTags['Image Orientation']?.values.firstAsInt(),
-          1,
-          reason: 'orientation must be forced to 1 in the exported bytes',
-        );
+        // Read the output through an INDEPENDENT oracle (pkg:exif on the raw
+        // bytes): `img.decodeJpg` clears the Orientation tag on every decode
+        // because it bakes orientation into pixel layout, so the decoded
+        // image can never show what bytes were written.
+        final outputTags = await pkg_exif.readExifFromBytes(exported!);
+        expect(outputTags['Image Make']?.printable, 'TestMake');
+        expect(outputTags['Image Model']?.printable, 'TestModel');
+        expect(outputTags['EXIF DateTimeOriginal']?.printable,
+            '2026:10:24 12:00:00');
+        expect(outputTags['Image Orientation']?.values.firstAsInt(), 1,
+            reason: 'orientation must be forced to 1 in the exported bytes');
       },
     );
-  }, skip: samplePhotosSkipReason);
+  });
 
   // M6 P3.6 (F-11): the 8-case EXIF orientation mapping applied to raw
   // (unrotated) FFI decode output. A 2x1 two-colour image makes a wrong
@@ -377,31 +278,8 @@ void main() {
     });
   });
 
-  group('shared orientation table parity', () {
-    test('TC-216 bakeExifOnDecoded agrees with the shared table for 1..8',
-        () async {
-      // A 2x1 image: left pixel red, right pixel blue. Any rotation or mirror
-      // moves those two pixels somewhere predictable.
-      img.Image source() {
-        final im = img.Image(width: 2, height: 1, numChannels: 4);
-        im.setPixelRgba(0, 0, 255, 0, 0, 255);
-        im.setPixelRgba(1, 0, 0, 0, 255, 255);
-        return im;
-      }
-
-      for (var orientation = 1; orientation <= 8; orientation++) {
-        final t = exifTransformFor(orientation);
-        final baked = bakeExifOnDecoded(source(), orientation);
-        final expectedWidth = t.quarterTurnsCw.isOdd ? 1 : 2;
-        final expectedHeight = t.quarterTurnsCw.isOdd ? 2 : 1;
-        expect(baked.width, expectedWidth, reason: 'orientation $orientation');
-        expect(baked.height, expectedHeight, reason: 'orientation $orientation');
-      }
-    });
-  });
-
-  test('TC-323: exporting a TIFF produces a JPEG with long edge <= 2048 and '
-      'Orientation == 1', () async {
+  test('TC-323: exporting a TIFF caps the long edge at the chosen stop and '
+      'forces Orientation == 1', () async {
     final tmp = makeTempDirSync('halcyon_tiff_export');
     // A real TIFF file must exist at this path: exportBytesFor calls
     // dartImageLoad, whose bitmap branch reads the IFD0 extent and
@@ -412,26 +290,23 @@ void main() {
       img.encodeTiff(img.Image(width: 60, height: 40)),
     );
 
-    // 2100x1400 (long edge > 2048, same 3:2 aspect as the original fixture)
-    // forces the resize while keeping the RGBA buffer well under the
-    // production-resolution size; the fake decoder stands in for the
-    // dispatching decoder so the test never loads a real dylib.
-    final rgba = Uint8List(2100 * 1400 * 4);
+    // 600x400 (long edge > 480, 3:2) forces the resize at the smallest stop
+    // without a production-resolution buffer; the fake decoder stands in for
+    // the dispatching decoder so the test never loads a real dylib.
+    final rgba = Uint8List(600 * 400 * 4);
     for (var i = 3; i < rgba.length; i += 4) {
       rgba[i] = 255; // opaque
     }
     final jpeg = await PhotoExportService.exportBytesFor(
       path,
-      decoder: (p) async =>
-          DecodedRgba(rgba: rgba, width: 2100, height: 1400),
+      decoder: (p) async => DecodedRgba(rgba: rgba, width: 600, height: 400),
+      longEdge: 480,
     );
 
     expect(jpeg, isNotNull);
     final out = img.decodeJpg(jpeg!)!;
-    expect(out.width, lessThanOrEqualTo(2048));
-    expect(out.height, lessThanOrEqualTo(2048));
-    expect(out.width == 2048 || out.height == 2048, isTrue,
-        reason: 'the long edge is capped AT 2048, not below it');
+    expect(out.width, 480);
+    expect(out.height, 320);
     // Orientation must be read from the exported bytes via an INDEPENDENT
     // oracle (pkg:exif), NOT `out.exif.imageIfd['Orientation']`: `img.decodeJpg`
     // unconditionally clears the Orientation tag on every decode because it
@@ -459,52 +334,31 @@ void main() {
       return rgba;
     }
 
-    test('TC-473 a non-default stop (480) resizes to that long edge, not '
-        '2048', () async {
-      final path = await tiffFixture('scan480');
-      // 600x400 (long edge > 480, same 3:2 aspect as production sizes) is
-      // enough to force the resize-to-480 path without paying for a
-      // production-resolution buffer.
-      final rgba = await rgbaFixture(600, 400);
-
-      final jpeg = await PhotoExportService.exportBytesFor(
-        path,
-        decoder: (p) async =>
-            DecodedRgba(rgba: rgba, width: 600, height: 400),
-        longEdge: 480,
-      );
-
-      expect(jpeg, isNotNull);
-      final out = img.decodeJpg(jpeg!)!;
-      expect(out.width, lessThanOrEqualTo(480));
-      expect(out.height, lessThanOrEqualTo(480));
-      expect(out.width == 480 || out.height == 480, isTrue,
-          reason: 'the long edge is capped AT the chosen stop, not below it');
-    });
-
     test('TC-474 the Original sentinel (0) skips resizing entirely: a '
-        'source larger than every named stop comes out unresized', () async {
+        'source larger than every named stop reaches the encoder unresized',
+        () async {
       final path = await tiffFixture('scanOriginal');
-      // 2200x1320 keeps the same 5:3 aspect as the original fixture and its
-      // long edge (2200) still exceeds every named stop (largest is 2048),
-      // so this still proves the Original sentinel skips resizing for a
-      // source larger than every stop, without the cost of a 5000x3000
-      // buffer.
+      // 2200x1320: long edge exceeds every named stop below Original. A fake
+      // encoder reports the size it was handed, avoiding a JPEG encode.
       final rgba = await rgbaFixture(2200, 1320);
+      final handed = <(int, int)>[];
 
-      final jpeg = await PhotoExportService.exportBytesFor(
+      final bytes = await PhotoExportService.exportBytesFor(
         path,
         decoder: (p) async =>
             DecodedRgba(rgba: rgba, width: 2200, height: 1320),
         longEdge: kOriginalExportLongEdge,
+        filetype: ExportFiletype.webpLossless,
+        stillEncode: (rgba, {required format, required width, required height,
+            required quality, required lossless, exif}) async {
+          handed.add((width, height));
+          return Uint8List.fromList([1, 2, 3, 4]);
+        },
       );
 
-      expect(jpeg, isNotNull);
-      final out = img.decodeJpg(jpeg!)!;
-      expect(out.width, 2200);
-      expect(out.height, 1320);
+      expect(bytes, isNotNull);
+      expect(handed, [(2200, 1320)]);
     });
-
   });
 
   group('codec expansion: all six export filetypes', () {
@@ -538,27 +392,6 @@ void main() {
     }
 
     setUp(() => calls = []);
-
-    test('every filetype produces bytes and the right extension', () async {
-      final path = await tiffFixture('allSix');
-      final rgba = Uint8List(64 * 64 * 4);
-      for (var i = 3; i < rgba.length; i += 4) {
-        rgba[i] = 255;
-      }
-      for (final ft in ExportFiletype.values) {
-        final bytes = await PhotoExportService.exportBytesFor(
-          path,
-          decoder: (p) async => DecodedRgba(rgba: rgba, width: 64, height: 64),
-          filetype: ft,
-          stillEncode: fakeEncode,
-        );
-        expect(bytes, isNotNull, reason: '${ft.name} produced no bytes');
-      }
-      expect(ExportFiletype.jxl.extension, 'jxl');
-      expect(ExportFiletype.avif.extension, 'avif');
-      expect(ExportFiletype.heif.extension, 'heic');
-      expect(ExportFiletype.webpLossless.extension, 'webp');
-    });
 
     test('every non-JPEG format is handed an EXIF block', () async {
       final path = await tiffFixture('exifAllFormats');

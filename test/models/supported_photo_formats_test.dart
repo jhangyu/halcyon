@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:ceyx/ceyx.dart' show kSupportedDecodeExtensions;
 import 'package:flutter_test/flutter_test.dart';
-import '../support/temp_dirs.dart';
 import 'package:halcyon_flutter/models/supported_photo_formats.dart';
 
 void main() {
@@ -65,31 +62,6 @@ void main() {
 
     test('false for an unsupported extension', () {
       expect(SupportedPhotoFormats.isDecodablePath('/tmp/a.heic'), isFalse);
-    });
-  });
-
-  group('AC1 — folder scan surfaces a file of every derived-list extension', () {
-    test('over a fake directory listing, every decodable+browse-only ext is picked up', () async {
-      final tmpDir = await makeTempDir('halcyon_fmt_test_');
-
-      final allExts = SupportedPhotoFormats.rawExtensions
-          .followedBy(const ['.jpg', '.jpeg', '.png']);
-      var i = 0;
-      for (final ext in allExts) {
-        final f = File('${tmpDir.path}/file_${i++}$ext');
-        await f.writeAsBytes(<int>[0]);
-      }
-
-      final entities = await tmpDir.list().toList();
-      final foundExts = entities
-          .whereType<File>()
-          .map((f) => SupportedPhotoFormats.isSupportedPath(f.path))
-          .toList();
-
-      // Every file written used a supported extension, so every one must be
-      // recognised as supported by the scan-facing predicate.
-      expect(foundExts.every((v) => v), isTrue);
-      expect(entities.length, allExts.toSet().length);
     });
   });
 

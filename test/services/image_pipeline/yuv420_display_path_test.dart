@@ -18,8 +18,8 @@ import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart
 /// ARM LABEL (T16.2). Every case in this file fakes the decoder: the frames are
 /// synthetic planes built here, so NO GPU BACKEND AND NEITHER KERNEL ARM RUNS.
 /// These checks are platform-agnostic BY CONSTRUCTION and must not be read as
-/// per-platform coverage. The arm-labelled pixel evidence is check 3's
-/// (`yuv420_format_loss_test.dart`) and the Android tier-1 run.
+/// per-platform coverage. The arm-labelled pixel evidence is Ceyx's own
+/// yuv420 converter tests and the Android tier-1 run.
 ///
 /// COLOUR PROVENANCE (T16.1.6), stated ONCE for all of T16 and never restated:
 /// BT.601, full-range 0-255, centered (2x2 box-average) chroma siting — plan

@@ -24,8 +24,15 @@ This script deliberately does NOT reimplement anything already in `scripts/ci/`:
   * artifact + RC trailer  -> ci.report.write_log (last line is exactly `RC=<n>`)
 
 CI runs no tests (CI is compile-only by project rule), so this script is the
-only suite-level test gate. Groups run with `flutter test`'s default
-concurrency: a serial run changes neither RC nor totals, only wall time.
+only suite-level test gate. It enforces the test policy mechanically:
+
+  * total wall time above SUITE_BUDGET_S, or any single test above
+    PER_TEST_LIMIT_S, exits non-zero; the slowest SLOWEST_LISTED tests are
+    always listed. Hidden entries (setUpAll/tearDownAll hooks, `loading`) are
+    shared group setup, counted once, and exempt from the per-test limit.
+  * a sleep-like word or real-time wait anywhere under test/ exits non-zero
+    (SLEEP_PATTERNS); the check runs before any group.
+  * the TOTAL line prints the skip count.
 
 USAGE
 -----
@@ -43,9 +50,9 @@ producing process) and tests-<group>.json (per-test results).
 
 Final line on stdout is exactly:
 
-    TOTAL: <X> passed, <Y> failed, RC=<Z>
+    TOTAL: <X> passed, <Y> failed, <S> skipped, RC=<Z>
 
-RC is non-zero if ANY group failed. A SKIPPED test in the `samples` or
+RC is non-zero if ANY group failed or a budget/policy check above fired. A SKIPPED test in the `samples` or
 `ceyx-library` group is a failure: those groups assert their environment up
 front, so a skip there means the test did not run (skip is not pass). A broken
 group table (see expand_groups) exits 2 before anything runs, in every mode.
@@ -54,6 +61,7 @@ group table (see expand_groups) exits 2 before anything runs, in every mode.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -82,7 +90,9 @@ from ci import report, run  # noqa: E402  (path bootstrap must precede import)
 # skipped test.
 # ---------------------------------------------------------------------------
 
-GROUP_BUDGET_S = 100
+SUITE_BUDGET_S = 40.0      # whole default run (global test policy)
+PER_TEST_LIMIT_S = 1.0     # one test; hidden setup hooks are exempt
+SLOWEST_LISTED = 10
 
 _PIPE = "test/services/image_pipeline/"
 
@@ -90,10 +100,7 @@ GROUPS = [
     {
         "name": "ceyx-library",
         "strict": True,
-        "paths": [_PIPE + name for name in (
-            "yuv420_display_path_test.dart",
-            "yuv420_format_loss_test.dart",
-            "yuv420_pointer_encode_native_test.dart")],
+        "paths": [_PIPE + "yuv420_display_path_test.dart"],
     },
     {
         "name": "samples",
@@ -101,7 +108,6 @@ GROUPS = [
         "paths": [_PIPE + name for name in (
             "dart_image_loader_test.dart",
             "dng_embedded_jpeg_extractor_test.dart",
-            "image_preload_controller_test.dart",
             "photo_source_test.dart")]
         + ["test/services/library/photo_export_service_test.dart"],
     },
@@ -253,6 +259,57 @@ def _append_timing(log_path, elapsed, load_before, load_after):
 
 
 # ---------------------------------------------------------------------------
+# Policy enforcement: per-test durations and sleep-like words.
+# ---------------------------------------------------------------------------
+
+# A real-time wait or poll in a test substitutes time for state. `.delayed`
+# with Duration.zero (an event-loop yield) and `.timeout(` (fail-fast cap) are
+# deliberately NOT matched.
+SLEEP_PATTERNS = [
+    re.compile(r"sleep", re.IGNORECASE),
+    re.compile(r"\.delayed\(\s*(?:const\s+)?Duration\(\s*"
+               r"(?:microseconds|milliseconds|seconds|minutes)\s*:\s*[1-9]"),
+    re.compile(r"\bTimer(?:\.periodic)?\("),
+    re.compile(r"\b(?:pumpUntil|settleFrames|pumpAndSettle)\b"),
+    re.compile(r"\bStopwatch\b|\bDateTime\.now\b"),
+]
+
+
+def sleep_word_violations(test_dir):
+    """[(repo-relative path, line number, text)] for every sleep-like hit."""
+    hits = []
+    for path in sorted(test_dir.rglob("*.dart")):
+        if ENTRY_DIR in path.parents:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for pattern in SLEEP_PATTERNS:
+            for match in pattern.finditer(text):
+                line_number = text.count("\n", 0, match.start()) + 1
+                line = text.splitlines()[line_number - 1].strip()
+                hits.append((path.relative_to(REPO_ROOT).as_posix(), line_number, line))
+    return sorted(set(hits))
+
+
+def test_durations(json_path):
+    """[(seconds, name)] of every non-hidden test in a flutter JSON report."""
+    started, durations = {}, []
+    for raw in Path(json_path).read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "testStart":
+            started[event["test"]["id"]] = (event["time"], event["test"]["name"])
+        elif event.get("type") == "testDone" and not event.get("hidden"):
+            begin = started.get(event.get("testID"))
+            if begin:
+                durations.append(((event["time"] - begin[0]) / 1000.0, begin[1]))
+    return durations
+
+
+# ---------------------------------------------------------------------------
 # Group setup: the shared environment of a group, established ONCE per run.
 # ---------------------------------------------------------------------------
 
@@ -368,14 +425,6 @@ def run_group(group, files):
         f"passed={passed} failed={failed} skipped={skipped} "
         f"elapsed={elapsed:.1f}s load={_fmt_load(load_before)} RC={rc} log={log_path}"
     )
-    if elapsed > GROUP_BUDGET_S:
-        # Not a failure — a re-split signal. Silence here is how a group drifts
-        # over the harness cap and the suite becomes unrunnable again.
-        print(
-            f"OVER-BUDGET {name}: {elapsed:.1f}s > {GROUP_BUDGET_S}s budget "
-            f"(load was {_fmt_load(load_before)}); re-measure on an idle machine "
-            "and split this group if it is genuinely too slow"
-        )
     if tally is not None and executed != declared:
         # A warning, not a verdict: `test()` calls emitted inside loops or
         # helper functions legitimately make executed > declared. It exists so a
@@ -386,7 +435,7 @@ def run_group(group, files):
         )
     return {"name": name, "rc": rc, "passed": passed, "failed": failed,
             "skipped": skipped, "declared": declared, "executed": executed,
-            "log": os.fspath(log_path)}
+            "log": os.fspath(log_path), "json": json_path}
 
 
 def select_groups(expansion, selector):
@@ -439,6 +488,7 @@ def main(argv=None):
                         help="check every test file belongs to exactly one group, then exit")
     args = parser.parse_args(argv)
 
+    run_started = time.monotonic()
     expansion = expand_groups()  # exits 2 on a broken table, in every mode
 
     if args.list:
@@ -454,6 +504,14 @@ def main(argv=None):
               file=sys.stderr)
         return 2
 
+    violations = sleep_word_violations(REPO_ROOT / "test")
+    for path, line_number, line in violations:
+        print(f"SLEEP-WORD {path}:{line_number}: {line}")
+    if violations:
+        print(f"ERROR: {len(violations)} sleep-like word(s) under test/ — "
+              "tests wait on state, not on time", file=sys.stderr)
+        return 1
+
     selected = select_groups(expansion, args.group)
     if selected is None:
         names = ", ".join(group["name"] for group, _ in expansion)
@@ -463,8 +521,24 @@ def main(argv=None):
     results = [run_group(group, files) for group, files in selected]
     passed = sum(r["passed"] for r in results)
     failed = sum(r["failed"] for r in results)
+    skipped = sum(r["skipped"] for r in results)
     rc = 0 if all(r["rc"] == 0 for r in results) else 1
-    print(f"TOTAL: {passed} passed, {failed} failed, RC={rc}")
+
+    durations = [d for r in results if "json" in r and Path(r["json"]).is_file()
+                 for d in test_durations(r["json"])]
+    print(f"SLOWEST {SLOWEST_LISTED} tests:")
+    for seconds, name in sorted(durations, reverse=True)[:SLOWEST_LISTED]:
+        print(f"  {seconds:6.2f}s  {name}")
+    over_limit = [(sec, name) for sec, name in durations if sec > PER_TEST_LIMIT_S]
+    for seconds, name in over_limit:
+        print(f"OVER-LIMIT test {seconds:.2f}s > {PER_TEST_LIMIT_S}s: {name}")
+    wall = time.monotonic() - run_started
+    print(f"WALL {wall:.1f}s (budget {SUITE_BUDGET_S:.0f}s)")
+    if over_limit or (wall > SUITE_BUDGET_S and not args.group):
+        if wall > SUITE_BUDGET_S and not args.group:
+            print(f"OVER-BUDGET: {wall:.1f}s > {SUITE_BUDGET_S:.0f}s")
+        rc = 1
+    print(f"TOTAL: {passed} passed, {failed} failed, {skipped} skipped, RC={rc}")
     return rc
 
 

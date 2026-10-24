@@ -9,10 +9,10 @@ Does the whole loop:
      the window / open the photo folder first).
   3. Captures --duration seconds (default 20): `sample` call graph + the PERF|
      log slice covering exactly that window.
-  4. Runs scripts/analyze_perf.py on both artifacts, then quits the app.
+  4. Runs tools/perf/analyze_perf.py on both artifacts, then quits the app.
 
 Usage:
-  python3 scripts/capture_perf.py [--duration 20] [--label capture]
+  python3 tools/perf/capture_perf.py [--duration 20] [--label capture]
                                   [--keep-running]
 """
 
@@ -25,8 +25,8 @@ import sys
 import threading
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ANALYZE = os.path.join(REPO, "scripts", "analyze_perf.py")
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ANALYZE = os.path.join(REPO, "tools", "perf", "analyze_perf.py")
 READY_RE = re.compile(r"HALCYON_PERF_LOG active -- writing to (\S+)")
 
 

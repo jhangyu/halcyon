@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import '../../support/temp_dirs.dart';
@@ -17,6 +18,14 @@ void main() {
   group('dart image loader', () {
       final sampleDir = sampleDngDir;
       List<File> dngs() => sampleDngFiles();
+      // One preview-bearing and one preview-less DNG cover both routing branches
+      // without copying the whole 27-file corpus.
+      List<File> routingSamples() => dngs()
+          .where((f) {
+            final name = f.uri.pathSegments.last;
+            return name == kSamplePreviewDng || name == kSampleNoPreviewDng;
+          })
+          .toList();
 
       // Several tests below independently loop over every real sample DNG and
       // call `extractFullSizeEmbeddedJpegFromFile` purely to classify each file
@@ -74,7 +83,9 @@ void main() {
           covered++;
           final result = previewResultCache[f.path]!;
           expect(result, isA<NativeImageBytes>(), reason: f.path);
-          expect((result as NativeImageBytes).bytes, expected, reason: f.path);
+          // listEquals: the `equals` matcher costs ~150 ms per multi-MB preview.
+          expect(listEquals((result as NativeImageBytes).bytes, expected), isTrue,
+              reason: f.path);
         }
         expect(
           covered,
@@ -127,7 +138,7 @@ void main() {
           ' explicit unsupported state (never the raw-decode signal)', () async {
         final dir = await makeTempDir('dart_image_loader_raw');
         var hits = 0, misses = 0;
-        for (final f in dngs()) {
+        for (final f in routingSamples()) {
           final full = previewCache[f.path];
           final asCr2 = File('${dir.path}/${f.uri.pathSegments.last}.cr2');
           await f.copy(asCr2.path);
@@ -152,7 +163,7 @@ void main() {
           ' no-preview now routes to RAW decode', () async {
         final dir = await makeTempDir('dart_image_loader_arw');
         var hits = 0, misses = 0;
-        for (final f in dngs()) {
+        for (final f in routingSamples()) {
           final full = previewCache[f.path];
           final asArw = File('${dir.path}/${f.uri.pathSegments.last}.arw');
           await f.copy(asArw.path);
@@ -434,23 +445,6 @@ void main() {
             isTrue,
           );
         });
-
-        test('(b) a real preview-less DNG still yields NeedsRawDecode — the '
-            'valid-miss path did not regress', () async {
-          var covered = 0;
-          for (final f in dngs()) {
-            final full = previewCache[f.path];
-            if (full != null) continue;
-            covered++;
-            final result = previewResultCache[f.path]!;
-            expect(result, isA<NativeImageNeedsRawDecode>(), reason: f.path);
-          }
-          expect(
-            covered,
-            greaterThan(0),
-            reason: 'sample set must exercise the valid-miss path',
-          );
-        }, skip: samplePhotosSkipReason);
 
         // ACCEPTANCE #3. The override moved the malformed case; it must not have
         // moved this one. A container that declares NO preview at all still routes

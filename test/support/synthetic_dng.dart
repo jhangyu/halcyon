@@ -166,6 +166,15 @@ Future<String> writeSyntheticDng(
 /// content is a deterministic gradient (a flat fill would let a wrong
 /// width/height still round-trip visually identical).
 Uint8List _syntheticJpeg(SyntheticCandidate c) {
+  // Encoding is deterministic and costs ~335 ms at 3000x2250: encode once per
+  // size and hand out copies so a test that mutates its bytes cannot leak.
+  return Uint8List.fromList(_syntheticJpegBySize.putIfAbsent(
+      (c.width, c.height), () => _encodeSyntheticJpeg(c)));
+}
+
+final Map<(int, int), Uint8List> _syntheticJpegBySize = {};
+
+Uint8List _encodeSyntheticJpeg(SyntheticCandidate c) {
   final image = img.Image(width: c.width, height: c.height);
   for (var y = 0; y < c.height; y++) {
     for (var x = 0; x < c.width; x++) {
