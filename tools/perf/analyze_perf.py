@@ -2,9 +2,9 @@
 """Analyse Halcyon perf artifacts: PERF| event logs and macOS `sample` traces.
 
 Usage:
-  python3 scripts/analyze_perf.py log <perf_log> [--compare <other_log>]
-  python3 scripts/analyze_perf.py sample <sample_txt> [--thread SUBSTR] [--top N]
-  python3 scripts/analyze_perf.py --selftest
+  python3 tools/perf/analyze_perf.py log <perf_log> [--compare <other_log>]
+  python3 tools/perf/analyze_perf.py sample <sample_txt> [--thread SUBSTR] [--top N]
+  python3 tools/perf/analyze_perf.py --selftest
 
 Exit codes: 0 ok, 2 parse failure.
 

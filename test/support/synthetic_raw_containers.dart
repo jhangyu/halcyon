@@ -10,6 +10,15 @@ import 'package:image/image.dart' as img;
 
 /// A real JPEG of [width]x[height], optionally carrying Exif [orientation].
 Uint8List syntheticJpeg(int width, int height, {int? orientation}) {
+  // Encoding is deterministic: encode once per (size, orientation), hand out copies.
+  return Uint8List.fromList(_jpegByKey.putIfAbsent(
+      (width, height, orientation),
+      () => _encodeJpeg(width, height, orientation)));
+}
+
+final Map<(int, int, int?), Uint8List> _jpegByKey = {};
+
+Uint8List _encodeJpeg(int width, int height, int? orientation) {
   final image = img.Image(width: width, height: height);
   for (var y = 0; y < height; y++) {
     for (var x = 0; x < width; x++) {

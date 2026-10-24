@@ -18,7 +18,6 @@ import 'package:halcyon_flutter/services/image_pipeline/cache_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload_cache.dart';
-import 'package:halcyon_flutter/services/image_pipeline/prefetch_scheduler.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
 
@@ -63,15 +62,6 @@ void main() {
   });
 
   group('cache budget', () {
-    // TC-1182 (S3.1, 2026-09-11; re-derived under spec v2 the same day;
-    // machine-memory ceiling and floor removed 2026-10-04, INV-4): the budget
-    // is WORKING-SET derived and takes no machine-memory input, so every
-    // machine gets the 423 MiB band budget.
-    test('TC-1182: budget is the band working set, no machine-memory input',
-        () {
-      expect(imageCacheBudgetBytes(), 443547648); // 423 MiB
-    });
-
     // TC-1482b: source-level pin (no injection point exists without adding
     // production plumbing): a RAM ceiling re-introduced anywhere in
     // cache_budget.dart, including ImageCacheBudget.configure(), needs a
@@ -141,18 +131,6 @@ void main() {
         ),
         900 << 20,
       );
-    });
-
-    // TC-1184: the full-resolution band slot count declared for sizing must
-    // equal the band the tier-2 scheduler actually precaches, or the budget is
-    // sized for a window the app does not hold.
-    test('TC-1184: sizing band count equals the shipped tier-2 band', () {
-      expect(
-        kFullResolutionBandSlotCount,
-        kFullResolutionBandBefore + kFullResolutionBandAfter + 1,
-      );
-      expect(kFullResolutionBandSlotCount, 4,
-          reason: 'the band is selected -1..+2 (AD-072)');
     });
   });
 

@@ -1233,16 +1233,15 @@ CI 會在發佈前斷言預期匯出的符號，並對建好的 DLL 跑一次功
 
 ```bash
 flutter analyze                                   # must report 0 issues
-flutter test                                      # full suite
-python3 scripts/run_tests.py --group pure         # one setup group
-flutter test --coverage
+python3 scripts/run_tests.py                      # 唯一的測試入口（所有群組）
+python3 scripts/run_tests.py --group pure         # 單一 setup group
 ```
 
-測試套件在 `test/` 下共有 108 個測試檔案，結構對照 `lib/`：`models/`、`providers/`、`services/`、`views/`、`perf/`，另外 `test/support/` 下還有共用的假物件（fake）。每個測試都設有 10 秒逾時限制。
+`scripts/run_tests.py` 是唯一的測試入口。整次執行超過 40 秒、任一測試超過 1 秒、或 `test/` 下任何測試檔含有 sleep 類字樣或真實時間等待時，它會以非零狀態結束；它一律列出最慢的十個測試並印出跳過數。測試套件在 `test/` 下共有 42 個測試檔案，結構對照 `lib/`：`models/`、`providers/`、`services/`、`perf/`，另外 `test/support/` 下還有共用的假物件（fake）。每個測試都設有 10 秒逾時限制。
 
-<!-- evidence: dart_test.yaml:1, test/ directory listing 2026-09-12 (108 *_test.dart files) -->
+<!-- evidence: scripts/run_tests.py SUITE_BUDGET_S / PER_TEST_LIMIT_S / SLEEP_PATTERNS, dart_test.yaml:1, test/ directory listing 2026-10-24 (42 *_test.dart files) -->
 
-`flutter analyze` 回報零問題是硬性閘門，只要它報出任何問題，工作就還沒完成。注意靜態分析的範圍涵蓋 `lib/`、`test/` **以及** `tool/`，所以只掃過 `lib/` 與 `test/` 的符號重新命名，仍然會讓這道閘門過不了。
+`flutter analyze` 回報零問題是硬性閘門，只要它報出任何問題，工作就還沒完成。注意靜態分析的範圍涵蓋整個套件，符號重新命名必須掃過每個 Dart 資料夾，否則這道閘門過不了。
 
 <!-- evidence: CLAUDE.md Commands section; docs/sop/memory.md 2026-08-25 naming-refactor entry -->
 

@@ -361,7 +361,7 @@ Future<ui.Image> _imageFromPixels(DecodedRgba decoded, {String? src}) {
           // `src=` (native-rotation-spec.md AC-9.1 fix cycle 1): APPEND-ONLY
           // field, existing fields/order frozen. Only the full-res call site
           // (decodedRgbaToOrientedFullRes) passes `src: 'fullres'` -- this is
-          // the tag that lets scripts/analyze_perf.py's AC-9.1 gate count a
+          // the tag that lets tools/perf/analyze_perf.py's AC-9.1 gate count a
           // full-frame materialize directly instead of inferring it from a
           // downstream reencode.submit| line, which is silently absent when
           // the reencode is skipped/fails after materialize already ran.

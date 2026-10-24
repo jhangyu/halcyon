@@ -1388,20 +1388,22 @@ capabilities Halcyon needs, but its colour output has not been gated on Windows 
 
 ```bash
 flutter analyze                                   # must report 0 issues
-flutter test                                      # full suite
+python3 scripts/run_tests.py                      # the single test entry (every group)
 python3 scripts/run_tests.py --group pure         # one setup group
-flutter test --coverage
 ```
 
-The suite is 108 test files under `test/`, organised to mirror `lib/`: `models/`,
-`providers/`, `services/`, `views/`, `perf/`, plus shared fakes in `test/support/`. Each
-test carries a 10-second timeout.
+`scripts/run_tests.py` is the only test entry. It fails when the whole run takes
+longer than 40 s, when any single test takes longer than 1 s, or when a test file
+under `test/` contains a sleep-like word or real-time wait; it always lists the ten
+slowest tests and prints the skip count. The suite is 42 test files under `test/`,
+organised to mirror `lib/`: `models/`, `providers/`, `services/`, `perf/`, plus shared
+fakes in `test/support/`. Each test carries a 10-second timeout.
 
-<!-- evidence: dart_test.yaml:1, test/ directory listing 2026-09-12 (108 *_test.dart files) -->
+<!-- evidence: scripts/run_tests.py SUITE_BUDGET_S / PER_TEST_LIMIT_S / SLEEP_PATTERNS, dart_test.yaml:1, test/ directory listing 2026-10-24 (42 *_test.dart files) -->
 
 `flutter analyze` reporting zero issues is a gate, not a preference — work is not
-considered done while it reports anything. Note that analysis covers `lib/`, `test/` **and**
-`tool/`, so a symbol rename that only sweeps `lib/` and `test/` will still break the gate.
+considered done while it reports anything. Note that analysis covers the whole package, so a symbol rename must sweep every Dart
+folder (`lib/`, `test/`, `integration_test/` if present) or the gate breaks.
 
 <!-- evidence: CLAUDE.md Commands section; docs/sop/memory.md 2026-08-25 naming-refactor entry -->
 

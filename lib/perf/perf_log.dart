@@ -34,7 +34,7 @@ const String _perfLogEnv = String.fromEnvironment('HALCYON_PERF_LOG');
 const bool kPerfLog = _perfLogEnv == '1' || _perfLogEnv == 'true';
 
 // Optional override for where the interactive-session log lands (used by
-// scripts/capture_perf.py to write straight into docs/logs/ instead of the
+// tools/perf/capture_perf.py to write straight into docs/logs/ instead of the
 // sandboxed system temp dir). Empty = keep the systemTemp default.
 const String kPerfLogDir = String.fromEnvironment('HALCYON_PERF_LOG_DIR');
 
