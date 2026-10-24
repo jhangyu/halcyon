@@ -174,3 +174,14 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **驗證方式**: run the entry; the last lines carry total time and skip count.
 - **對應測試名**: the entry itself (`scripts/run_tests.py`).
 - **裁決出處**: user rulings 2026-10-24 R2, R3, R4, R6, R7b, R8 and amendment A7 in `docs/logs/2026-10-24/TEST_SUITE_90S_CONTRACT.md`.
+
+## INV-13 Test time limits are fixed and never extended
+
+- **行為**: `scripts/run_tests.py` totals at most 40 s (`SUITE_BUDGET_S`, `scripts/run_tests.py:93`) and each test at most 1 s
+  (`PER_TEST_LIMIT_S`, `:94`). Ceyx's entry stays at 90 s total and 1 s per case (ceyx `INVARIANTS.md`); any standalone gate
+  run takes at most 150 s. The limits are never raised and no extension is requested. Every app operation finishes within
+  500 ms, so a slow test means a root cause in production code or in the test, to be found and fixed.
+- **適用平台**: all.
+- **驗證方式**: the entry's own budget enforcement (non-zero exit over a limit).
+- **對應測試名**: the entry itself (`scripts/run_tests.py`).
+- **裁決出處**: user ruling 2026-10-24: "本app所有操作都能在500ms內完成 ... 禁止再詢問能不能延長".
