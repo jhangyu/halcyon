@@ -5,24 +5,35 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/photo_item.dart';
 import '../../models/supported_photo_formats.dart';
+import 'photo_source.dart' show SourceCost;
 import 'lane_priority.dart' show laneRankForDistance;
 import 'prefetch_scheduler.dart'
     show kFullResolutionBandAfter, kFullResolutionBandBefore;
 import 'still_decode_service.dart' show isStillRoutePath;
 
-/// THE ONE PREDICATE that decides which files the full-resolution viewer shows
-/// through the native GPU display surface (user ruling 2026-10-23 D9). Every
-/// caller -- [DisplaySurfaceBand] and the tier-2 scheduler's skip -- asks this
-/// function, so changing which files go to the surface is a one-line change.
+/// THE ONE PREDICATE that decides which files the full-resolution viewer
+/// shows through the native GPU display surface. Every caller --
+/// [DisplaySurfaceBand] and, through it, the tier-2 scheduler's skip -- asks
+/// this function.
 ///
-/// Current choice: every file the RAW engine decodes, the same set
-/// `full_decoder_dispatch.dart` routes to its RAW arm (not the still route,
-/// not the bitmap route). Embedded JPEG previews of those files are therefore
-/// not the full-size view any more; they still feed thumbnails and export.
-bool viewsThroughDisplaySurface(String path) =>
+/// Design (Halcyon README, "RAW format support and decode routing"): a file
+/// with a usable embedded full-size preview, a JPEG, or any everyday format
+/// shows through the tier-2 payload path. Only a file the RAW engine decodes
+/// AND whose bytes request ends in `NativeImageNeedsRawDecode` (no embedded
+/// preview reaches the viewport long edge) goes to the surface. That verdict
+/// is [SourceCost.expensive], the same measurement the loader's preview floor
+/// mirrors; [measureCost] supplies it (memoised by the caller).
+Future<bool> viewsThroughDisplaySurface(
+  String path, {
+  required Future<SourceCost?> Function() measureCost,
+}) async =>
     !isStillRoutePath(path) &&
     !SupportedPhotoFormats.isBitmapDecodePath(path) &&
-    SupportedPhotoFormats.isDecodablePath(path);
+    SupportedPhotoFormats.isDecodablePath(path) &&
+    await measureCost() == SourceCost.expensive;
+
+/// Answers [viewsThroughDisplaySurface] for [item].
+typedef DisplaySurfaceVerdict = Future<bool> Function(PhotoItem item);
 
 /// Allocates a display surface registered as a Flutter texture. Production
 /// passes `() => CeyxDisplaySurface.create(1, 1)`; `decodeFile` resizes it to
@@ -58,11 +69,18 @@ class DisplaySurfaceBand extends ChangeNotifier {
   DisplaySurfaceBand({
     required DisplaySurfaceFactory createSurface,
     required DisplayOrientationFor orientationFor,
+    required DisplaySurfaceVerdict viewsThroughSurface,
   }) : _createSurface = createSurface,
-       _orientationFor = orientationFor;
+       _orientationFor = orientationFor,
+       _viewsThroughSurface = viewsThroughSurface;
 
   final DisplaySurfaceFactory _createSurface;
   final DisplayOrientationFor _orientationFor;
+  final DisplaySurfaceVerdict _viewsThroughSurface;
+
+  /// Bumped by every [update]; a verdict sweep that finds a newer value when
+  /// its measurements land is superseded and drops its result.
+  int _updateSerial = 0;
 
   /// Band members in decode order (nearest first).
   final Map<String, _Entry> _entries = {};
@@ -86,7 +104,9 @@ class DisplaySurfaceBand extends ChangeNotifier {
   /// full-resolution view never comes from the tier-2 path).
   bool covers(String id) => _entries.containsKey(id);
 
-  /// Moves the band to [currentIndex] in [items].
+  /// Moves the band to [currentIndex] in [items]. Membership needs the
+  /// per-file verdict (a content probe, memoised by the caller), so the band
+  /// settles asynchronously.
   void update(List<PhotoItem> items, int currentIndex) {
     if (_disposed || items.isEmpty || currentIndex < 0) return;
     final start = (currentIndex - kFullResolutionBandBefore).clamp(
@@ -97,10 +117,27 @@ class DisplaySurfaceBand extends ChangeNotifier {
       0,
       items.length - 1,
     );
+    final serial = ++_updateSerial;
+    unawaited(_settle(serial, items, start, end, currentIndex));
+  }
+
+  Future<void> _settle(
+    int serial,
+    List<PhotoItem> items,
+    int start,
+    int end,
+    int currentIndex,
+  ) async {
+    final verdicts = await Future.wait([
+      for (var i = start; i <= end; i++)
+        items[i].bestFileToLoad == null
+            ? Future.value(false)
+            : _viewsThroughSurface(items[i]),
+    ]);
+    if (serial != _updateSerial || _disposed) return;
     final members = <(int, PhotoItem)>[
       for (var i = start; i <= end; i++)
-        if (items[i].bestFileToLoad case final file?
-            when viewsThroughDisplaySurface(file.path))
+        if (verdicts[i - start])
           (laneRankForDistance(i - currentIndex), items[i]),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     final memberIds = {for (final m in members) m.$2.id};
@@ -123,6 +160,7 @@ class DisplaySurfaceBand extends ChangeNotifier {
   /// Releases every surface (folder switch).
   void reset() {
     _generation++;
+    _updateSerial++;
     final hadReady = _entries.values.any((e) => e.state == _EntryState.ready);
     for (final entry in _entries.values) {
       _evict(entry);

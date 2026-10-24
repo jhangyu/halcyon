@@ -195,6 +195,18 @@ class ImagePreloadController {
          width: StageWidths.derive(decodeLaneWidth).encode,
        ) {
     _surfaceBand = DisplaySurfaceBand(
+      viewsThroughSurface: (item) {
+        final path = item.bestFileToLoad!.path;
+        return viewsThroughDisplaySurface(
+          path,
+          // The memo the payload load fills, so no second walk per file.
+          measureCost: () async => (await _scheduler.classify(
+            item.id,
+            path,
+            longEdge: _longEdge,
+          )).cost,
+        );
+      },
       createSurface: createDisplaySurface,
       // The memo the content probe filled (invariant I6), else a bounded
       // file read, else the EXIF default -- the tier-2 file fallback's rule.
@@ -314,7 +326,9 @@ class ImagePreloadController {
     // here while the machine is under memory pressure would silently undo the
     // shrink the moment the user touched the retention tier. The override is
     // cleared by its owner, never as a side effect of another setting.
-    _cache.setByteBudget(_payloadByteBudgetOverride ?? policy.payloadByteBudget);
+    _cache.setByteBudget(
+      _payloadByteBudgetOverride ?? policy.payloadByteBudget,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1040,7 +1054,8 @@ class ImagePreloadController {
   /// Exists so the production-wiring pin can assert on THIS object rather than
   /// on a copy of `app_state.dart`'s argument list.
   @visibleForTesting
-  DngFullDecoder? get debugDeferredEncodeDecoder => _deferredEncodeDecoder?.call();
+  DngFullDecoder? get debugDeferredEncodeDecoder =>
+      _deferredEncodeDecoder?.call();
 
   late final DeferredFullSizeEncoder _deferredEncoder = DeferredFullSizeEncoder(
     lane: _decodeLane,
@@ -1937,11 +1952,7 @@ class ImagePreloadController {
       // `_earlyResolve` in-flight branch -- it would park its callback and
       // produce nothing, i.e. a permanent spinner. Production of this payload
       // now belongs to the lane task, which takes its own claim.
-      _claims.handOffToLane(
-        id,
-        from: PayloadClaimOwner.producer,
-        claim: claim,
-      );
+      _claims.handOffToLane(id, from: PayloadClaimOwner.producer, claim: claim);
       _enqueueSerialLoad(item, distance: distance, notifyLoaded: notifyLoaded);
       return;
     }
@@ -2028,7 +2039,8 @@ class ImagePreloadController {
       // sizing of deferred items only.
       _decodeLane.adjustAdmission(
         (LaneTaskKind.payload, id),
-        to: decode.fullRes?.rgba.lengthInBytes ??
+        to:
+            decode.fullRes?.rgba.lengthInBytes ??
             deferredPlanarBytes(decode) ??
             0,
       );
@@ -2101,10 +2113,10 @@ class ImagePreloadController {
         //
         // Done BEFORE the `unawaited` below so the lane's `finally` can no
         // longer find the admission.
-        final encodePublishTailCharge = _decodeLane.handOffAdmissionToTail(
-          (LaneTaskKind.payload, id),
-          _encodePublishTailBytes,
-        );
+        final encodePublishTailCharge = _decodeLane.handOffAdmissionToTail((
+          LaneTaskKind.payload,
+          id,
+        ), _encodePublishTailBytes);
         _progress.track(
           _finishOffLane(
             item,
@@ -2237,7 +2249,8 @@ class ImagePreloadController {
       // and performs the resource release exactly as on every other path
       // (admission release, claim release) -- WP7 adds no release line and
       // calls no release function.
-      if (windowGeneration != _windowGeneration && !_retentionIds.contains(id)) {
+      if (windowGeneration != _windowGeneration &&
+          !_retentionIds.contains(id)) {
         final skippedImage = decode.fullRes?.image;
         skippedImage?.dispose();
         // OPTION D: this return skips `encodePhase`, which is the only thing
@@ -2510,11 +2523,7 @@ class ImagePreloadController {
       // order. Ownership of the claim moves to the lane task with the work;
       // the caller learns that from this method's return value and leaves it
       // alone.
-      _claims.handOffToLane(
-        id,
-        from: PayloadClaimOwner.producer,
-        claim: claim,
-      );
+      _claims.handOffToLane(id, from: PayloadClaimOwner.producer, claim: claim);
       handedToLane = true;
       _enqueueSerialLoad(item, distance: distance, notifyLoaded: notifyLoaded);
     }
