@@ -32,6 +32,7 @@ import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
 import 'package:image/image.dart' as img;
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
+import '../../support/preload_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -165,7 +166,7 @@ void main() {
       selectedItemId: 'a',
       notifyLoaded: () {},
     );
-    await pumpUntil(() => pointerCalls + copyCalls > 0);
+    await waitForState(controller.progress, () => pointerCalls + copyCalls > 0);
     await pumpEventLoop(24);
 
     return (

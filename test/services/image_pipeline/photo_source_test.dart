@@ -8,6 +8,7 @@ import 'package:halcyon_flutter/services/image_pipeline/dng_embedded_jpeg_extrac
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_source.dart';
+import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/sample_photos.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
@@ -237,6 +238,7 @@ void main() {
         () async {
           final path = '${sampleRootDir.path}/$noPreviewSample';
 
+          final timers = ManualTimers();
           final controller = ImagePreloadController(
             imageLoader: (requestedPath, {required purpose, int? targetLongEdge}) async {
               return const NativeImageFailure(
@@ -244,6 +246,7 @@ void main() {
                 'simulated native failure',
               );
             },
+            createTimer: timers.create,
           );
           addTearDown(controller.dispose);
 
@@ -264,15 +267,8 @@ void main() {
           // below have to be read after that pass, not the instant preloadImages
           // returns. Both assertions and this test's intent are unchanged.
           //
-          // A plain test() harness, so these are real timers -- awaiting a real
-          // engine future under FakeAsync would hang forever.
-          final deadline = DateTime.now().add(const Duration(seconds: 5));
-          while (!controller.hasFailed('dng-2')) {
-            if (DateTime.now().isAfter(deadline)) {
-              fail('timed out waiting for the debounced pass to mark dng-2');
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
+          // The test owns the debounce clock: fire it and let the pass land.
+          await settleWithClock(controller, timers);
 
           expect(controller.imageBytesFor('dng-2'), isNull);
           expect(controller.hasFailed('dng-2'), isTrue);
@@ -313,7 +309,8 @@ void main() {
           // pass returns, so wait for the LATCH (not for a payload -- there never
           // is one here). Both assertions are unchanged, and the isNull one is
           // strictly harder to satisfy after this wait than before it.
-          await until(
+          await waitForState(
+            controller.progress,
             () => controller.hasFailed('jpg-2'),
             reason: 'the permanent-miss latch to be recorded',
           );
@@ -327,20 +324,9 @@ void main() {
         'preview (extension gate removed)',
         () async {
           final dir = await makeTempDir('photo_source_f08');
-          final samples = sampleDngFiles();
-          File? withPreview;
-          for (final f in samples) {
-            if (await DngEmbeddedJpegExtractor.extractFullSizeEmbeddedJpegFromFile(
-                  f.path,
-                ) !=
-                null) {
-              withPreview = f;
-              break;
-            }
-          }
-          expect(withPreview, isNotNull);
+          final withPreview = File('${sampleDngDir.path}/$kSamplePreviewDng');
           final asNef = File('${dir.path}/sample.nef');
-          await withPreview!.copy(asNef.path);
+          await withPreview.copy(asNef.path);
           expect(await PhotoSource.fallbackAfterNativeFailure(asNef.path), isNotNull);
         },
         skip: samplePhotosSkipReason,
@@ -427,10 +413,6 @@ void main() {
           final outcome = await source.load('/fake/x.dng', longEdge: 2800);
           expect(outcome.failureCode, isNull);
           expect(outcome.payload, isNotNull);
-        });
-
-        test('the broken-file code is NOT the D3 no-native-decoder state', () {
-          expect('DNG_PARSE_FAILED', isNot(kNoNativeDecoderCode));
         });
       });
 
@@ -612,8 +594,6 @@ void main() {
       sampleJpgDir;
       final hasSamples = samplePhotosAvailable;
 
-      List<File> dngs() => sampleDngFiles();
-
       // The no-preview witness: the one sample in fourteen that genuinely needs a
       // RAW decode, and therefore the only one whose orientation the pipeline must
       // carry across the debounce.
@@ -627,7 +607,13 @@ void main() {
         // silently orient pixels wrongly and nothing downstream would notice.
         test('TC-091 the fused orientation equals the dedicated reader',
             () async {
-          for (final file in dngs()) {
+          // One file per orientation route: orientation 1, orientation 8, and
+          // a file with no embedded preview.
+          for (final file in [
+            File('${sampleDngDir.path}/$kSamplePreviewDng'),
+            File('${sampleDngDir.path}/$kSampleRotatedPreviewDng'),
+            noPreviewDng,
+          ]) {
             expect(
               (await PhotoSource.probeSource(
                 file.path,

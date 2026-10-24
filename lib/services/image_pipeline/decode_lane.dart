@@ -76,9 +76,19 @@ typedef LaneKey = (LaneTaskKind kind, String id);
 /// A task whose bytes do not fit stays in `_pending` holding NOTHING, and the
 /// next release re-pumps.
 class DecodeLane {
-  DecodeLane({int width = 1, InflightBytesBudget? budget})
-      : _width = width < 1 ? 1 : width,
-        _budget = budget;
+  DecodeLane({
+    int width = 1,
+    InflightBytesBudget? budget,
+    void Function()? onBodySettled,
+  })  : _width = width < 1 ? 1 : width,
+        _budget = budget,
+        _onBodySettled = onBodySettled;
+
+  /// Called after every task body settles (its resources already given back)
+  /// and again after its runner retires, so a listener that re-reads
+  /// [isBusy]/[pendingCount] sees the final state. The owner wires its
+  /// `PipelineProgress.markSettled` here.
+  final void Function()? _onBodySettled;
 
   final Map<LaneKey, _LaneTask> _pending = {};
   final InflightBytesBudget? _budget;
@@ -332,6 +342,7 @@ class DecodeLane {
           // that restart the queue would stall forever once the last runner
           // exits.
           _releaseAdmissionFor(next.key);
+          _onBodySettled?.call();
         }
         // `_running <= _width` retires surplus runners after a width reduction:
         // never mid-body (no FFI decode is cancellable), only between bodies.
@@ -342,6 +353,7 @@ class DecodeLane {
       }
     } finally {
       _running--;
+      _onBodySettled?.call();
     }
   }
 

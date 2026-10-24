@@ -20,7 +20,9 @@ import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.da
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 
+import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/loader_stubs.dart';
 import '../../support/rgba_fixtures.dart';
@@ -88,7 +90,8 @@ void main() {
           ),
         );
 
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.debugPayloadFor('a') is EncodedPayload,
           reason: 'the deferred job replaced the temporary pixel payload',
         );
@@ -132,7 +135,8 @@ void main() {
           ),
         );
 
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.debugPayloadFor('a') is EncodedPayload,
           reason: 'the deferred job landed',
         );
@@ -154,7 +158,8 @@ void main() {
           DngFullDecoder? decoder,
           required PayloadEncoder encoder,
         }) async {
-          final lane = DecodeLane(width: 1);
+          final progress = PipelineProgress();
+          final lane = DecodeLane(width: 1, onBodySettled: progress.markSettled);
           final payload = _pixels(4, 4);
           final cache = <String, SourcePayload>{'a': payload};
           var replacements = 0;
@@ -177,7 +182,8 @@ void main() {
             previous: payload,
             distance: 0,
           );
-          await until(
+          await waitForState(
+            progress,
             () => deferred.debugAbandonedCount == 1,
             reason: '$label abandons exactly once',
           );
@@ -245,12 +251,14 @@ void main() {
             notifyLoaded: () {},
           ),
         );
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.debugPayloadFor('a') is PixelPayload,
           reason: 'the temporary pixel payload is retained',
         );
         final previous = controller.debugPayloadFor('a')!;
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.debugDeferredAbandonedCount == 1,
           reason: 'the deferred job abandoned on the throwing encoder',
         );
@@ -268,17 +276,24 @@ void main() {
       "this path's own counter",
       () async {
         final budget = InflightBytesBudget(maxBytes: 4 * kNominalFullFrameBytes);
-        final lane = DecodeLane(width: 1, budget: budget);
+        final progress = PipelineProgress();
+        final lane = DecodeLane(
+          width: 1,
+          budget: budget,
+          onBodySettled: progress.markSettled,
+        );
         final payload = _pixels(4, 4);
         final cache = <String, SourcePayload>{'a': payload};
         // Parks the body mid-decode so the ledger can be read WHILE the task
         // is in flight. Reading it after completion would pass against a
         // release-to-zero and prove nothing.
         final decodeGate = Completer<void>();
+        final decodeEntered = Completer<void>();
 
         final deferred = DeferredFullSizeEncoder(
           lane: lane,
           dngDecoder: () => (path) async {
+            decodeEntered.complete();
             await decodeGate.future;
             return opaqueRgba(4, 4);
           },
@@ -301,16 +316,16 @@ void main() {
         );
         expect(deferred.debugChargedBytes, kNominalFullFrameBytes);
 
-        await until(
-          () => budget.inFlightBytes > 0,
-          reason: 'the lane admitted the deferred task against the budget',
-        );
+        // The lane admits a task's bytes before its body starts, so the body
+        // reaching the decoder means the admission was taken.
+        await decodeEntered.future;
         // The exact figure, not merely "non-zero": a wrong-sized charge is a
         // wrong ledger, and `greaterThan(0)` would accept one byte.
         expect(budget.inFlightBytes, kNominalFullFrameBytes);
 
         decodeGate.complete();
-        await until(
+        await waitForState(
+          progress,
           () => deferred.debugCompletedCount == 1,
           reason: 'the deferred job finished',
         );
@@ -330,22 +345,27 @@ void main() {
         // discrimination: at width 1 this test would pass even with the charge
         // reverted, because the slot alone would serialise the two tasks.
         final budget = InflightBytesBudget(maxBytes: kNominalFullFrameBytes);
-        final lane = DecodeLane(width: 2, budget: budget);
+        final progress = PipelineProgress();
+        final lane = DecodeLane(
+          width: 2,
+          budget: budget,
+          onBodySettled: progress.markSettled,
+        );
 
         // A foreground decode holding the whole budget, charged exactly as
         // `ImagePreloadController._enqueueSerialLoad` charges it.
         final foregroundGate = Completer<void>();
-        var foregroundRan = false;
+        final foregroundRan = Completer<void>();
         lane.enqueue(
           (LaneTaskKind.payload, 'foreground'),
           priority: 0,
           estimatedBytes: kNominalFullFrameBytes,
           body: () async {
-            foregroundRan = true;
+            foregroundRan.complete();
             await foregroundGate.future;
           },
         );
-        await until(() => foregroundRan, reason: 'the foreground task started');
+        await foregroundRan.future;
         expect(budget.inFlightBytes, kNominalFullFrameBytes);
 
         final payload = _pixels(4, 4);
@@ -372,9 +392,16 @@ void main() {
           distance: 0,
         );
 
-        // Given time to dispatch, and it does not -- the free lane slot is
-        // there for the taking, so only the byte gate can be holding it.
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        // Given every pending event-loop turn to dispatch, and it does not --
+        // the free lane slot is there for the taking, so only the byte gate
+        // can be holding it.
+        final blockedBefore = lane.debugByteBlockedPumps;
+        await pumpEventLoop(8);
+        expect(
+          lane.debugByteBlockedPumps,
+          greaterThan(blockedBefore),
+          reason: 'the lane tried to dispatch the background task',
+        );
         expect(
           deferredDecodeStarted,
           isFalse,
@@ -383,7 +410,8 @@ void main() {
         expect(deferred.debugCompletedCount, 0);
 
         foregroundGate.complete();
-        await until(
+        await waitForState(
+          progress,
           () => deferred.debugCompletedCount == 1,
           reason: 'releasing the foreground admission lets the background task '
               'through',

@@ -121,6 +121,14 @@ class TierTwoRegistry {
   /// make a key untracked at once.
   bool _isTracked(Object key) => _imageCache.statusForKey(key).tracked;
 
+  /// Whether a full-size decode this registry started has neither landed nor
+  /// failed yet: a submitted encoded publish whose key is not registered, or a
+  /// registered entry whose decode listener has not fired. Both exits (landing
+  /// and every failure, which evicts) end it.
+  bool get hasPendingDecode =>
+      _pendingEncoded.isNotEmpty ||
+      _keys.keys.any((id) => !_readyIds.contains(id));
+
   int _displayedRedecodeCount = 0;
 
   /// Publishes that went ahead while the id's previous entry, for the SAME

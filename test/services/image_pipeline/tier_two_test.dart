@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decode_lane.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 import 'package:halcyon_flutter/services/image_pipeline/tier_two_registry.dart';
 import 'package:halcyon_flutter/services/image_pipeline/tier_two_scheduler.dart';
 
@@ -55,8 +56,7 @@ void main() {
   group('tier two registry', () {
     // Tests below use plain test(), never testWidgets(): the publish paths await
     // real engine futures (decodeImageFromPixels, MemoryImage decode), which
-    // hang forever inside testWidgets' FakeAsync zone
-    // (see test/image_preload_controller_test.dart:694-698).
+    // hang forever inside testWidgets' FakeAsync zone.
 
   });
 
@@ -70,20 +70,25 @@ void main() {
       TierTwoScheduler scheduler,
       TierTwoRegistry registry,
       List<String> submissions,
+      PipelineProgress progress,
     }) harness(
       Map<String, SourcePayload> payloads,
       DngFullDecoder decoder,
       List<String> stateChanges, {
       int? orientation = 1,
     }) {
+      final progress = PipelineProgress();
       final registry = TierTwoRegistry(
         currentPayloadFor: (id) => payloads[id],
-        onStateChanged: stateChanges.add,
+        onStateChanged: (id) {
+          stateChanges.add(id);
+          progress.markSettled();
+        },
       );
       final submissions = <String>[];
       final scheduler = TierTwoScheduler(
         registry: registry,
-        lane: DecodeLane(),
+        lane: DecodeLane(onBodySettled: progress.markSettled),
         currentPayloadFor: (id) => payloads[id],
         fullSizeProviderFor: (p) => MemoryImage((p as EncodedPayload).bytes),
         ensurePayload:
@@ -104,7 +109,12 @@ void main() {
           stillValid() ? publish() : discard?.call();
         },
       );
-      return (scheduler: scheduler, registry: registry, submissions: submissions);
+      return (
+        scheduler: scheduler,
+        registry: registry,
+        submissions: submissions,
+        progress: progress,
+      );
     }
 
     DecodedRgba tinyRgba() {
@@ -134,7 +144,8 @@ void main() {
         addTearDown(h.registry.clear);
 
         h.scheduler.schedule(items, 0, () => notified++);
-        await until(
+        await waitForState(
+          h.progress,
           () => h.registry.isReady('c0'),
           reason: 'the file fallback to publish after the encoded failure',
         );
@@ -179,7 +190,8 @@ void main() {
         addTearDown(h.registry.clear);
 
         h.scheduler.schedule(items, 0, () {});
-        await until(
+        await waitForState(
+          h.progress,
           () => h.registry.isReady('c0'),
           reason: 'the fallback to publish without a memoised orientation',
         );
@@ -203,7 +215,8 @@ void main() {
         addTearDown(h.registry.clear);
 
         h.scheduler.schedule(items, 0, () {});
-        await until(
+        await waitForState(
+          h.progress,
           () => h.registry.hasFullResFailure('c0', payload),
           reason: 'the file fallback to run and fail',
         );

@@ -12,6 +12,7 @@ import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provi
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 import 'package:halcyon_flutter/services/image_pipeline/tier_two_registry.dart';
 import 'package:halcyon_flutter/services/image_pipeline/tier_two_scheduler.dart';
@@ -118,7 +119,7 @@ void main() {
       );
       // Extra pumping AFTER the wait, so a spurious SECOND release would still
       // be caught by the exactly-once assertions below.
-      await pumpUntil(() => controller.payloadFor('a') != null);
+      await waitForState(controller.progress, () => controller.payloadFor('a') != null);
       await pumpEventLoop(24);
 
       expect(controller.payloadFor('a'), isA<EncodedPayload>());
@@ -182,7 +183,7 @@ void main() {
       );
       // Extra pumping AFTER the wait, so a spurious SECOND release would still
       // be caught by the exactly-once assertion below.
-      await pumpUntil(() => controller.payloadFor('a') != null);
+      await waitForState(controller.progress, () => controller.payloadFor('a') != null);
       await pumpEventLoop(24);
 
       expect(controller.payloadFor('a'), isA<PixelPayload>());
@@ -236,7 +237,7 @@ void main() {
           'the rotated fallback never returned the native buffer within 5s',
         ),
       );
-      await pumpUntil(() => controller.payloadFor('a') != null);
+      await waitForState(controller.progress, () => controller.payloadFor('a') != null);
       await pumpEventLoop(24);
 
       expect(controller.payloadFor('a'), isA<PixelPayload>());
@@ -273,12 +274,14 @@ void main() {
           () async {
         var released = 0;
         final payloads = <String, SourcePayload>{};
+        final progress = PipelineProgress();
         final registry = TierTwoRegistry(
           currentPayloadFor: (id) => payloads[id],
+          onStateChanged: (_) => progress.markSettled(),
         );
         final scheduler = TierTwoScheduler(
           registry: registry,
-          lane: DecodeLane(width: 5),
+          lane: DecodeLane(width: 5, onBodySettled: progress.markSettled),
           currentPayloadFor: (id) => payloads[id],
           // The real production mapping, NOT a throwing stub: the five
           // EncodedPayload band entrants legitimately ask for a provider, and
@@ -314,7 +317,9 @@ void main() {
               releaseNative: () => released++,
             );
           },
-          navigationDebounce: const Duration(seconds: 10),
+          // A debounce clock nobody fires: only band entry may run.
+          navigationDebounce: tierTwoNavigationDebounce,
+          createTimer: ManualTimers().create,
         );
         addTearDown(scheduler.cancelDebounce);
         addTearDown(registry.clear);
@@ -327,13 +332,15 @@ void main() {
         }
 
         scheduler.schedule(items, 2, () {});
-        await until(
+        await waitForState(
+          progress,
           () => scheduler.debugBandEntryFileDecodeCount > 0,
           reason: "a3's pixel-state band entry to buy its file decode",
         );
         // The decode is bought BEFORE the release site; give the rest of the
         // upgrade a bounded chance to run rather than asserting into a race.
-        await until(
+        await waitForState(
+          progress,
           () => released > 0,
           reason: 'the upgrade path to return its pooled slot',
         );
@@ -409,14 +416,14 @@ void main() {
           selectedItemId: 'w1-0',
           notifyLoaded: () {},
         );
-        await pumpUntil(() => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
+        await waitForState(controller.progress, () => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
         await pumpEventLoop(24);
         await controller.preloadImages(
           items: wave('w2-'),
           selectedItemId: 'w2-0',
           notifyLoaded: () {},
         );
-        await pumpUntil(() => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
+        await waitForState(controller.progress, () => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
         await pumpEventLoop(24);
 
         // FIXTURE GUARD, not an AC. A zero-wait count is trivially true for a
@@ -515,12 +522,16 @@ void main() {
           ({
             ImagePreloadController controller,
             Map<String, Completer<void>> gates,
+            Future<void> Function(String id) decodeStarted,
             int Function() releases,
             int Function() encoderCalls,
           })> planarHarness(List<PhotoItem> items, RetentionPolicy retention) async {
         final bytes = ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, w, h);
         final slots = <CeyxNativeBuffer>[];
         final gates = <String, Completer<void>>{};
+        final starts = <String, Completer<void>>{};
+        Completer<void> startFor(String id) =>
+            starts.putIfAbsent(id, Completer<void>.new);
         var releases = 0;
         var encoderCalls = 0;
         final controller = ImagePreloadController(
@@ -528,6 +539,8 @@ void main() {
           dngDecoder: (path) async {
             final id = path.split('/').last.split('.').first;
             final gate = gates.putIfAbsent(id, Completer<void>.new);
+            final started = startFor(id);
+            if (!started.isCompleted) started.complete();
             await gate.future;
             final slot = await CeyxNativeBufferPool.shared.acquire(bytes);
             slots.add(slot);
@@ -566,16 +579,10 @@ void main() {
         return (
           controller: controller,
           gates: gates,
+          decodeStarted: (id) => startFor(id).future,
           releases: () => releases,
           encoderCalls: () => encoderCalls,
         );
-      }
-
-      Future<void> until(bool Function() cond) async {
-        for (var i = 0; i < 400 && !cond(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-        expect(cond(), isTrue, reason: 'condition never became true');
       }
 
       test('R1: a generation bump before encodePhase releases the planar slot '
@@ -588,7 +595,7 @@ void main() {
         final c = hn.controller;
         c.updateTargetSize(32, 32);
         c.preloadImages(items: items, selectedItemId: 'a', notifyLoaded: () {});
-        await until(() => hn.gates.containsKey('a'));
+        await hn.decodeStarted('a');
         // Move the window off 'a' entirely, then let its decode finish.
         c.setRetention(
           const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
@@ -597,7 +604,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         hn.gates['a']!.complete();
-        await until(() => c.debugCancelledDownstreamCount == 1);
+        await waitForState(c.progress, () => c.debugCancelledDownstreamCount == 1);
 
         expect(hn.releases(), 1);
         expect(hn.encoderCalls(), 0);
@@ -613,10 +620,10 @@ void main() {
         final c = hn.controller;
         c.updateTargetSize(32, 32);
         c.preloadImages(items: items, selectedItemId: 'a', notifyLoaded: () {});
-        await until(() => hn.gates.containsKey('a'));
+        await hn.decodeStarted('a');
         hn.gates['a']!.complete();
-        await until(() => hn.encoderCalls() == 1);
-        await until(() => hn.releases() == 1);
+        await waitForState(c.progress, () => hn.encoderCalls() == 1);
+        await waitForState(c.progress, () => hn.releases() == 1);
 
         expect(c.debugShrinkAfterEncodeCalls, 0);
       });

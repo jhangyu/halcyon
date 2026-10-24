@@ -70,8 +70,10 @@ void main() {
     'item still converge the displayed photo to full resolution',
     () async {
       final loader = _GatedLoader();
+      final timers = ManualTimers();
       final controller = ImagePreloadController(
         scheduleFrameCallback: immediateFrameCallback,
+        createTimer: timers.create,
         imageLoader: loader.call,
         dngDecoder: (path) async => fail('cheap rung must not RAW-decode'),
       );
@@ -93,25 +95,30 @@ void main() {
       notifier.addListener(record);
       addTearDown(() => notifier.removeListener(record));
 
-      // Two navigations, each its own pass, both well inside the debounce.
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      // Two navigations, each its own pass, both inside the debounce: the
+      // test-owned clock does not fire it until the end.
+      await pumpEventLoop(8);
       state.selectItem(b.id);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await pumpEventLoop(8);
       state.selectItem(c.id);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await pumpEventLoop(8);
+      expect(controller.debugSchedulingPassCount, greaterThanOrEqualTo(3),
+          reason: 'each navigation must have run its own pass');
       expect(controller.payloadFor(c.id), isNull, reason: 'C must be cold');
 
       // Only C's load ever lands; its neighbours stay in flight forever, so
       // no other landing can wake C's notifier by accident.
       loader.release(c.bestFileToLoad!.path);
-      await until(
+      await waitForState(
+        controller.progress,
         () => controller.isFullSizeReady(c.id),
         reason: 'C to gain a resident full-size entry',
       );
       // Past the debounce, so the settle sweep has run too.
-      await Future<void>.delayed(
-        tierTwoNavigationDebounce + const Duration(milliseconds: 150),
-      );
+      expect(timers.activeCount, greaterThan(0),
+          reason: 'the navigation debounce must still be pending here');
+      timers.fireAll();
+      await pumpEventLoop(8);
 
       expect(
         notifier.value.stage,

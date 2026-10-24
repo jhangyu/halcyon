@@ -17,6 +17,7 @@ import 'photo_payload_cache.dart';
 import 'prefetch_scheduler.dart';
 import 'decode_lane.dart';
 import 'lane_priority.dart';
+import 'pipeline_progress.dart';
 import 'tier_two_registry.dart';
 
 /// Produces and retains an item's payload if it is not retained already --
@@ -125,9 +126,11 @@ class TierTwoScheduler {
     required DngFullDecoder? Function() dngDecoder,
     required int? Function(String id) exifOrientationFor,
     required Duration navigationDebounce,
+    TimerFactory createTimer = Timer.new,
     CompositeGate compositeGate = immediateCompositeGate,
     PublishPacer publishPacer = immediatePublishPacer,
-  }) : _registry = registry,
+  }) : _createTimer = createTimer,
+       _registry = registry,
        _lane = lane,
        _currentPayloadFor = currentPayloadFor,
        _fullSizeProviderForPayload = fullSizeProviderFor,
@@ -207,6 +210,9 @@ class TierTwoScheduler {
   /// `tierTwoNavigationDebounce`, passed in rather than imported so this file
   /// does not import the controller back.
   final Duration _navigationDebounce;
+
+  /// The clock behind the navigation debounce (see [TimerFactory]).
+  final TimerFactory _createTimer;
 
   /// Pacing seam for this class's `decodedRgbaToImage` compositing pass
   /// (contract deliverable 2). Defaults to no pacing.
@@ -367,7 +373,7 @@ class TierTwoScheduler {
   void _resweepAfterEncodedFailure() {
     final sweep = _settleSweep;
     if (sweep == null || (_debounceTimer?.isActive ?? false)) return;
-    _debounceTimer = Timer(_navigationDebounce, sweep);
+    _debounceTimer = _createTimer(_navigationDebounce, sweep);
   }
 
   // Synchronous in-flight claim for [_upgradeFullRes], taken BEFORE any await
@@ -470,7 +476,7 @@ class TierTwoScheduler {
     _debounceTimer?.cancel();
     final sweep =
         _settleSweep = () => _decodeWindow(items, currentIndex, notifyLoaded);
-    _debounceTimer = Timer(_navigationDebounce, sweep);
+    _debounceTimer = _createTimer(_navigationDebounce, sweep);
   }
 
   /// Starts the full-resolution decode for the items that entered the

@@ -17,8 +17,10 @@ import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
 import 'package:halcyon_flutter/services/image_pipeline/inflight_bytes_budget.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
+import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 
 void main() {
@@ -29,7 +31,8 @@ void main() {
       'never touches a dispatched (running) task, even when the predicate '
       'would reject its key',
       () async {
-        final lane = DecodeLane(width: 1);
+        final progress = PipelineProgress();
+        final lane = DecodeLane(width: 1, onBodySettled: progress.markSettled);
         final gate = Completer<void>();
         var ran = false;
         lane.enqueue(
@@ -51,9 +54,11 @@ void main() {
         expect(lane.debugPendingKeys, isEmpty);
 
         gate.complete();
-        while (lane.pendingCount > 0 || lane.isBusy) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
+        await waitForState(
+          progress,
+          () => lane.pendingCount == 0 && !lane.isBusy,
+          reason: 'the lane to drain',
+        );
       },
     );
 
@@ -62,7 +67,12 @@ void main() {
       'was never charged',
       () async {
         final budget = InflightBytesBudget(maxBytes: 100);
-        final lane = DecodeLane(width: 1, budget: budget);
+        final progress = PipelineProgress();
+        final lane = DecodeLane(
+          width: 1,
+          budget: budget,
+          onBodySettled: progress.markSettled,
+        );
         final gate = Completer<void>();
 
         // Dispatched immediately: charges 60 bytes and holds the only slot.
@@ -96,9 +106,11 @@ void main() {
         );
 
         gate.complete();
-        while (lane.pendingCount > 0 || lane.isBusy) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
+        await waitForState(
+          progress,
+          () => lane.pendingCount == 0 && !lane.isBusy,
+          reason: 'the lane to drain',
+        );
       },
     );
   });
@@ -111,6 +123,7 @@ void main() {
     ({
       ImagePreloadController controller,
       Map<String, Completer<DecodedRgba>> gates,
+      Future<void> Function(String id) decodeStarted,
       List<String> encoderCalls,
     })
     buildHarness(
@@ -126,6 +139,9 @@ void main() {
       int exifOrientation = 6,
     }) {
       final gates = <String, Completer<DecodedRgba>>{};
+      final starts = <String, Completer<void>>{};
+      Completer<void> startFor(String id) =>
+          starts.putIfAbsent(id, Completer<void>.new);
       final encoderCalls = <String>[];
       final controller = ImagePreloadController(
         decodeLaneWidth: 1,
@@ -140,10 +156,17 @@ void main() {
         dngDecoder: (path) async {
           final id = path.split('/').last.split('.').first;
           final gate = gates.putIfAbsent(id, () => Completer<DecodedRgba>());
+          final started = startFor(id);
+          if (!started.isCompleted) started.complete();
           return gate.future;
         },
       );
-      return (controller: controller, gates: gates, encoderCalls: encoderCalls);
+      return (
+        controller: controller,
+        gates: gates,
+        decodeStarted: (id) => startFor(id).future,
+        encoderCalls: encoderCalls,
+      );
     }
 
     DecodedRgba tinyDecodedWith({void Function()? releaseNative}) =>
@@ -184,10 +207,7 @@ void main() {
           selectedItemId: items[0].id,
           notifyLoaded: () {},
         );
-        await until(
-          () => harness.gates.containsKey(items[0].id),
-          reason: 'item 0\'s decode to start',
-        );
+        await harness.decodeStarted(items[0].id);
 
         controller.setRetention(
           const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
@@ -215,12 +235,16 @@ void main() {
             'the cancelled decode never returned its native buffer within 5s',
           ),
         );
-        await until(
+        await waitForState(
+          controller.progress,
           () => controller.debugCancelledDownstreamCount == 1,
           reason: 'the stale in-flight decode\'s downstream skip to run',
         );
-        // Extra settling, so a spurious SECOND release is still caught.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // Item 1's decode starts only once item 0's lane body has returned
+        // (lane width 1), so nothing of item 0 is still running below: a
+        // spurious SECOND release would already have been counted.
+        await harness.decodeStarted(items[1].id);
+        await pumpEventLoop(8);
 
         expect(releases, 1, reason: 'exactly once, never twice');
         expect(

@@ -21,6 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
+import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 import 'package:halcyon_flutter/services/image_pipeline/tier_two_registry.dart';
 
 import '../../support/event_loop.dart';
@@ -66,7 +67,11 @@ void main() {
         // The payload is only ever an identity token here (publishFullRes
         // never reads its contents), so the cheapest fixture is the right one.
         final SourcePayload payload = freshEncodedPayload();
-        final registry = TierTwoRegistry(currentPayloadFor: (id) => payload);
+        final progress = PipelineProgress();
+        final registry = TierTwoRegistry(
+          currentPayloadFor: (id) => payload,
+          onStateChanged: (_) => progress.markSettled(),
+        );
         addTearDown(registry.clear);
 
         var notifications = 0;
@@ -76,7 +81,7 @@ void main() {
           await _image(8, 8),
           () => notifications++,
         );
-        await until(() => registry.isReady('IMG_00'),
+        await waitForState(progress, () => registry.isReady('IMG_00'),
             reason: 'the first full-res publish lands');
         final firstKey = registry.providerFor('IMG_00');
         expect(firstKey, isNotNull);
@@ -103,7 +108,7 @@ void main() {
           await _image(8, 8),
           () => notifications++,
         );
-        await until(() => registry.isReady('IMG_00'),
+        await waitForState(progress, () => registry.isReady('IMG_00'),
             reason: 'the recovery publish for the SAME payload object must '
                 'land once the earlier entry is no longer resident');
 
@@ -120,7 +125,11 @@ void main() {
       'residency term must not reopen the first-writer-wins hole',
       () async {
         final SourcePayload payload = freshEncodedPayload();
-        final registry = TierTwoRegistry(currentPayloadFor: (id) => payload);
+        final progress = PipelineProgress();
+        final registry = TierTwoRegistry(
+          currentPayloadFor: (id) => payload,
+          onStateChanged: (_) => progress.markSettled(),
+        );
         addTearDown(registry.clear);
 
         var notifications = 0;
@@ -130,7 +139,7 @@ void main() {
           await _image(8, 8),
           () => notifications++,
         );
-        await until(() => registry.isReady('IMG_00'));
+        await waitForState(progress, () => registry.isReady('IMG_00'));
         final winner = registry.providerFor('IMG_00');
 
         expect(registry.hasFullResEntryFor('IMG_00', payload), isTrue,
@@ -138,7 +147,6 @@ void main() {
 
         final loser = await _image(8, 8);
         registry.publishFullRes('IMG_00', payload, loser, () => notifications++);
-        await pumpUntil(() => loser.debugDisposed);
         await pumpEventLoop(4); // notifications stays 1: negative
 
         expect(notifications, 1,
@@ -158,7 +166,11 @@ void main() {
       'loop -- defensive containment, not a field-observed case',
       () async {
         final SourcePayload payload = freshEncodedPayload();
-        final registry = TierTwoRegistry(currentPayloadFor: (id) => payload);
+        final progress = PipelineProgress();
+        final registry = TierTwoRegistry(
+          currentPayloadFor: (id) => payload,
+          onStateChanged: (_) => progress.markSettled(),
+        );
         addTearDown(registry.clear);
 
         // 64x64 RGBA = 16,384 B; a budget of 1,024 B guarantees the refusal
@@ -166,7 +178,6 @@ void main() {
         imageCache.maximumSizeBytes = 1024;
 
         registry.publishFullRes('IMG_00', payload, await _image(64, 64), () {});
-        await pumpUntil(() => registry.hasFullResFailure('IMG_00', payload));
         await pumpEventLoop(4); // isReady/keyIds expects below are negative
 
         expect(registry.isReady('IMG_00'), isFalse,

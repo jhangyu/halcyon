@@ -14,8 +14,16 @@ import 'dart:async';
 /// Lower [submit] priority values run sooner. Ties break by submission order
 /// (stable), so two jobs at equal priority still complete in arrival order.
 class DeriveQueue {
-  DeriveQueue({int width = 2, this.jobTimeout = const Duration(seconds: 5)})
-    : _width = width < 1 ? 1 : width;
+  DeriveQueue({
+    int width = 2,
+    this.jobTimeout = const Duration(seconds: 5),
+    void Function()? onJobSettled,
+  }) : _width = width < 1 ? 1 : width,
+       _onJobSettled = onJobSettled;
+
+  /// Called after every job settles and its slot is free again. The owner
+  /// wires its `PipelineProgress.markSettled` here.
+  final void Function()? _onJobSettled;
 
   final List<_Job<Object?>> _pending = <_Job<Object?>>[];
   int _width;
@@ -98,6 +106,7 @@ class DeriveQueue {
     } finally {
       _running--;
       if (_pending.isNotEmpty) _schedulePump();
+      _onJobSettled?.call();
     }
   }
 }

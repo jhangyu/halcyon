@@ -12,6 +12,7 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
+import '../../support/preload_fixtures.dart';
 
 void main() {
   group('image preload encode stage', () {
@@ -83,10 +84,12 @@ void main() {
       'byte budget',
       () async {
         final encodeGate = Completer<void>();
+        final encodeEntered = Completer<void>();
         final controller = buildController(
           decoder: (path) async => decodedFixture(),
           encoder:
               (rgba, {required width, required height, required quality}) async {
+                if (!encodeEntered.isCompleted) encodeEntered.complete();
                 await encodeGate.future;
                 return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
               },
@@ -102,12 +105,13 @@ void main() {
           ),
         );
         // The encode is now parked: bytes are acquired and not yet released.
-        await pumpUntil(() => controller.debugInflightBytes > 0);
+        await encodeEntered.future;
+        expect(controller.debugInflightBytes, greaterThan(0));
 
         controller.dispose();
         encodeGate.complete();
         // The continuation resumes here and runs its `finally` release.
-        await pumpUntil(() => controller.debugInflightBytes == 0);
+        await waitForState(controller.progress, () => controller.debugInflightBytes == 0);
         await pumpEventLoop(24);
       },
     );
@@ -160,8 +164,8 @@ void main() {
           selectedItemId: 'a',
           notifyLoaded: () {},
         );
-        await pumpUntil(() => pointerCalls + copyCalls > 0);
-        await pumpUntil(() => controller.payloadFor('a') != null);
+        await waitForState(controller.progress, () => pointerCalls + copyCalls > 0);
+        await waitForState(controller.progress, () => controller.payloadFor('a') != null);
         await pumpEventLoop(24);
 
         expect(pointerCalls, 1);
@@ -215,7 +219,7 @@ void main() {
           selectedItemId: 'a',
           notifyLoaded: () {},
         );
-        await pumpUntil(() => controller.payloadFor('a') != null);
+        await waitForState(controller.progress, () => controller.payloadFor('a') != null);
         await pumpEventLoop(24);
 
         expect(pointerCalls, 0);

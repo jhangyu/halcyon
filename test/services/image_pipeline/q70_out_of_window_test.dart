@@ -27,6 +27,7 @@ import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 import 'package:image/image.dart' as img;
 
 import '../../support/event_loop.dart';
+import '../../support/preload_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -140,11 +141,12 @@ void main() {
     );
     await Future<void>.delayed(Duration.zero);
     gateA.complete();
-    await pumpUntil(
+    await waitForState(
+      controller.progress,
       () => controller.debugPayloadFor('a') != null && planarReleases >= 1,
     );
-    // planarReleases == 1 and no leaked checkout are negative: polling cannot
-    // prove absence of a second release.
+    // planarReleases == 1 and no leaked checkout are negative: waiting for a
+    // state cannot prove absence of a second release.
     await pumpEventLoop(8);
 
     return (

@@ -1,43 +1,80 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
+import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 
-/// Shared fixtures for the image-pipeline tests.
+import 'event_loop.dart';
+
+// Shared fixtures for the image-pipeline tests.
+//
+// Extracted 2026-09-03 (ROI refactor T2) from the byte-identical copies that
+// had accumulated in 18 test files.
+
+/// Upper bound on one [waitForState] wait: a fail-fast cap that turns a state
+/// the pipeline never reaches into a failure naming it, not a wait for work.
+const Duration kStateWaitFailFastCap = Duration(seconds: 5);
+
+/// Waits until [condition] holds, re-reading it each time [progress] notifies
+/// (the controller's `progress`, or a test's own `PipelineProgress` wired into
+/// standalone lanes). Event-driven: no clock decides when [condition] is read.
 ///
-/// Extracted 2026-09-03 (ROI refactor T2) from the byte-identical copies that
-/// had accumulated in 18 test files. Nothing here changes behaviour: the poll
-/// interval, the 5s deadline, the PNG bytes and the generated ids/paths are the
-/// ones the call sites already used.
-///
-/// [until] is deliberately a REAL-async poll. It must never be wrapped in
-/// FakeAsync (G-020/G-021): the pipeline crosses real engine futures, which a
-/// fake clock never flushes, and `flutter test --timeout` does not rescue a
-/// fake-async deadlock — the run hangs at near-zero CPU forever.
-/// Polls until [condition] holds, failing at a 5-second deadline.
-///
-/// The pipeline crosses a 250ms debounce plus two real engine futures, so there
-/// is no single future to await; a fixed sleep would be either flaky or slow.
-///
-/// [pollInterval] defaults to the 10ms most call sites used; the two 5ms call
-/// sites pass their own value so their timing is unchanged.
-Future<void> until(
+/// Must never run inside FakeAsync (G-020/G-021): the pipeline crosses real
+/// engine futures, which a fake clock never flushes.
+Future<void> waitForState(
+  Listenable progress,
   bool Function() condition, {
   String? reason,
-  Duration pollInterval = const Duration(milliseconds: 10),
 }) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
   while (!condition()) {
-    if (DateTime.now().isAfter(deadline)) {
-      fail('timed out waiting for: ${reason ?? 'condition'}');
+    final settled = Completer<void>();
+    void onSettled() {
+      if (!settled.isCompleted) settled.complete();
     }
-    await Future<void>.delayed(pollInterval);
+
+    progress.addListener(onSettled);
+    try {
+      await settled.future.timeout(
+        kStateWaitFailFastCap,
+        onTimeout: () => fail(
+          'no pipeline progress within $kStateWaitFailFastCap while waiting '
+          'for: ${reason ?? 'condition'}',
+        ),
+      );
+    } finally {
+      progress.removeListener(onSettled);
+    }
+  }
+}
+
+/// Waits until [controller] has no queued, running or armed work
+/// ([ImagePreloadController.isIdle]). A debounce held by a [ManualTimers]
+/// clock stays unfired: the test fires it (see [settleWithClock]).
+Future<void> waitForIdle(ImagePreloadController controller, {String? reason}) =>
+    waitForState(
+      controller.progress,
+      () => controller.isIdle,
+      reason: reason ?? 'the pipeline to go idle',
+    );
+
+/// Drives [controller] to rest under a test-owned debounce clock: waits for
+/// idle, fires every armed debounce, and repeats until a wait for idle ends
+/// with no debounce armed. Stands in for "wait out the debounce, then let
+/// everything it started land" without any wall-clock wait.
+Future<void> settleWithClock(
+  ImagePreloadController controller,
+  ManualTimers timers,
+) async {
+  while (true) {
+    await waitForIdle(controller);
+    if (timers.activeCount == 0) return;
+    timers.fireAll();
   }
 }
 

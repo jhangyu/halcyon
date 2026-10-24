@@ -33,9 +33,10 @@ void main() {
       group(
         'extractFullSizeEmbeddedJpeg — real DNG samples with embedded preview',
         () {
-          // Every sampleDngDir DNG carries a qualifying embedded full-size JPEG
-          // preview (measured 2026-10-01 via extractFullSizeEmbeddedJpeg).
-          const withPreview = kSamplePreviewDngs;
+          // One sample per orientation (1 and 8); both carry a qualifying
+          // embedded full-size JPEG preview (measured 2026-10-01 via
+          // extractFullSizeEmbeddedJpeg).
+          const withPreview = [kSamplePreviewDng, kSampleRotatedPreviewDng];
 
           for (final name in withPreview) {
             test('$name: extracts a decodable SOI/EOI-bounded JPEG', () async {
@@ -1292,8 +1293,8 @@ void main() {
   group('dng embedded jpeg extractor long edge selection', () {
       final sampleDir = sampleDngDir;
 
-      // Kept in lockstep with the first group's list (kSamplePreviewDngs).
-      const withPreview = kSamplePreviewDngs;
+      // One real-file pin of the 2800 equivalence.
+      const withPreview = [kSamplePreviewDng];
 
       const noPreviewFile = kSampleNoPreviewDng;
       const noPreviewFileDiskBytes = kSampleNoPreviewDngBytes;
@@ -1402,7 +1403,7 @@ void main() {
 
         test('plain-JPEG file (not a DNG/TIFF container) returns null', () async {
           final tempFile = await File(
-            '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_plain_jpeg.jpg',
+            '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_plain_jpeg.jpg',
           ).create(recursive: true);
           await tempFile.writeAsBytes(
             Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0xFF, 0xD9]),
@@ -1464,7 +1465,7 @@ void main() {
           ..add([0x00, 0x00, 0x00, 0x00]); // next IFD offset = 0 (no more IFDs)
 
         final tempFile = await File(
-          '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_ac12b_no_orientation_tag.tiff',
+          '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_ac12b_no_orientation_tag.tiff',
         ).create(recursive: true);
         await tempFile.writeAsBytes(bytes.toBytes());
         addTearDown(() async {
@@ -1479,7 +1480,7 @@ void main() {
 
       test('AC12c: non-TIFF/garbage input returns null, never throws', () async {
         final plainJpeg = await File(
-          '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_ac12c_plain_jpeg.jpg',
+          '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_ac12c_plain_jpeg.jpg',
         ).create(recursive: true);
         await plainJpeg.writeAsBytes(
           Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0xFF, 0xD9]),
@@ -1491,7 +1492,7 @@ void main() {
         });
 
         final zeroByteFile = await File(
-          '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_ac12c_zero_byte.dng',
+          '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_ac12c_zero_byte.dng',
         ).create(recursive: true);
         await zeroByteFile.writeAsBytes(Uint8List(0));
         addTearDown(() async {
@@ -1526,7 +1527,7 @@ void main() {
           final fileBytes = bytes.toBytes();
 
           final tempFile = await File(
-            '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_ac12h_unreadable_tag.tiff',
+            '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_ac12h_unreadable_tag.tiff',
           ).create(recursive: true);
           await tempFile.writeAsBytes(fileBytes);
           addTearDown(() async {
@@ -1556,7 +1557,7 @@ void main() {
           expect(File(sourcePath).existsSync(), isTrue, reason: 'missing $sourcePath');
 
           final tempPath =
-              '${Directory.systemTemp.path}/dng_embedded_jpeg_extractor_m0_ac12d_n1_fixture.dng';
+              '${(await makeTempDir('dng_embedded_jpeg_extractor_')).path}/m0_ac12d_n1_fixture.dng';
           final tempFile = File(tempPath);
           addTearDown(() async {
             if (await tempFile.exists()) {
