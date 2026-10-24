@@ -101,8 +101,7 @@ class ImagePreloadController {
     // threaded straight to [PhotoSource]. No production default is baked in
     // here -- unlike [payloadEncoder]/[pointerPayloadEncoder] this mirrors
     // [dngDecoder]'s OWN pattern (explicit injection, no controller-side
-    // default), so every existing caller of this constructor (including
-    // `AppState.forTesting`, which this file does not own) is unaffected
+    // default), so every existing caller of this constructor is unaffected
     // until the composition root chooses to pass one.
     DngOrientingFullDecoder? orientingDngDecoder,
     PayloadEncoder payloadEncoder = encodeJpegFromHeapRgba,

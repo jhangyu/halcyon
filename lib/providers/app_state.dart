@@ -118,35 +118,9 @@ class AppState extends ChangeNotifier {
           requestNativeReclaim: requestNativeReclaim,
           encodeService: encodeService,
           createDisplaySurface: createDisplaySurface,
-          hydrate: true,
         );
 
-  /// Test-only constructor: skips prefs hydration and native capability
-  /// resolution entirely, seeding [_runtimeExportCapabilities] directly.
-  /// [resolveExportCapabilities] talks to the real (or injected)
-  /// [CeyxEncodeService], which `flutter test` cannot resolve outside a
-  /// built app bundle -- this seam lets UI-filtering tests exercise
-  /// [selectableExportFiletypes] without going anywhere near that call.
-  ///
-  /// A factory (not a redirecting generative ctor) because it has a body:
-  /// it builds exactly what the production ctor builds with every
-  /// collaborator defaulted, then seeds the capability set.
-  @visibleForTesting
-  factory AppState.forTesting({
-    required Set<ExportFiletype> runtimeCapabilities,
-    required DisplaySurfaceFactory createDisplaySurface,
-  }) {
-    final state = AppState._(
-      createDisplaySurface: createDisplaySurface,
-      hydrate: false,
-    );
-    state._runtimeExportCapabilities = runtimeCapabilities;
-    return state;
-  }
-
-  /// The ONE construction path. [hydrate] is the only difference between
-  /// production and [AppState.forTesting]: whether prefs hydration (and the
-  /// capability probe it fires) runs.
+  /// The construction body the public constructor redirects to.
   AppState._({
     PhotoLibraryScanner? scanner,
     PhotoStatusStore? statusStore,
@@ -163,7 +137,6 @@ class AppState extends ChangeNotifier {
     void Function()? requestNativeReclaim,
     CeyxEncodeService? encodeService,
     DisplaySurfaceFactory? createDisplaySurface,
-    required bool hydrate,
   }) : _requestNativeReclaim = requestNativeReclaim,
        _encodeService = encodeService,
        _exifDebounce = exifDebounce,
@@ -226,7 +199,7 @@ class AppState extends ChangeNotifier {
     // Derived once, from the policy main.dart already probed for. No second
     // RAM probe, and an injected controller cannot drift from it.
     _autoRetentionTier = tierForPolicy(retention);
-    if (hydrate) _initPrefs();
+    _initPrefs();
   }
 
 
@@ -268,10 +241,7 @@ class AppState extends ChangeNotifier {
   /// for the S3.0 memory-attribution capture (WP0.2).
   ///
   /// Delegates; holds no state of its own, so it cannot drift from the
-  /// controller's ledgers. Works from BOTH constructors -- [AppState.forTesting]
-  /// builds a real [ImagePreloadController] with real ledgers wired, so a
-  /// capture self-test does not have to stand up a production AppState (real
-  /// decoder, real folder) just to read one snapshot.
+  /// controller's ledgers.
   @visibleForTesting
   // ignore: invalid_use_of_visible_for_testing_member
   MemoryLedgerSnapshot get debugMemoryLedgerSnapshot =>
