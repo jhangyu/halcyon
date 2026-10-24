@@ -11,6 +11,7 @@ import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart'
 
 import '../../support/loader_stubs.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 // --- helpers for the 'image preload controller folder generation' group ---
 /// P2 folder gate. No FFI decode is cancellable, so `reset()` cannot stop an
@@ -76,6 +77,7 @@ void main() {
         var supersede = true;
 
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: (path) async {
             if (!supersede) return opaqueDecoded();
@@ -150,6 +152,7 @@ void main() {
         var loaderCalls = 0;
 
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: (path, {required purpose, int? targetLongEdge}) async {
             loaderCalls++;
             return NativeImageBytes(await _encodeRealPngFolderGen(8, 8));
@@ -208,6 +211,7 @@ void main() {
         // switch intervenes, so the nulls above mean "refused", not "the
         // fixture never worked".
         final control = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: (path, {required purpose, int? targetLongEdge}) async =>
               NativeImageBytes(await _encodeRealPngFolderGen(8, 8)),
           payloadEncoder: fakeJpegEncoder,

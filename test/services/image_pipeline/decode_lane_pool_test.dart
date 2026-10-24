@@ -14,6 +14,7 @@ import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 /// A body that reports when it starts, and finishes when its completer does.
 ({Future<void> Function() body, Completer<void> gate, List<String> starts})
@@ -157,6 +158,7 @@ void main() {
         final firstLoadStarted = Completer<void>();
 
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           decodeLaneWidth: 2,
           imageLoader: (path, {required purpose, int? targetLongEdge}) async {
             loadsByPath[path] = (loadsByPath[path] ?? 0) + 1;

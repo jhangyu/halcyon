@@ -28,6 +28,7 @@ import 'package:image/image.dart' as img;
 
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -73,6 +74,7 @@ void main() {
     );
 
     final controller = ImagePreloadController(
+      createDisplaySurface: fakeDisplaySurfaceFactory,
       decodeLaneWidth: 1,
       retention: const RetentionPolicy(
         before: 3,

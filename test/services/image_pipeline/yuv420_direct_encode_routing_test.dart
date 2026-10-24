@@ -38,6 +38,7 @@ import 'package:image/image.dart' as img;
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -117,6 +118,7 @@ void main() {
     };
 
     final controller = ImagePreloadController(
+      createDisplaySurface: fakeDisplaySurfaceFactory,
       imageLoader: needsRawDecodeLoader,
       dngDecoder: (path) async => DecodedRgba(
         rgba: planarView,

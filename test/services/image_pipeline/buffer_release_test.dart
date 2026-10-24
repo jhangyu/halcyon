@@ -20,6 +20,7 @@ import 'package:halcyon_flutter/services/image_pipeline/tier_two_scheduler.dart'
 import '../../support/preload_fixtures.dart';
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
+import '../../support/fake_display_surface.dart';
 
 /// WP6b (gc-remediation plan, Steps 7.7-7.11): the native buffer a pooled
 /// decode hands over is returned to `CeyxNativeBufferPool` at end-of-
@@ -67,6 +68,7 @@ void main() {
       encoder,
     }) {
       return ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         imageLoader: needsRawDecodeLoader,
         dngDecoder: (path) => decoder(path),
         payloadEncoder: encoder,
@@ -210,6 +212,7 @@ void main() {
       final released = <String, int>{};
       final firstRelease = Completer<void>();
       final controller = ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         imageLoader: needsRawDecodeLoaderOrientation6,
         dngDecoder: (path) async => decodedFixture(
           releaseNative: () {
@@ -304,6 +307,7 @@ void main() {
           // markFullResFailure early return BEFORE the decode, and the spy
           // would read 0 for the wrong reason.
           exifOrientationFor: (id) => 1,
+          shownOnDisplaySurface: (id) => false,
           dngDecoder: () => (path) async {
             final rgba = Uint8List(2 * 2 * 4);
             // Opaque: the identity short-circuit in the provider asserts it.
@@ -379,6 +383,7 @@ void main() {
         ];
 
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: (path) async {
             decoderCalls++;
@@ -535,6 +540,7 @@ void main() {
         var releases = 0;
         var encoderCalls = 0;
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: (path) async {
             final id = path.split('/').last.split('.').first;

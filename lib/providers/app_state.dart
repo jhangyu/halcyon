@@ -5,7 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:ceyx/ceyx.dart' show CeyxEncodeService;
+import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxEncodeService;
 import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +13,8 @@ import '../models/photo_item.dart';
 import '../models/supported_photo_formats.dart';
 import '../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../services/image_pipeline/dart_image_loader.dart';
+import '../services/image_pipeline/display_surface_band.dart'
+    show DisplaySurfaceFactory;
 import '../services/image_pipeline/dng_decode_contract.dart';
 // R4 item 1: the advisory decode-width recommendations the settings dialog
 // displays. Read-only accessor; it carries no clamping authority.
@@ -96,6 +98,10 @@ class AppState extends ChangeNotifier {
     // Capability-probe seam: tests inject a service bound to a known library
     // path so the probe outcome does not depend on the machine's dylib.
     CeyxEncodeService? encodeService,
+    // Ruling D9: the full-resolution viewer's native display surfaces.
+    // main.dart passes `CeyxDisplaySurface.create`; tests pass a fake. Required
+    // whenever no [preloadController] is injected (the controller owns it).
+    DisplaySurfaceFactory? createDisplaySurface,
   }) : this._(
           scanner: scanner,
           statusStore: statusStore,
@@ -111,31 +117,10 @@ class AppState extends ChangeNotifier {
           exifDebounce: exifDebounce,
           requestNativeReclaim: requestNativeReclaim,
           encodeService: encodeService,
-          hydrate: true,
+          createDisplaySurface: createDisplaySurface,
         );
 
-  /// Test-only constructor: skips prefs hydration and native capability
-  /// resolution entirely, seeding [_runtimeExportCapabilities] directly.
-  /// [resolveExportCapabilities] talks to the real (or injected)
-  /// [CeyxEncodeService], which `flutter test` cannot resolve outside a
-  /// built app bundle -- this seam lets UI-filtering tests exercise
-  /// [selectableExportFiletypes] without going anywhere near that call.
-  ///
-  /// A factory (not a redirecting generative ctor) because it has a body:
-  /// it builds exactly what the production ctor builds with every
-  /// collaborator defaulted, then seeds the capability set.
-  @visibleForTesting
-  factory AppState.forTesting({
-    required Set<ExportFiletype> runtimeCapabilities,
-  }) {
-    final state = AppState._(hydrate: false);
-    state._runtimeExportCapabilities = runtimeCapabilities;
-    return state;
-  }
-
-  /// The ONE construction path. [hydrate] is the only difference between
-  /// production and [AppState.forTesting]: whether prefs hydration (and the
-  /// capability probe it fires) runs.
+  /// The construction body the public constructor redirects to.
   AppState._({
     PhotoLibraryScanner? scanner,
     PhotoStatusStore? statusStore,
@@ -151,7 +136,7 @@ class AppState extends ChangeNotifier {
     Duration exifDebounce = kSelectionExifDebounce,
     void Function()? requestNativeReclaim,
     CeyxEncodeService? encodeService,
-    required bool hydrate,
+    DisplaySurfaceFactory? createDisplaySurface,
   }) : _requestNativeReclaim = requestNativeReclaim,
        _encodeService = encodeService,
        _exifDebounce = exifDebounce,
@@ -194,6 +179,12 @@ class AppState extends ChangeNotifier {
           // the moment a decode result arrives.
           scheduleFrameCallback: _publishScheduler.schedule,
           compositeGate: _publishScheduler.awaitSlot,
+          createDisplaySurface:
+              createDisplaySurface ??
+              (throw ArgumentError.notNull(
+                'createDisplaySurface (required when no preloadController '
+                'is injected)',
+              )),
         );
     _renameCoordinator = RenameCoordinator(
       statusStore: _statusStore,
@@ -208,7 +199,7 @@ class AppState extends ChangeNotifier {
     // Derived once, from the policy main.dart already probed for. No second
     // RAM probe, and an injected controller cannot drift from it.
     _autoRetentionTier = tierForPolicy(retention);
-    if (hydrate) _initPrefs();
+    _initPrefs();
   }
 
 
@@ -250,10 +241,7 @@ class AppState extends ChangeNotifier {
   /// for the S3.0 memory-attribution capture (WP0.2).
   ///
   /// Delegates; holds no state of its own, so it cannot drift from the
-  /// controller's ledgers. Works from BOTH constructors -- [AppState.forTesting]
-  /// builds a real [ImagePreloadController] with real ledgers wired, so a
-  /// capture self-test does not have to stand up a production AppState (real
-  /// decoder, real folder) just to read one snapshot.
+  /// controller's ledgers.
   @visibleForTesting
   // ignore: invalid_use_of_visible_for_testing_member
   MemoryLedgerSnapshot get debugMemoryLedgerSnapshot =>
@@ -604,6 +592,16 @@ class AppState extends ChangeNotifier {
   /// There is no viewport-resolution decode (memory.md AD-072).
   ImageProvider? get displayProvider =>
       currentItemHasFullSize ? currentFullResProvider : currentDecodedProvider;
+
+  /// The native GPU display surface showing the current item at full
+  /// resolution (ruling D9), or null while it is not decoded yet or the item
+  /// is not shown through a surface. Takes precedence over [displayProvider].
+  CeyxDisplaySurface? get currentDisplaySurface =>
+      _preloadController.displaySurfaceFor(_selectedItemID);
+
+  /// Notifies when a display surface of the full-resolution band becomes
+  /// ready or goes away.
+  Listenable get displaySurfaces => _preloadController.displaySurfaces;
 
   /// True when the current item's file could not be read at all (corrupt or
   /// unsupported). The view shows an error instead of a spinner.

@@ -16,6 +16,7 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_normalizer.dart';
 import 'package:halcyon_flutter/perf/perf_log.dart';
 import '../../support/loader_stubs.dart';
+import '../../support/fake_display_surface.dart';
 
 // --- top-level helpers for the 'photo source' group ---
 /// M2: source-selection was moved from an inline check in
@@ -240,6 +241,7 @@ void main() {
 
           final timers = ManualTimers();
           final controller = ImagePreloadController(
+            createDisplaySurface: fakeDisplaySurfaceFactory,
             imageLoader: (requestedPath, {required purpose, int? targetLongEdge}) async {
               return const NativeImageFailure(
                 'NULL_RESULT',
@@ -288,6 +290,7 @@ void main() {
           );
 
           final controller = ImagePreloadController(
+            createDisplaySurface: fakeDisplaySurfaceFactory,
             imageLoader: (requestedPath, {required purpose, int? targetLongEdge}) async {
               return const NativeImageFailure(
                 'NULL_RESULT',
@@ -641,6 +644,7 @@ void main() {
           () async {
         expect(noPreviewDng.existsSync(), isTrue, reason: 'sample missing');
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: (path, {required purpose, int? targetLongEdge}) async =>
               const NativeImageFailure('NULL_RESULT', 'not the subject'),
         );

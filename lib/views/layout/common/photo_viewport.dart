@@ -1,10 +1,10 @@
+import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxDisplaySurfaceView;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../../../providers/app_state.dart';
 import '../../../services/image_pipeline/photo_payload.dart';
-import '../../../services/image_pipeline/payload_state.dart';
 import '../../zoom_controller.dart';
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
@@ -125,14 +125,22 @@ class _PhotoViewportState extends State<PhotoViewport>
           // source of truth; the
           // listenable only says WHEN to re-read them. Reading them inside this
           // builder is what makes the read fresh.
+          //
+          // The display-surface band (ruling D9) is the second trigger: a
+          // surface that finishes decoding changes what to paint without any
+          // payload-state change.
           Positioned.fill(
-            child: ValueListenableBuilder<PayloadState>(
-              valueListenable: state.payloadStateFor(currentId),
-              builder: (context, _, _) => state.currentItemFailed
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                state.payloadStateFor(currentId),
+                state.displaySurfaces,
+              ]),
+              builder: (context, _) => state.currentItemFailed
                   ? _buildUnreadable(item)
                   : _buildZoomableViewer(
                       state.currentItemHasFullSize,
                       currentId, // PERF-INSTRUMENTATION
+                      state.currentDisplaySurface,
                       state.displayProvider,
                       state.thumbnailPayloadFor(currentId),
                     ),
@@ -242,6 +250,7 @@ class _PhotoViewportState extends State<PhotoViewport>
   Widget _buildZoomableViewer(
     bool useFullSize,
     String currentId, // PERF-INSTRUMENTATION
+    CeyxDisplaySurface? surface, // AppState.currentDisplaySurface
     ImageProvider? displayProvider, // AppState.displayProvider
     SourcePayload? interimThumbnail, // AppState.thumbnailPayloadFor
   ) {
@@ -251,12 +260,15 @@ class _PhotoViewportState extends State<PhotoViewport>
     // sidebar's already-derived thumbnail -- a source that exists without any
     // decode of its own -- and only a spinner when even that is absent. No
     // viewport-resolution decode is ever started here.
-    final ImageProvider? provider =
-        displayProvider ??
-        (interimThumbnail == null
-            ? null
-            : thumbnailProviderFor(interimThumbnail));
-    if (provider == null) {
+    // A ready display surface (ruling D9) is the full-resolution view and wins
+    // over every provider; until it is ready the interim below shows.
+    final ImageProvider? provider = surface != null
+        ? null
+        : displayProvider ??
+              (interimThumbnail == null
+                  ? null
+                  : thumbnailProviderFor(interimThumbnail));
+    if (surface == null && provider == null) {
       _perfSpinner(currentId); // PERF-INSTRUMENTATION
       return const Center(child: CircularProgressIndicator());
     }
@@ -292,17 +304,22 @@ class _PhotoViewportState extends State<PhotoViewport>
         if (!frozen) _settledTarget = (liveWidth, liveHeight);
         context.read<AppState>().setViewportSize(targetWidth, targetHeight);
 
-        // PERF-INSTRUMENTATION: tier 2 = full resolution, 1 = interim.
-        _perfTrack(context, currentId, provider, useFullSize ? 2 : 1);
-
-        final image = Image(
-          image: provider,
-          fit: BoxFit.contain,
-          gaplessPlayback:
-              true, // Prevent flickering when switching images/tiers
-          errorBuilder: (context, error, stackTrace) =>
-              const Icon(Icons.broken_image, size: 64),
-        );
+        final Widget image;
+        if (surface != null) {
+          // Same contain fit as the Image below.
+          image = CeyxDisplaySurfaceView(surface: surface);
+        } else {
+          // PERF-INSTRUMENTATION: tier 2 = full resolution, 1 = interim.
+          _perfTrack(context, currentId, provider!, useFullSize ? 2 : 1);
+          image = Image(
+            image: provider,
+            fit: BoxFit.contain,
+            gaplessPlayback:
+                true, // Prevent flickering when switching images/tiers
+            errorBuilder: (context, error, stackTrace) =>
+                const Icon(Icons.broken_image, size: 64),
+          );
+        }
 
         return MouseRegion(
           onHover: (event) {

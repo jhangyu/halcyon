@@ -95,6 +95,7 @@ void main() {
             (item, {required distance, required notifyLoaded, onSerialLane = false}) async {},
         dngDecoder: () => decoder,
         exifOrientationFor: (id) => orientation,
+        shownOnDisplaySurface: (id) => false,
         navigationDebounce: Duration.zero,
         publishPacer: ({
           required String id,
