@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/temp_dirs.dart';
+import '../../support/fake_display_surface.dart';
 
 /// A folder of [count] tiny real image files, `f00.jpg`..: the scanner needs
 /// real files, the loader below never reads them.
@@ -72,6 +73,7 @@ void main() {
       final loader = _GatedLoader();
       final timers = ManualTimers();
       final controller = ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         scheduleFrameCallback: immediateFrameCallback,
         createTimer: timers.create,
         imageLoader: loader.call,

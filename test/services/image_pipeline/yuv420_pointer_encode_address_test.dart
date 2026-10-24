@@ -33,6 +33,7 @@ import 'package:image/image.dart' as img;
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +110,7 @@ void main() {
     };
 
     final controller = ImagePreloadController(
+      createDisplaySurface: fakeDisplaySurfaceFactory,
       // OPTION D (2026-09-20 direct-yuv420-encode contract): pinned to null,
       // so these cases keep testing exactly what they were written to test --
       // the PRE-D ordering, where the encode necessarily follows the upconvert

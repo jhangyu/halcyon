@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/app_state_fixtures.dart';
 import '../support/fixture_files.dart';
 import '../support/temp_dirs.dart';
+import '../support/fake_display_surface.dart';
 
 const _stubBytes = <int>[1, 2, 3];
 
@@ -19,6 +20,7 @@ void main() {
     await writeFixtureBytes(dir, 'IMG_0001.jpg', _stubBytes);
     var calls = 0;
     final state = AppState(
+      createDisplaySurface: fakeDisplaySurfaceFactory,
       imageLoader: bytesStubLoader,
       requestNativeReclaim: () => calls++,
     );

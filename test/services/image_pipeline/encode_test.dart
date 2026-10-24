@@ -13,6 +13,7 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import '../../support/loader_stubs.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   group('image preload encode stage', () {
@@ -61,6 +62,7 @@ void main() {
       int decodeLaneWidth = 1,
     }) {
       return ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         imageLoader: needsRawDecodeLoader,
         dngDecoder: (path) => decoder(path),
         payloadEncoder: encoder,
@@ -128,6 +130,7 @@ void main() {
         var pointerCalls = 0;
         var copyCalls = 0;
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader, // orientation 1 == identity
           dngDecoder: (path) async => DecodedRgba(
             rgba: decodedFixture().rgba,
@@ -185,6 +188,7 @@ void main() {
         var pointerCalls = 0;
         var copyCalls = 0;
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoaderOrientation3,
           dngDecoder: (path) async => DecodedRgba(
             rgba: decodedFixture().rgba,

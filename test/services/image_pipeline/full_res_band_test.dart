@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/temp_dirs.dart';
+import '../../support/fake_display_surface.dart';
 
 /// Fresh bytes per load: the full-size cache key is bytes identity.
 Future<NativeImageResult> _loader(
@@ -33,6 +34,7 @@ Future<NativeImageResult> _loader(
 
 ImagePreloadController _controller(ManualTimers timers) {
   final controller = ImagePreloadController(
+    createDisplaySurface: fakeDisplaySurfaceFactory,
     scheduleFrameCallback: immediateFrameCallback,
     createTimer: timers.create,
     imageLoader: _loader,
@@ -189,6 +191,7 @@ void main() {
       'tierTwoReady, then converges to tierTwoReady again',
       () async {
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           scheduleFrameCallback: immediateFrameCallback,
           createTimer: ManualTimers().create,
           imageLoader: _loader,

@@ -10,6 +10,7 @@ import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
 import '../../support/preload_fixtures.dart' show waitForState;
 import '../../support/loader_stubs.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   // S1.1/S1.4 (2026-09-11). Replaces the `inflightByteBudgetFor` group, which
@@ -194,6 +195,7 @@ void main() {
       RetentionPolicy retention = const RetentionPolicy.floor(),
     }) {
       return ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         imageLoader: needsRawDecodeLoader,
         dngDecoder: (path) => decoder(path),
         payloadEncoder:

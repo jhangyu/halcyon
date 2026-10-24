@@ -22,6 +22,7 @@ import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
 
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -144,6 +145,7 @@ void main() {
           starts.putIfAbsent(id, Completer<void>.new);
       final encoderCalls = <String>[];
       final controller = ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         decodeLaneWidth: 1,
         retention: retention,
         payloadEncoder: (rgba, {required width, required height, required quality}) async {

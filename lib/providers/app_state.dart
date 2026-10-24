@@ -98,9 +98,9 @@ class AppState extends ChangeNotifier {
     // Capability-probe seam: tests inject a service bound to a known library
     // path so the probe outcome does not depend on the machine's dylib.
     CeyxEncodeService? encodeService,
-    // Ruling D9: the full-resolution viewer's native display surfaces. Same
-    // wiring rule as orientingDngDecoder: main.dart passes
-    // `CeyxDisplaySurface.create`; null keeps every test off the native side.
+    // Ruling D9: the full-resolution viewer's native display surfaces.
+    // main.dart passes `CeyxDisplaySurface.create`; tests pass a fake. Required
+    // whenever no [preloadController] is injected (the controller owns it).
     DisplaySurfaceFactory? createDisplaySurface,
   }) : this._(
           scanner: scanner,
@@ -134,8 +134,12 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   factory AppState.forTesting({
     required Set<ExportFiletype> runtimeCapabilities,
+    required DisplaySurfaceFactory createDisplaySurface,
   }) {
-    final state = AppState._(hydrate: false);
+    final state = AppState._(
+      createDisplaySurface: createDisplaySurface,
+      hydrate: false,
+    );
     state._runtimeExportCapabilities = runtimeCapabilities;
     return state;
   }
@@ -202,7 +206,12 @@ class AppState extends ChangeNotifier {
           // the moment a decode result arrives.
           scheduleFrameCallback: _publishScheduler.schedule,
           compositeGate: _publishScheduler.awaitSlot,
-          createDisplaySurface: createDisplaySurface,
+          createDisplaySurface:
+              createDisplaySurface ??
+              (throw ArgumentError.notNull(
+                'createDisplaySurface (required when no preloadController '
+                'is injected)',
+              )),
         );
     _renameCoordinator = RenameCoordinator(
       statusStore: _statusStore,
@@ -621,8 +630,8 @@ class AppState extends ChangeNotifier {
       _preloadController.displaySurfaceFor(_selectedItemID);
 
   /// Notifies when a display surface of the full-resolution band becomes
-  /// ready or goes away; null without a surface band.
-  Listenable? get displaySurfaces => _preloadController.displaySurfaces;
+  /// ready or goes away.
+  Listenable get displaySurfaces => _preloadController.displaySurfaces;
 
   /// True when the current item's file could not be read at all (corrupt or
   /// unsupported). The view shows an error instead of a spinner.

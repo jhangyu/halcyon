@@ -26,6 +26,7 @@ import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/loader_stubs.dart';
 import '../../support/rgba_fixtures.dart';
+import '../../support/fake_display_surface.dart';
 
 /// The deferred full-size encode is OPT-IN at the controller (null supplier =>
 /// abandon before decoding), so every controller in THIS file -- the file that
@@ -69,6 +70,7 @@ void main() {
       () async {
         var encodeCalls = 0;
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: _decode60x40,
           deferredEncodeDecoder: () => _decode60x40,
@@ -112,6 +114,7 @@ void main() {
         final encodedSizes = <String>[];
         var encodeCalls = 0;
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: _decode6000x4000,
           deferredEncodeDecoder: () => _decode6000x4000,
@@ -236,6 +239,7 @@ void main() {
       'leaves the retention window',
       () async {
         final controller = ImagePreloadController(
+          createDisplaySurface: fakeDisplaySurfaceFactory,
           imageLoader: needsRawDecodeLoader,
           dngDecoder: _decode60x40,
           deferredEncodeDecoder: () => _decode60x40,

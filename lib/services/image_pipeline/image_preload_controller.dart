@@ -151,11 +151,10 @@ class ImagePreloadController {
     DngFullDecoder? Function()? deferredEncodeDecoder,
     // User ruling 2026-10-23 (D9): the full-resolution viewer shows the files
     // [viewsThroughDisplaySurface] selects through native GPU display
-    // surfaces. Same wiring rule as [dngDecoder]: no production default here;
-    // the composition root (main.dart, through AppState) passes
-    // `CeyxDisplaySurface.create`. Null (tests, no native library) means no
-    // surface band, and those files keep the tier-2 path.
-    DisplaySurfaceFactory? createDisplaySurface,
+    // surfaces. The composition root (main.dart, through AppState) passes
+    // `CeyxDisplaySurface.create`; tests pass a GPU-free fake, so they drive
+    // the same route.
+    required DisplaySurfaceFactory createDisplaySurface,
   }) : _deferredEncodeDecoder = deferredEncodeDecoder,
        _navigationDebounce = navigationDebounce,
        _createTimer = createTimer,
@@ -196,19 +195,17 @@ class ImagePreloadController {
        _encodeStage = EncodeStage(
          width: StageWidths.derive(decodeLaneWidth).encode,
        ) {
-    if (createDisplaySurface != null) {
-      _surfaceBand = DisplaySurfaceBand(
-        createSurface: createDisplaySurface,
-        // The memo the content probe filled (invariant I6), else a bounded
-        // file read, else the EXIF default -- the tier-2 file fallback's rule.
-        orientationFor: (item) async =>
-            _exifOrientations[item.id] ??
-            await DngEmbeddedJpegExtractor.readOrientation(
-              item.bestFileToLoad!.path,
-            ) ??
-            kDefaultExifOrientation,
-      );
-    }
+    _surfaceBand = DisplaySurfaceBand(
+      createSurface: createDisplaySurface,
+      // The memo the content probe filled (invariant I6), else a bounded
+      // file read, else the EXIF default -- the tier-2 file fallback's rule.
+      orientationFor: (item) async =>
+          _exifOrientations[item.id] ??
+          await DngEmbeddedJpegExtractor.readOrientation(
+            item.bestFileToLoad!.path,
+          ) ??
+          kDefaultExifOrientation,
+    );
     // WP2 (2026-09-06): the lane is the ONE admission point for BOTH the slot
     // and the transient full-frame BYTES, so it is handed the very same
     // [InflightBytesBudget] object `_inflight` names -- built in the body
@@ -241,17 +238,15 @@ class ImagePreloadController {
   RetentionPolicy _retention;
   RetentionPolicy get retention => _retention;
 
-  /// The full-resolution display-surface band (ruling D9), or null when no
-  /// surface factory was injected.
-  DisplaySurfaceBand? _surfaceBand;
+  /// The full-resolution display-surface band (ruling D9).
+  late final DisplaySurfaceBand _surfaceBand;
 
-  /// Notifies when a band surface becomes ready or goes away; null without a
-  /// surface band.
-  Listenable? get displaySurfaces => _surfaceBand;
+  /// Notifies when a band surface becomes ready or goes away.
+  Listenable get displaySurfaces => _surfaceBand;
 
   /// The ready surface showing [id]'s full-resolution decode, or null.
   CeyxDisplaySurface? displaySurfaceFor(String? id) =>
-      id == null ? null : _surfaceBand?.readySurfaceFor(id);
+      id == null ? null : _surfaceBand.readySurfaceFor(id);
 
   /// See the constructor's test-only seam note; wired into [_tierTwoScheduler].
   final Duration _navigationDebounce;
@@ -1068,7 +1063,7 @@ class ImagePreloadController {
     dngDecoder: () => _source.dngDecoder,
     exifOrientationFor: (id) => _exifOrientations[id],
     // Band members shown through a display surface get no tier-2 entry.
-    shownOnDisplaySurface: (id) => _surfaceBand?.covers(id) ?? false,
+    shownOnDisplaySurface: (id) => _surfaceBand.covers(id),
     navigationDebounce: _navigationDebounce,
     createTimer: _signallingTimer,
     compositeGate: _compositeGate,
@@ -1312,7 +1307,7 @@ class ImagePreloadController {
     _tierTwoScheduler.cancelDebounce();
     _tierTwo.clear();
     // Releases every display surface of the folder being left (INV-1).
-    _surfaceBand?.reset();
+    _surfaceBand.reset();
     _scheduler.reset();
     // The per-path probe memo must not survive a folder switch, same
     // lifetime as the prefetch memo reset above.
@@ -1357,7 +1352,7 @@ class ImagePreloadController {
     _encodePublishTailBytes.clear();
     _tierTwoScheduler.cancelDebounce();
     _tierTwo.clear();
-    _surfaceBand?.dispose();
+    _surfaceBand.dispose();
     _navRetentionIds = {};
     _navPriorityIds = [];
     _cache.clear();
@@ -1523,7 +1518,7 @@ class ImagePreloadController {
     // changes -- that is still [TierTwoScheduler.schedule]'s debounce.
     _tierTwoScheduler.updateWindow(items, currentIndex);
     // Before the tier-2 dispatch below, which asks the band which ids it covers.
-    _surfaceBand?.update(items, currentIndex);
+    _surfaceBand.update(items, currentIndex);
     _selectedId = selectedItemId;
 
     // PERF-INSTRUMENTATION

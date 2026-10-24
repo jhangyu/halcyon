@@ -14,6 +14,7 @@ import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/rgba_fixtures.dart';
 import '../../support/temp_dirs.dart';
+import '../../support/fake_display_surface.dart';
 
 /// A loader that never produces bytes for the SIDEBAR purpose, so every item
 /// falls to the sidebar's own RAW-decode branch -- the preview-less RAW case.
@@ -64,6 +65,7 @@ void main() {
 
       final timers = ManualTimers();
       final controller = ImagePreloadController(
+        createDisplaySurface: fakeDisplaySurfaceFactory,
         imageLoader: _alwaysFailLoaderPixel,
         // Tiles now come from the shared payload, so the payload producer is
         // what this bound has to survive.
