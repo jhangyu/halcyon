@@ -826,7 +826,7 @@ Binary Images:
 """
 
 
-def selftest(tmpdir="."):
+def selftest(tmpdir=None):
     import os
     import tempfile
 
@@ -1047,7 +1047,9 @@ PERF|1000100|nav|id=b
         assert r["orient_n"] == 0, r
 
         try:
-            parse_log(write("not a perf log\n", ".log"))
+            bad = write("not a perf log\n", ".log")
+            paths.append(bad)
+            parse_log(bad)
         except ValueError:
             pass
         else:
