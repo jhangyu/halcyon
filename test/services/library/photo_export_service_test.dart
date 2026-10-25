@@ -1,11 +1,14 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 
-import 'package:ceyx/ceyx.dart' show CeyxImageFormat;
+import 'package:ceyx/ceyx.dart'
+    show CeyxImageFormat, CeyxOutputFormat, ceyxOutputFormatByteCount;
 import 'package:exif/exif.dart' as pkg_exif;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../../support/temp_dirs.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
+import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/library/photo_export_service.dart';
 import 'package:image/image.dart' as img;
@@ -110,6 +113,48 @@ void main() {
   // source is a small TIFF with known tags (a real sample costs ~1 s of
   // full-size preview decode and carries no DateTimeOriginal on some bodies);
   // its Orientation is 6 so the forcing to 1 is actually exercised.
+  group('exportBytesFor: yuv420 decoder frame', () {
+    test('a yuv420 decoder frame is converted and exports a JPEG', () async {
+      addTearDown(debugResetUpconvertSeam);
+      const width = 4, height = 2;
+      debugUpconvertConverter = ({
+        required srcAddress,
+        required srcCapacity,
+        required dstAddress,
+        required dstCapacity,
+        required width,
+        required height,
+      }) {
+        ffi.Pointer<ffi.Uint8>.fromAddress(dstAddress)
+            .asTypedList(dstCapacity)
+            .fillRange(0, dstCapacity, 0xFF);
+      };
+      var sourceReleases = 0;
+      final yuv = DecodedRgba(
+        rgba: Uint8List(
+          ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, width, height),
+        ),
+        width: width,
+        height: height,
+        format: CeyxOutputFormat.yuv420,
+        releaseNative: () => sourceReleases++,
+      );
+      // A TIFF routes to the decoder (NativeImageNeedsRawDecode) with no
+      // sample files needed, so this test always runs.
+      final tmp = makeTempDirSync('halcyon_yuv_export');
+      final tif = File('${tmp.path}${Platform.pathSeparator}s.tif')
+        ..writeAsBytesSync(img.encodeTiff(img.Image(width: 8, height: 4)));
+      final bytes = await PhotoExportService.exportBytesFor(
+        tif.path,
+        decoder: (_) async => yuv,
+      );
+      expect(bytes, isNotNull);
+      expect(img.decodeJpg(bytes!), isNotNull);
+      expect(sourceReleases, 1);
+    });
+
+  });
+
   group('exportBytesFor: source EXIF carry-over (P3 review P-14 ruling)', () {
     test(
       'export carries source Make/Model/DateTimeOriginal into the output '
