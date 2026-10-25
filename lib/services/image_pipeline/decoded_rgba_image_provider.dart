@@ -115,12 +115,13 @@ Future<ui.Image> applyExifOrientation(ui.Image src, int orientation) async {
 @visibleForTesting
 int debugUpconvertCount = 0;
 
-/// Test seam: how many pooled destination slots the seam acquired.
+/// Test seam: how many destination buffers the seam acquired (unpooled
+/// malloc adopted by the pool; never a pool slot).
 @visibleForTesting
 int debugUpconvertPoolAcquireCount = 0;
 
-/// Test seam for the pooled destination allocator (T15a step 4). Non-null only
-/// in tests; production always goes to `CeyxNativeBufferPool.shared`.
+/// Test seam for the destination allocator (T15a step 4). Non-null only in
+/// tests; production adopts malloc memory into `CeyxNativeBufferPool.shared`.
 @visibleForTesting
 Future<CeyxNativeBuffer> Function(int bytes)? debugUpconvertAcquire;
 
@@ -222,23 +223,30 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
     decoded.height,
   );
 
-  // DEADLOCK INVARIANT, PRESERVED (2026-09-21 design G; OQ-A1 ruling
-  // 2026-09-29): this acquire must NEVER await the shared pool, because
-  // `decoded` is itself a pool slot -- awaiting here is "wait for a slot while
-  // holding one", which at N >= cap deadlocked every holder
-  // (`docs/logs/2026-09-21/h5-farm-verdict.md`, observed as checkedOut=8
-  // waiters=11 idle=0 with zero upconverts completing). Only the old
-  // helper's name was deleted; the behaviour lives here.
-  // `acquireOrNull` is total and synchronous; its null is answered with
-  // malloc + `adoptUnpooled` -- still POOL-OWNED (registered in `_byAddress`,
-  // idempotent release, counted by `hasOutstandingCheckouts`) but occupying no
-  // slot. An escape firing in steady state is a LEDGER-SIZING defect to
-  // REPORT, not to absorb (`native_buffer_pool.dart:73-76`).
+  // The converter is native and reads the source by address. Every
+  // production yuv420 frame carries one (ceyx's DngImage is built from the
+  // native decode's address on both of its construction paths); a frame
+  // without one is refused, never staged through a pool slot.
+  if (decoded.nativeAddress == 0) {
+    decoded.releaseNative?.call();
+    throw ArgumentError(
+      'yuv420 frame ${decoded.width}x${decoded.height} has nativeAddress 0; '
+      'the converter needs the native source address',
+    );
+  }
+
+  // The destination is NEVER a pool slot: pool slots are GPU-write-only
+  // (ceyx `gpu_host_memory.h`), and this conversion is a CPU write, so it
+  // writes malloc memory adopted by the pool -- POOL-OWNED (registered in
+  // `_byAddress`, idempotent release, counted by `hasOutstandingCheckouts`)
+  // but occupying no slot. ceyx's converter refuses a slot destination.
+  // This path runs only on fallbacks (direct planar encode failed, or a
+  // degraded item's file fallback). It also keeps the deadlock invariant
+  // (2026-09-21 design G): it never awaits the shared pool while `decoded`
+  // holds a slot.
   final acquire = debugUpconvertAcquire ??
-      (int bytes) async =>
-          CeyxNativeBufferPool.shared.acquireOrNull(bytes) ??
-          CeyxNativeBufferPool.shared
-              .adoptUnpooled(malloc<ffi.Uint8>(bytes).address, bytes);
+      (int bytes) async => CeyxNativeBufferPool.shared
+          .adoptUnpooled(malloc<ffi.Uint8>(bytes).address, bytes);
   debugUpconvertPoolAcquireCount++;
   final CeyxNativeBuffer dst;
   try {
@@ -251,22 +259,7 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
     dst.address,
   ).asTypedList(dstBytes);
 
-  var srcAddress = decoded.nativeAddress;
-  CeyxNativeBuffer? stagedSrc;
   try {
-    if (srcAddress == 0) {
-      // The legacy Dart-heap arm (and any fake decoder) has no address to
-      // hand the converter. Stage the bytes through a pooled slot rather than
-      // refusing: the converter is native and takes pointers, and a throw here
-      // would turn an A/B control arm into a crash.
-      debugUpconvertPoolAcquireCount++;
-      final staged = await acquire(srcBytes);
-      stagedSrc = staged;
-      ffi.Pointer<ffi.Uint8>.fromAddress(
-        staged.address,
-      ).asTypedList(srcBytes).setAll(0, decoded.rgba);
-      srcAddress = staged.address;
-    }
     // A non-zero rc surfaces as ceyx's ArgumentError, unmapped and uncaught.
     // READING ONE IF IT EVER FIRES (confirmed by T13's implementer against the
     // native source, six extents observed): `-301` means the DESTINATION could
@@ -277,7 +270,7 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
     final convert = debugUpconvertConverter ?? ceyxYuv420ToRgba8;
     debugUpconvertCount++;
     convert(
-      srcAddress: srcAddress,
+      srcAddress: decoded.nativeAddress,
       srcCapacity: srcBytes,
       dstAddress: dst.address,
       dstCapacity: dstBytes,
@@ -288,8 +281,6 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
     (debugUpconvertRelease ?? CeyxNativeBufferPool.shared.release)(dst);
     rethrow;
   } finally {
-    final release = debugUpconvertRelease ?? CeyxNativeBufferPool.shared.release;
-    if (stagedSrc != null) release(stagedSrc);
     // The converter has read the source; that read was its last, so the
     // source slot goes back HERE rather than travelling with a frame that no
     // longer references it.

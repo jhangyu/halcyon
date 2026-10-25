@@ -1,8 +1,10 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ceyx/ceyx.dart';
+import 'package:ffi/ffi.dart' show malloc;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
@@ -74,9 +76,12 @@ void main() {
   /// Chroma is neutral (128) so the converted pixels stay grey — an assertion
   /// about hue would be a second oracle, which T16.1.6 forbids.
   DecodedRgba yuvRamp(int w, int h) {
-    final bytes = Uint8List(
-      ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, w, h),
-    );
+    // Native memory: the converter reads the source by address (a frame
+    // without one is refused). Freed when the test ends.
+    final length = ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, w, h);
+    final native = malloc<ffi.Uint8>(length);
+    addTearDown(() => malloc.free(native));
+    final bytes = native.asTypedList(length);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         // 16..235 keeps the ramp inside the range where a full-range decode
@@ -92,6 +97,7 @@ void main() {
       width: w,
       height: h,
       format: CeyxOutputFormat.yuv420,
+      nativeAddress: native.address,
     );
   }
 
@@ -185,6 +191,7 @@ void main() {
             width: frame.width,
             height: frame.height,
             format: CeyxOutputFormat.yuv420,
+            nativeAddress: frame.nativeAddress,
             appliedOrientation: 6,
           ),
           exifOrientation: 6,
