@@ -14,7 +14,8 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **驗證方式**: (a) ceyx `native/tests/test_idle_funnel` bytes-measured cases F7/F9/F10 on the Windows host (reads
   `WorkingSetSize`, not `PrivateUsage`), run by ceyx `python3 native/tests/run_tests.py --group memory` (prepush step `test-group-memory`, case line `[CASE memory:test_idle_funnel]`); (b) final acceptance of the 600–800 MB
   figure = the **user's own Task Manager reading** (agents never measure app UI/RSS).
-- **對應測試名**: `F7_slot_discard_returns_resident`, `F9_allocator_trim_returns_free_pages`,
+- **對應測試名**: `F7_idle_slot_free_returns_process_memory`, `F12_first_decode_memory_returned_after_idle`,
+  `F11_decode_memory_returned_after_idle`, `F9_allocator_trim_returns_free_pages`,
   `F10_cold_pages_handoff` (ceyx `native/tests/test_idle_funnel.cpp`); Halcyon `app_state_native_reclaim_test.dart`
   (`loadFolder requests one native reclaim per folder switch`). Landed in ceyx v0.1.33 / Halcyon v1.0.19.
 - **裁決出處**: v1.0.9 onward user-verified; ruling 2026-09-12 (win-parity: supplement equivalent, do not delete);
@@ -23,11 +24,13 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 ## INV-2 Unified two-layer idle reclaim on all platforms
 
 - **行為**: Every idle-funnel pass (`ceyx_native_idle_shrink`) runs, in this order on every platform:
-  **Layer A** — return memory the app no longer needs (4a idle/floor pool-slot page discard; 4b allocator free pages;
-  step 3 native device memory); **Layer B (step 5)** — hand cold live pages to the OS, content preserved.
-  Bindings — A: macOS `MADV_FREE_REUSABLE` + `malloc_zone_pressure_relief`; Windows `DiscardVirtualMemory` +
-  `VirtualUnlock` + `HeapSetInformation(HeapOptimizeResources)`; Linux `MADV_DONTNEED` + `malloc_trim`; Android
-  `MADV_DONTNEED` + `M_PURGE_ALL`→`M_PURGE`. B: Windows `SetProcessWorkingSetSize(-1,-1)`; Linux/Android
+  **Layer A** — return memory the app no longer needs (the pool frees every idle slot before the pass, shared pool idle
+  floor 0; 4b allocator free pages; step 3 native device memory); **Layer B (step 5)** — hand cold live pages to the OS,
+  content preserved. The idle-slot page discard (former step 4a) is deleted: it only ever received an empty slot list
+  once the idle floor became 0 (user ruling 2026-10-25: deletion allowed once the return is measured on every platform,
+  including Windows).
+  Bindings — A: macOS `malloc_zone_pressure_relief`; Windows `HeapSetInformation(HeapOptimizeResources)`; Linux
+  `malloc_trim`; Android `M_PURGE_ALL`→`M_PURGE`. B: Windows `SetProcessWorkingSetSize(-1,-1)`; Linux/Android
   `madvise(MADV_PAGEOUT)` on private rw non-exec anonymous ranges (kernel ≥ 5.4, needs swap/zram). `HeapCompact` is never
   used (documented production no-op).
   Trigger: after every completed quiescent pool shrink (debounced), plus folder switch via a pending request that fires
@@ -35,16 +38,16 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   zero-delay, never armed by navigation/user idleness.
   **Approved platform exceptions (technically unreachable, user-approved 2026-10-04):** (i) macOS step 5 =
   `unavailable` (no app-callable API: `MADV_PAGEOUT` "internal only"/ENOTSUP, `VM_BEHAVIOR_PAGEOUT` "development only";
-  Activity Monitor counts compressed pages anyway); (ii) Android API 21–27 step 4b = `unavailable` (OQ-5; 4a still runs;
+  Activity Monitor counts compressed pages anyway); (ii) Android API 21–27 step 4b = `unavailable` (OQ-5;
   API 28+ runs the full reclaim).
 - **適用平台**: macOS, Windows, Linux, Android (iOS/Web ship no ceyx native library — N/A).
 - **驗證方式**: ceyx `run_tests.py --group memory` (prepush step `test-group-memory`) on macOS + Windows hosts; one docker run (Linux, with swap) and one adb
   run (Android) per OQ-6 — if F10/G5 is red there the implementer stops and reports. Perf-regression gates G1–G5
   (cadence/thrash, slot re-fault ≤ 1.5×, first-decode-after-idle ≤ +15 ms, reclaim-call caller-thread p95 ≤ 8 ms,
   cold-page re-access ≤ 2.0×). Remote CI only checks that the `ceyx_native_idle_shrink` export symbol exists.
-- **對應測試名**: `F7c_no_slots_no_drop`, `F7_slot_discard_returns_resident`, `F8_discarded_slot_reusable`,
-  `F9_allocator_trim_returns_free_pages`, `F10_cold_pages_handoff`, `G5_cold_page_refault_cost` (ceyx
-  `native/tests/test_idle_funnel.cpp`); `G2_slot_refault_cost` and `G4_reclaim_call_duration` moved out of the suite into the
+- **對應測試名**: `F7_idle_slot_free_returns_process_memory`, `F12_first_decode_memory_returned_after_idle`,
+  `F11_decode_memory_returned_after_idle`, `F9_allocator_trim_returns_free_pages`, `F10_cold_pages_handoff`,
+  `G5_cold_page_reaccess_cost` (ceyx `native/tests/test_idle_funnel.cpp`); `G4_reclaim_call_duration` moved out of the suite into the
   perf tool `idle_funnel_perf` (ceyx `native/tools/perf/idle_funnel_perf.cpp`) by user ruling R15 2026-10-24
   (`TEST_SUITE_90S_CONTRACT.md`), run with `cmake --build native/build --target idle_funnel_perf && ./native/build/idle_funnel_perf`;
   `plugin/test/reclaim_cadence_test.dart` (G1), `plugin/test/reclaim_request_test.dart`. Landed in ceyx v0.1.33 / Halcyon
@@ -60,11 +63,16 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   scratch worktree) before it counts; no SKIP — an unobservable precondition is a FAIL.
 - **適用平台**: all platforms with a ceyx native library.
 - **驗證方式**: `test_idle_funnel` self-measures its own process (Windows `WorkingSetSize`, Apple `phys_footprint`,
-  Linux/Android `RssAnon`) against fixed thresholds; per-host red-proof artifact `memreclaim-redproof-<host>.txt`
-  contains `F7_slot_discard_returns_resident -> FAIL`, `F9_allocator_trim_returns_free_pages -> FAIL`,
+  Linux/Android `VmRSS`, which also counts a Vulkan slot mapping) against fixed thresholds; the GPU drivers on macOS
+  and Mali finish returning freed GPU-touched memory 1-2 s after the free, so the return is read by one shared helper
+  that re-reads at doubling intervals up to 3 s (user ruling 2026-10-25, option b); `F9_allocator_trim_returns_free_pages`
+  applies one rule on every platform, with no recorded platform exception: after the idle pass the freed malloc memory is back,
+  reading <= base + pinned blocks + 8 MiB (user ruling 2026-10-25, F9 option a); per-host red-proof artifact
+  `memreclaim-redproof-<host>.txt` contains `F7_idle_slot_free_returns_process_memory -> FAIL`,
+  `F12_first_decode_memory_returned_after_idle -> FAIL`, `F9_allocator_trim_returns_free_pages -> FAIL`,
   `F10_cold_pages_handoff -> FAIL` and `[CASE memory:test_idle_funnel] rc=<non-zero>` in the `run_tests.py --group memory` output.
-- **對應測試名**: `F7_slot_discard_returns_resident`, `F9_allocator_trim_returns_free_pages`,
-  `F10_cold_pages_handoff` (+ red-proof procedure `memreclaim-spec.md` §5.1).
+- **對應測試名**: `F7_idle_slot_free_returns_process_memory`, `F12_first_decode_memory_returned_after_idle`,
+  `F11_decode_memory_returned_after_idle`, `F9_allocator_trim_returns_free_pages`, `F10_cold_pages_handoff` (+ red-proof procedure `memreclaim-spec.md` §5.1).
 - **裁決出處**: `.claude/CLAUDE.md` 多平台實作鐵律「以實測為準」; ruling 2026-10-04 OQ-1 / OQ-3 (headless test binary may
   read its own resident memory), `memreclaim-spec.md` §5 and §9.
 
