@@ -256,41 +256,85 @@ class PhotoExportService {
     var rgbaHeight = 0;
     var orientation = kDefaultExifOrientation;
 
-    if (result is NativeImageBytes) {
-      encodedSource = result.bytes;
-    } else if (result is NativeImageNeedsRawDecode && decoder != null) {
-      // The decoder emits yuv420 on native platforms; materialiseRgba is the
-      // identity for RGBA8 and otherwise releases the planar source itself,
-      // returning a frame that owns the RGBA slot.
-      final decoded = await materialiseRgba(await decoder(path));
-      if (decoded.rgba.length != decoded.width * decoded.height * 4) {
+    // The decoded frame is a pool slot: it goes back when this export
+    // returns on every path, after its last read (the isolate hand-off).
+    void Function()? releaseDecoded;
+    try {
+      if (result is NativeImageBytes) {
+        encodedSource = result.bytes;
+      } else if (result is NativeImageNeedsRawDecode && decoder != null) {
+        // The decoder emits yuv420 on native platforms; materialiseRgba is the
+        // identity for RGBA8 and otherwise releases the planar source itself,
+        // returning a frame that owns the RGBA slot.
+        final decoded = await materialiseRgba(await decoder(path));
+        releaseDecoded = decoded.releaseNative;
+        if (decoded.rgba.length != decoded.width * decoded.height * 4) {
+          return null;
+        }
+        rgba = decoded.rgba;
+        rgbaWidth = decoded.width;
+        rgbaHeight = decoded.height;
+        orientation = result.exifOrientation;
+      } else {
         return null;
       }
-      rgba = decoded.rgba;
-      rgbaWidth = decoded.width;
-      rgbaHeight = decoded.height;
-      orientation = result.exifOrientation;
-    } else {
-      return null;
-    }
 
-    final transform = exifTransformFor(orientation);
-    // The preview fetch above is sized by the same user-settable [longEdge].
-    final maxEdge = longEdge;
+      final transform = exifTransformFor(orientation);
+      // The preview fetch above is sized by the same user-settable [longEdge].
+      final maxEdge = longEdge;
 
-    // Everything below is pure CPU on `package:image`, so it runs on a worker
-    // isolate (the pattern `exif_metadata_service.dart:63-70` already uses).
-    // Only sendable values are captured: two nullable Uint8Lists, four ints
-    // and a bool.
-    final quarterTurnsCw = transform.quarterTurnsCw;
-    final mirrored = transform.mirrored;
+      // Everything below is pure CPU on `package:image`, so it runs on a worker
+      // isolate (the pattern `exif_metadata_service.dart:63-70` already uses).
+      // Only sendable values are captured: two nullable Uint8Lists, four ints
+      // and a bool.
+      final quarterTurnsCw = transform.quarterTurnsCw;
+      final mirrored = transform.mirrored;
 
-    if (filetype != ExportFiletype.jpeg) {
-      // All non-JPEG formats share the decode/orient/resize step and then
-      // hand raw RGBA to the native encoder with an EXIF block attached.
-      // JPEG keeps its historical decode-mutate-re-encode path below,
-      // unchanged.
-      final resized = await _decodeResizeInIsolate(
+      if (filetype != ExportFiletype.jpeg) {
+        // All non-JPEG formats share the decode/orient/resize step and then
+        // hand raw RGBA to the native encoder with an EXIF block attached.
+        // JPEG keeps its historical decode-mutate-re-encode path below,
+        // unchanged.
+        final resized = await _decodeResizeInIsolate(
+          encodedSource: encodedSource,
+          rgba: rgba,
+          rgbaWidth: rgbaWidth,
+          rgbaHeight: rgbaHeight,
+          quarterTurnsCw: quarterTurnsCw,
+          mirrored: mirrored,
+          maxEdge: maxEdge,
+          encodeToJpeg: false,
+          quality: quality,
+        );
+        if (resized == null) return null;
+        final (rgbaBytes, width, height) = resized as (Uint8List, int, int);
+
+        // Orientation is forced to 1: the pixels above are already rotated, so
+        // a carried-over Orientation tag would rotate them a second time.
+        final exifBlock =
+            await _readSourceExifBlock(path, forceOrientationOne: true);
+
+        try {
+          return await stillEncode(
+            rgbaBytes,
+            format: filetype.format,
+            width: width,
+            height: height,
+            // A lossless format's encoder ignores quality; passing the user's
+            // value would imply it does something.
+            quality: filetype.usesQuality ? quality : 100,
+            lossless: filetype.lossless,
+            exif: exifBlock,
+          );
+        } catch (_) {
+          // Native encode unavailable or failed -- reported like a null
+          // decode: no file written, no crash. Unchanged from the round-2c
+          // behaviour.
+          return null;
+        }
+      }
+
+      final jpegResult = await _decodeResizeInIsolate(
         encodedSource: encodedSource,
         rgba: rgba,
         rgbaWidth: rgbaWidth,
@@ -298,51 +342,15 @@ class PhotoExportService {
         quarterTurnsCw: quarterTurnsCw,
         mirrored: mirrored,
         maxEdge: maxEdge,
-        encodeToJpeg: false,
+        encodeToJpeg: true,
         quality: quality,
+        exifSourcePath: path,
       );
-      if (resized == null) return null;
-      final (rgbaBytes, width, height) = resized as (Uint8List, int, int);
-
-      // Orientation is forced to 1: the pixels above are already rotated, so
-      // a carried-over Orientation tag would rotate them a second time.
-      final exifBlock =
-          await _readSourceExifBlock(path, forceOrientationOne: true);
-
-      try {
-        return await stillEncode(
-          rgbaBytes,
-          format: filetype.format,
-          width: width,
-          height: height,
-          // A lossless format's encoder ignores quality; passing the user's
-          // value would imply it does something.
-          quality: filetype.usesQuality ? quality : 100,
-          lossless: filetype.lossless,
-          exif: exifBlock,
-        );
-      } catch (_) {
-        // Native encode unavailable or failed -- reported like a null
-        // decode: no file written, no crash. Unchanged from the round-2c
-        // behaviour.
-        return null;
-      }
+      if (jpegResult == null) return null;
+      return jpegResult as Uint8List;
+    } finally {
+      releaseDecoded?.call();
     }
-
-    final jpegResult = await _decodeResizeInIsolate(
-      encodedSource: encodedSource,
-      rgba: rgba,
-      rgbaWidth: rgbaWidth,
-      rgbaHeight: rgbaHeight,
-      quarterTurnsCw: quarterTurnsCw,
-      mirrored: mirrored,
-      maxEdge: maxEdge,
-      encodeToJpeg: true,
-      quality: quality,
-      exifSourcePath: path,
-    );
-    if (jpegResult == null) return null;
-    return jpegResult as Uint8List;
   }
 
   /// Shared isolate wrapper for both the JPEG and non-JPEG export paths:
