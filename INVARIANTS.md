@@ -65,7 +65,9 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **驗證方式**: `test_idle_funnel` self-measures its own process (Windows `WorkingSetSize`, Apple `phys_footprint`,
   Linux/Android `VmRSS`, which also counts a Vulkan slot mapping) against fixed thresholds; the GPU drivers on macOS
   and Mali finish returning freed GPU-touched memory 1-2 s after the free, so the return is read by one shared helper
-  that re-reads at doubling intervals up to 3 s (user ruling 2026-10-25, option b); per-host red-proof artifact
+  that re-reads at doubling intervals up to 3 s (user ruling 2026-10-25, option b); `F9_allocator_trim_returns_free_pages`
+  applies one rule on every platform, with no recorded platform exception: after the idle pass the freed malloc memory is back,
+  reading <= base + pinned blocks + 8 MiB (user ruling 2026-10-25, F9 option a); per-host red-proof artifact
   `memreclaim-redproof-<host>.txt` contains `F7_idle_slot_free_returns_process_memory -> FAIL`,
   `F12_first_decode_memory_returned_after_idle -> FAIL`, `F9_allocator_trim_returns_free_pages -> FAIL`,
   `F10_cold_pages_handoff -> FAIL` and `[CASE memory:test_idle_funnel] rc=<non-zero>` in the `run_tests.py --group memory` output.
