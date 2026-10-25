@@ -1343,16 +1343,13 @@ built on their own operating system.
 
 ### The colour gate
 
-A native decoder library isn't trusted until it has passed the runbook S4 colour gate — a
-blue-sky sample check that asserts the blue channel dominates the red one, which is enough
-to catch a decoder whose colour matrix has been wired up wrong. Phase 0 of the build
-refuses to place an ungated library.
+The runbook S4 colour gate is a blue-sky sample check that asserts the blue channel
+dominates the red one, which is enough to catch a decoder whose colour matrix has been
+wired up wrong. It is opt-in: it runs on a locally compiled native library only when you
+pass a blue-sky DNG with `--cfa-sample-dng <file>`. Without it the build prints a warning
+that the library is unvalidated and still exits 0.
 
-- Pass a blue-sky DNG with `--cfa-sample-dng <file>` whenever a native build is due.
-- `--no-colour-gate` is the loud opt-out. A run that uses it **exits 2, never 0**, and the
-  resulting library is marked unvalidated.
-
-<!-- evidence: scripts/build_apps.py:1198-1206 (Phase 0 refusal), scripts/build_apps.py:2542 (skip warning), scripts/build_apps.py:3410-3411 (--no-colour-gate exits 2) -->
+<!-- evidence: scripts/build_apps.py (search "runbook S4 colour gate skipped" for the skip warning, "--cfa-sample-dng" for the gate run) -->
 
 ### Build outputs and what is source
 

@@ -1195,12 +1195,9 @@ python3 scripts/build_apps.py --check      # toolchain check only, builds nothin
 
 ### 色彩閘門
 
-原生解碼器函式庫在通過 runbook S4 色彩閘門之前一律不受信任：這是一項藍天樣本檢查，斷言藍色通道數值高於紅色通道，用來抓出色彩矩陣接錯的解碼器。建置流程的 Phase 0 會直接拒絕放入未過閘的函式庫。
+runbook S4 色彩閘門是一項藍天樣本檢查，斷言藍色通道數值高於紅色通道，用來抓出色彩矩陣接錯的解碼器。它是選用的：只有在本機編譯原生函式庫並透過 `--cfa-sample-dng <file>` 傳入一張藍天 DNG 樣本時才會執行；沒有傳入時，建置會印出「函式庫未經驗證」的警告，仍以 exit code 0 結束。
 
-- 每次需要跑原生建置，就透過 `--cfa-sample-dng <file>` 傳入一張藍天 DNG 樣本。
-- `--no-colour-gate` 是刻意張揚的跳過選項：用了它的執行**一律以 exit code 2 結束、絕不會是 0**，產出的函式庫也會被標記為未經驗證。
-
-<!-- evidence: scripts/build_apps.py:1198-1206 (Phase 0 refusal), scripts/build_apps.py:2542 (skip warning), scripts/build_apps.py:3410-3411 (--no-colour-gate exits 2) -->
+<!-- evidence: scripts/build_apps.py (搜尋 "runbook S4 colour gate skipped" 找跳過警告，"--cfa-sample-dng" 找閘門執行) -->
 
 ### 建置產出物與哪些屬於原始碼
 

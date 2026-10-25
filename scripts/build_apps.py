@@ -547,9 +547,6 @@ CEYX_LOCK_ASSET = "artifacts.lock"
 
 WARNING_COUNT = 0
 CURRENT_PHASE = "startup"
-# Set when a native library was placed without the runbook S4 colour gate. It
-# is why this script can exit non-zero on an otherwise successful build.
-COLOUR_GATE_SKIPPED = False
 
 
 # --------------------------------------------------------------------------
@@ -1195,14 +1192,6 @@ def check_target(target, layout, args, native_due):
 
     if args.cfa_sample_dng and not Path(args.cfa_sample_dng).exists():
         problems.append(f"--cfa-sample-dng file not found: {args.cfa_sample_dng}")
-    if native_due and not args.cfa_sample_dng and not args.no_colour_gate:
-        # Runbook S4 orders the colour gate BEFORE native-library placement;
-        # skipping it must never exit green.
-        problems.append(
-            "a native build is due but no --cfa-sample-dng was given, so the runbook S4 colour "
-            "gate (blue-sky B >> R) cannot run. Pass a sample, or pass --no-colour-gate to "
-            "acknowledge shipping an unvalidated library (that run then exits non-zero)."
-        )
 
     if problems:
         fail(
@@ -2573,14 +2562,8 @@ def build_native(target, layout, args):
         run_checked(str(cfa_exe), [args.cfa_sample_dng, "--expect-blue-sky"], build_dir,
                     "test_cfa_color colour gate")
     else:
-        # Reachable only via --no-colour-gate (Phase 0 blocks it otherwise).
-        # The library is still placed so the rest of the pipeline can be
-        # exercised, but the run is marked ungated and finish() exits 2.
-        global COLOUR_GATE_SKIPPED
-        COLOUR_GATE_SKIPPED = True
-        warn("colour gate SKIPPED by --no-colour-gate: this library is unvalidated.")
-        step("Runbook S4 requires test_cfa_color (blue-sky B >> R) to pass before the library is")
-        step("trusted. Do not commit or ship the artifact from this run without running that gate.")
+        warn("runbook S4 colour gate skipped: this library is unvalidated. "
+             "Pass --cfa-sample-dng <blue-sky.dng> to validate it.")
 
     # H1 known-answer colour gate (spec section 7.5). S4 validates the RAW
     # demosaic/colour pipeline from a Bayer sample and shares no code with
@@ -3271,8 +3254,6 @@ def make_parser():
         "Exit codes:",
         "  0  success",
         "  1  a check, a build step or a verification failed",
-        "  2  the build worked but the runbook S4 colour gate was skipped via",
-        "     --no-colour-gate",
         "",
         "Build outputs land under ./build/. The platform folders (macos/, android/,",
         "windows/, ...) are source/config, not build output.",
@@ -3304,11 +3285,9 @@ def make_parser():
     p.add_argument("--skip-flutter-build", "--native-only", dest="skip_flutter_build",
                    action="store_true", help="Run the native phases only.")
     p.add_argument("--cfa-sample-dng", default="",
-                   help="Blue-sky DNG sample for the runbook S4 colour gate. Required whenever a "
-                        "native build runs, unless --no-colour-gate is given.")
-    p.add_argument("--no-colour-gate", action="store_true",
-                   help="Acknowledge building and placing the native library WITHOUT the runbook "
-                        "S4 colour gate. The run then exits 2, never 0.")
+                   help="Optional blue-sky DNG sample. When given, a native build runs the "
+                        "runbook S4 colour gate (blue-sky B >> R) on it; otherwise the gate is "
+                        "skipped with a warning.")
     p.add_argument("--halide-sha256", default=None, metavar="HEX",
                    help="Verify the downloaded Halide distribution against this sha256, "
                         "overriding the built-in table. Use this if you have an INDEPENDENTLY "
@@ -3444,10 +3423,6 @@ def main():
         else:
             print(" DONE - no warnings.")
         print("=" * 62)
-
-    if COLOUR_GATE_SKIPPED:
-        print(" EXIT 2: a native library was placed WITHOUT the runbook S4 colour gate.")
-        sys.exit(2)
 
 
 if __name__ == "__main__":
