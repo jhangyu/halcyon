@@ -2,6 +2,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:ceyx/ceyx.dart';
+import 'package:ffi/ffi.dart' show malloc;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
@@ -41,11 +42,16 @@ void main() {
 
   DecodedRgba yuvFrame(int w, int h, {void Function()? releaseNative}) {
     final bytes = ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, w, h);
+    // Native memory: the converter reads the source by address (a frame
+    // without one is refused). Freed when the test ends.
+    final native = malloc<ffi.Uint8>(bytes);
+    addTearDown(() => malloc.free(native));
     return DecodedRgba(
-      rgba: Uint8List(bytes),
+      rgba: native.asTypedList(bytes),
       width: w,
       height: h,
       format: CeyxOutputFormat.yuv420,
+      nativeAddress: native.address,
       releaseNative: releaseNative,
     );
   }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ceyx/ceyx.dart'
     show CeyxImageFormat, CeyxOutputFormat, ceyxOutputFormatByteCount;
 import 'package:exif/exif.dart' as pkg_exif;
+import 'package:ffi/ffi.dart' show malloc;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../../support/temp_dirs.dart';
@@ -130,13 +131,18 @@ void main() {
             .fillRange(0, dstCapacity, 0xFF);
       };
       var sourceReleases = 0;
+      // Native memory: the converter reads the source by address (a frame
+      // without one is refused). Freed when the test ends.
+      final length =
+          ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, width, height);
+      final native = malloc<ffi.Uint8>(length);
+      addTearDown(() => malloc.free(native));
       final yuv = DecodedRgba(
-        rgba: Uint8List(
-          ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, width, height),
-        ),
+        rgba: native.asTypedList(length),
         width: width,
         height: height,
         format: CeyxOutputFormat.yuv420,
+        nativeAddress: native.address,
         releaseNative: () => sourceReleases++,
       );
       // A TIFF routes to the decoder (NativeImageNeedsRawDecode) with no
