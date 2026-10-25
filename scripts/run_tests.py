@@ -64,6 +64,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -277,9 +278,16 @@ SLEEP_PATTERNS = [
 
 def sleep_word_violations(test_dir):
     """[(repo-relative path, line number, text)] for every sleep-like hit."""
+    # Files git does not ignore: tracked or untracked-but-not-ignored (scratch under gitignored dirs is skipped).
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.dart"],
+        cwd=test_dir, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if listing.returncode != 0:
+        raise RuntimeError(f"git ls-files in {test_dir} failed rc={listing.returncode}: {listing.stderr.strip()}")
     hits = []
-    for path in sorted(test_dir.rglob("*.dart")):
-        if ENTRY_DIR in path.parents:
+    for relative in sorted(set(listing.stdout.split("\0")) - {""}):
+        path = test_dir / relative
+        if ENTRY_DIR in path.parents or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for pattern in SLEEP_PATTERNS:

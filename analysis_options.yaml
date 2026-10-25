@@ -15,6 +15,8 @@ analyzer:
   # (outside scripts/tmp/) is analysed normally.
   exclude:
     - scripts/tmp/**
+    - build/**
+    - tmp/**
 
 linter:
   # The lint rules applied to this project can be customized in the
