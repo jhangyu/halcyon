@@ -206,7 +206,10 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
     decoded.width,
     decoded.height,
   );
+  // This function owns the source slot from here (the `finally` below returns
+  // it on success), so every throw before that `try` returns it too.
   if (decoded.rgba.length != srcBytes) {
+    decoded.releaseNative?.call();
     throw ArgumentError(
       'DecodedRgba buffer is ${decoded.rgba.length} bytes but '
       '${decoded.width}x${decoded.height} ${decoded.format.name} needs '
@@ -237,7 +240,13 @@ Future<DecodedRgba> materialiseRgba(DecodedRgba decoded) async {
           CeyxNativeBufferPool.shared
               .adoptUnpooled(malloc<ffi.Uint8>(bytes).address, bytes);
   debugUpconvertPoolAcquireCount++;
-  final dst = await acquire(dstBytes);
+  final CeyxNativeBuffer dst;
+  try {
+    dst = await acquire(dstBytes);
+  } catch (_) {
+    decoded.releaseNative?.call();
+    rethrow;
+  }
   final dstView = ffi.Pointer<ffi.Uint8>.fromAddress(
     dst.address,
   ).asTypedList(dstBytes);
@@ -397,6 +406,34 @@ Future<PixelPayload> decodedRgbaToPixelPayload(
   // `decoded.rgba` as an owned copy without ever reaching `_imageFromPixels`,
   // so a seam placed there instead would copy planar yuv into a PixelPayload.
   final decoded = await materialiseRgba(decodedIn);
+  if (identical(decoded, decodedIn)) {
+    return _rgbaToPixelPayload(
+      decoded,
+      exifOrientation: exifOrientation,
+      longEdge: longEdge,
+      gate: gate,
+    );
+  }
+  // A converted frame is a pool slot only this function knows of; the
+  // payload below is an owned copy, so the slot goes back when this returns.
+  try {
+    return await _rgbaToPixelPayload(
+      decoded,
+      exifOrientation: exifOrientation,
+      longEdge: longEdge,
+      gate: gate,
+    );
+  } finally {
+    decoded.releaseNative?.call();
+  }
+}
+
+Future<PixelPayload> _rgbaToPixelPayload(
+  DecodedRgba decoded, {
+  required int exifOrientation,
+  required int longEdge,
+  required CompositeGate gate,
+}) async {
   _assertDecodedBufferLength(decoded);
   final transform = _ExifTransform.forOrientation(
     residualExifOrientation(
@@ -580,7 +617,14 @@ Future<OrientedFullRes> decodedRgbaToOrientedFullRes(
   // `decoded.rgba` VERBATIM (transient aliasing kept by T6), so this is the
   // second of the two arms that bypass `_imageFromPixels` entirely.
   final decoded = await materialiseRgba(decodedIn);
-  _assertDecodedBufferLength(decoded);
+  // This function owns the frame's release (rotated path below, or the
+  // record it returns), so a rejected buffer goes back here.
+  try {
+    _assertDecodedBufferLength(decoded);
+  } catch (_) {
+    decoded.releaseNative?.call();
+    rethrow;
+  }
   final residual = residualExifOrientation(
     declared: exifOrientation,
     applied: decoded.appliedOrientation,

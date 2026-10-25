@@ -70,13 +70,25 @@ class DisplaySurfaceBand extends ChangeNotifier {
     required DisplaySurfaceFactory createSurface,
     required DisplayOrientationFor orientationFor,
     required DisplaySurfaceVerdict viewsThroughSurface,
+    required VoidCallback onSettled,
   }) : _createSurface = createSurface,
        _orientationFor = orientationFor,
-       _viewsThroughSurface = viewsThroughSurface;
+       _viewsThroughSurface = viewsThroughSurface,
+       _onSettled = onSettled;
 
   final DisplaySurfaceFactory _createSurface;
   final DisplayOrientationFor _orientationFor;
   final DisplaySurfaceVerdict _viewsThroughSurface;
+
+  /// Called whenever a verdict sweep or a decode settles, so a waiter on
+  /// [isIdle] re-reads it.
+  final VoidCallback _onSettled;
+
+  /// Verdict sweeps started by [update] that have not settled yet.
+  int _sweepsInFlight = 0;
+
+  /// Whether no verdict sweep and no surface decode is running.
+  bool get isIdle => _sweepsInFlight == 0 && !_pumping;
 
   /// Bumped by every [update]; a verdict sweep that finds a newer value when
   /// its measurements land is superseded and drops its result.
@@ -118,7 +130,13 @@ class DisplaySurfaceBand extends ChangeNotifier {
       items.length - 1,
     );
     final serial = ++_updateSerial;
-    unawaited(_settle(serial, items, start, end, currentIndex));
+    _sweepsInFlight++;
+    unawaited(
+      _settle(serial, items, start, end, currentIndex).whenComplete(() {
+        _sweepsInFlight--;
+        _onSettled();
+      }),
+    );
   }
 
   Future<void> _settle(
@@ -231,5 +249,6 @@ class DisplaySurfaceBand extends ChangeNotifier {
       notifyListeners();
     }
     _pump();
+    _onSettled();
   }
 }

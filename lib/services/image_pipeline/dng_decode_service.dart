@@ -41,13 +41,23 @@ Future<DecodedRgba> decodeDngFull(String path) async {
     path,
     format: kHalcyonDecodeOutputFormat,
   );
+  return _decodedFromPoolImage(image, appliedOrientation: 1);
+}
 
+/// Wraps a pool decode as [DecodedRgba] after the length check. A frame that
+/// fails the check goes back to the pool before the throw: nobody downstream
+/// receives it, so nobody else could release it.
+DecodedRgba _decodedFromPoolImage(
+  DngImage image, {
+  required int appliedOrientation,
+}) {
   final expectedLength = ceyxOutputFormatByteCount(
     kHalcyonDecodeOutputFormat,
     image.width,
     image.height,
   );
   if (image.rgbaData.length != expectedLength) {
+    image.releaseToPool();
     throw StateError(
       'ceyx returned rgbaData.length=${image.rgbaData.length} '
       'but ${image.width}x${image.height} '
@@ -64,6 +74,7 @@ Future<DecodedRgba> decodeDngFull(String path) async {
     nativeKeepAlive: image,
     // End-of-consumption pool return; `DngImage.releaseToPool` is idempotent.
     releaseNative: image.releaseToPool,
+    appliedOrientation: appliedOrientation,
   );
 }
 
@@ -101,28 +112,8 @@ Future<DecodedRgba> decodeDngFullOriented(
     exifOrientation: exifOrientation,
     format: kHalcyonDecodeOutputFormat,
   );
-
-  final expectedLength = ceyxOutputFormatByteCount(
-    kHalcyonDecodeOutputFormat,
-    image.width,
-    image.height,
-  );
-  if (image.rgbaData.length != expectedLength) {
-    throw StateError(
-      'ceyx returned rgbaData.length=${image.rgbaData.length} '
-      'but ${image.width}x${image.height} '
-      '${kHalcyonDecodeOutputFormat.name} needs $expectedLength',
-    );
-  }
-
-  return DecodedRgba(
-    rgba: image.rgbaData,
-    width: image.width,
-    height: image.height,
-    format: kHalcyonDecodeOutputFormat,
-    nativeAddress: image.nativeAddress,
-    nativeKeepAlive: image,
-    releaseNative: image.releaseToPool,
+  return _decodedFromPoolImage(
+    image,
     appliedOrientation: image.appliedOrientation,
   );
 }

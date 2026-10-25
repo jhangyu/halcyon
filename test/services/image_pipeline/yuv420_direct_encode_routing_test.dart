@@ -402,6 +402,8 @@ void main() {
           reason: 'degrade arm still needs RGBA');
       expect(debugUpconvertCount, 1, reason: 'not 2 -- no memo, no double convert');
       expect(reencodeFallbacks, 1);
+      // The controller's terminal release net owns this in production.
+      r.outcome.fullRes!.releaseNative?.call();
     });
   });
 }
