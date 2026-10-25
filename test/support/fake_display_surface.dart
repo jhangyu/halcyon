@@ -4,10 +4,24 @@ import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface;
 /// production display-surface route (ruling D9) without a native library.
 /// [decodeFile] completes at once and records the path it was given.
 class FakeDisplaySurface implements CeyxDisplaySurface {
+  FakeDisplaySurface() {
+    live.add(this);
+  }
+
   /// Every path any fake surface was asked to decode, in call order.
   static final List<String> decodedPaths = [];
 
+  /// Fakes created and not yet disposed; the shared test teardown
+  /// (test/flutter_test_config.dart) fails a test that ends with any.
+  static final Set<FakeDisplaySurface> live = {};
+
   bool disposed = false;
+
+  /// The last path this fake decoded, to name it in a leak report.
+  String? lastPath;
+
+  @override
+  String toString() => 'FakeDisplaySurface(last decode: $lastPath)';
 
   @override
   int get textureId => 0;
@@ -27,6 +41,7 @@ class FakeDisplaySurface implements CeyxDisplaySurface {
   @override
   Future<void> decodeFile(String filePath, {int exifOrientation = 1}) async {
     decodedPaths.add(filePath);
+    lastPath = filePath;
   }
 
   @override
@@ -38,6 +53,7 @@ class FakeDisplaySurface implements CeyxDisplaySurface {
   @override
   Future<void> dispose() async {
     disposed = true;
+    live.remove(this);
   }
 }
 

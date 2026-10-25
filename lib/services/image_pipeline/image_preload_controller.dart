@@ -216,6 +216,7 @@ class ImagePreloadController {
             item.bestFileToLoad!.path,
           ) ??
           kDefaultExifOrientation,
+      onSettled: _progress.markSettled,
     );
     // WP2 (2026-09-06): the lane is the ONE admission point for BOTH the slot
     // and the transient full-frame BYTES, so it is handed the very same
@@ -283,7 +284,8 @@ class ImagePreloadController {
 
   /// Whether no pipeline work is queued, running or armed to start: no
   /// pending navigation pass, no lane/encode/derive body, no tracked off-lane
-  /// future, no publish waiting for a frame and no full-size decode in flight.
+  /// future, no publish waiting for a frame, no full-size decode in flight and
+  /// no display-surface verdict sweep or decode running.
   /// A debounce timer that has not fired is NOT covered: whoever owns the
   /// clock decides when it fires.
   bool get isIdle =>
@@ -296,7 +298,8 @@ class ImagePreloadController {
       _encodeStage.runningCount == 0 &&
       _sidebar.isDeriveQueueIdle &&
       _pacer.queuedCount == 0 &&
-      !_tierTwo.hasPendingDecode;
+      !_tierTwo.hasPendingDecode &&
+      _surfaceBand.isIdle;
 
   /// Re-tunes retention at runtime (the user's memory-tier setting).
   ///

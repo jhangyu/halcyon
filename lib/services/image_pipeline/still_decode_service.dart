@@ -39,6 +39,8 @@ Future<DecodedRgba> stillImageToDecodedRgba({
 }) async {
   final expectedLength = width * height * 4;
   if (rgba.length != expectedLength) {
+    // Nobody downstream receives this frame, so return it here.
+    releaseNative?.call();
     throw StateError(
       'ceyx still decode length mismatch: rgba.length=${rgba.length} but '
       'width*height*4=$expectedLength (width=$width, height=$height)',
