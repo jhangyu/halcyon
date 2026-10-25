@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../../models/photo_item.dart';
 import '../image_pipeline/dart_image_loader.dart';
+import '../image_pipeline/decoded_rgba_image_provider.dart' show materialiseRgba;
 import '../image_pipeline/dng_decode_contract.dart';
 import '../image_pipeline/exif_orientation.dart';
 import '../image_pipeline/image_source_types.dart';
@@ -258,7 +259,10 @@ class PhotoExportService {
     if (result is NativeImageBytes) {
       encodedSource = result.bytes;
     } else if (result is NativeImageNeedsRawDecode && decoder != null) {
-      final decoded = await decoder(path);
+      // The decoder emits yuv420 on native platforms; materialiseRgba is the
+      // identity for RGBA8 and otherwise releases the planar source itself,
+      // returning a frame that owns the RGBA slot.
+      final decoded = await materialiseRgba(await decoder(path));
       if (decoded.rgba.length != decoded.width * decoded.height * 4) {
         return null;
       }

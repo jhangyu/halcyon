@@ -1,11 +1,14 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 
-import 'package:ceyx/ceyx.dart' show CeyxImageFormat;
+import 'package:ceyx/ceyx.dart'
+    show CeyxImageFormat, CeyxOutputFormat, ceyxOutputFormatByteCount;
 import 'package:exif/exif.dart' as pkg_exif;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../../support/temp_dirs.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
+import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/library/photo_export_service.dart';
 import 'package:image/image.dart' as img;
@@ -102,6 +105,40 @@ void main() {
         expect(decoded, isNotNull);
       },
     );
+
+    test('a yuv420 decoder frame is converted and exports a JPEG', () async {
+      addTearDown(debugResetUpconvertSeam);
+      const width = 4, height = 2;
+      debugUpconvertConverter = ({
+        required srcAddress,
+        required srcCapacity,
+        required dstAddress,
+        required dstCapacity,
+        required width,
+        required height,
+      }) {
+        ffi.Pointer<ffi.Uint8>.fromAddress(dstAddress)
+            .asTypedList(dstCapacity)
+            .fillRange(0, dstCapacity, 0xFF);
+      };
+      var sourceReleases = 0;
+      final yuv = DecodedRgba(
+        rgba: Uint8List(
+          ceyxOutputFormatByteCount(CeyxOutputFormat.yuv420, width, height),
+        ),
+        width: width,
+        height: height,
+        format: CeyxOutputFormat.yuv420,
+        releaseNative: () => sourceReleases++,
+      );
+      final bytes = await PhotoExportService.exportBytesFor(
+        '${sampleRootDir.path}/$kSampleNoPreviewDng',
+        decoder: (_) async => yuv,
+      );
+      expect(bytes, isNotNull);
+      expect(img.decodeJpg(bytes!), isNotNull);
+      expect(sourceReleases, 1);
+    });
 
   }, skip: samplePhotosSkipReason);
 
