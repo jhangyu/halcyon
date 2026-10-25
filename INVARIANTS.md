@@ -144,15 +144,20 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   (`dart_image_loader_test.dart:354`).
 - **裁決出處**: user ruling 2026-10-23 (export preview floor = export long edge), commit `9e0fca5`.
 
-## INV-10 Full-resolution viewer decodes into the native GPU display surface
+## INV-10 Full-resolution RAW decodes go into the native GPU display surface
 
-- **行為**: The full-resolution viewer shows the decode through the native GPU display surface of the ceyx plugin, on every
-  platform. `decodeImageFromPixels` stays only on thumbnail paths.
+- **行為**: In the full-resolution viewer, RAW decodes show through the native GPU display surface of the ceyx plugin, on
+  every platform. Non-RAW formats (TIFF/HEIC/AVIF/JPG/PNG/WebP) load in pure Dart and may use `decodeImageFromPixels` at
+  full resolution (`tier_two_scheduler.dart:969` -> `decoded_rgba_image_provider.dart`). Thumbnail paths also use
+  `decodeImageFromPixels`.
 - **適用平台**: all platforms with the ceyx native library.
-- **驗證方式**: grep `lib/` for `decodeImageFromPixels` finds hits only on thumbnail paths; flutter analyze = 0 issues.
+- **驗證方式**: grep `lib/` for `decodeImageFromPixels` finds code hits only in `raw_pixels_image.dart` (thumbnails) and
+  `decoded_rgba_image_provider.dart` (the non-RAW full-resolution path), never on a RAW decode path (the other hits are
+  comments); flutter analyze = 0 issues.
 - **對應測試名**: none — code review and grep.
-- **裁決出處**: user ruling 2026-10-23 (D9): Halcyon full-resolution viewer also moves to the native GPU display surface;
-  `decodeImageFromPixels` stays only for thumbnails in both repositories.
+- **裁決出處**: user ruling 2026-10-23 (D9): RAW full-resolution viewer decodes move to the native GPU display surface.
+  Amended by user ruling 2026-10-25 (option a): the invariant matches the code and README.md:803, so non-RAW formats stay
+  on the pure-Dart path with `decodeImageFromPixels` at full resolution.
 
 ## INV-11 Decode device option and effective parallelism are shown to the user
 
