@@ -106,6 +106,14 @@ void main() {
       },
     );
 
+  }, skip: samplePhotosSkipReason);
+
+  // M6 P3 review (task #6), P-14 ruling: exported JPEGs must carry the
+  // source file's EXIF metadata again, with Orientation forced to 1. The
+  // source is a small TIFF with known tags (a real sample costs ~1 s of
+  // full-size preview decode and carries no DateTimeOriginal on some bodies);
+  // its Orientation is 6 so the forcing to 1 is actually exercised.
+  group('exportBytesFor: yuv420 decoder frame', () {
     test('a yuv420 decoder frame is converted and exports a JPEG', () async {
       addTearDown(debugResetUpconvertSeam);
       const width = 4, height = 2;
@@ -131,8 +139,13 @@ void main() {
         format: CeyxOutputFormat.yuv420,
         releaseNative: () => sourceReleases++,
       );
+      // A TIFF routes to the decoder (NativeImageNeedsRawDecode) with no
+      // sample files needed, so this test always runs.
+      final tmp = makeTempDirSync('halcyon_yuv_export');
+      final tif = File('${tmp.path}${Platform.pathSeparator}s.tif')
+        ..writeAsBytesSync(img.encodeTiff(img.Image(width: 8, height: 4)));
       final bytes = await PhotoExportService.exportBytesFor(
-        '${sampleRootDir.path}/$kSampleNoPreviewDng',
+        tif.path,
         decoder: (_) async => yuv,
       );
       expect(bytes, isNotNull);
@@ -140,13 +153,8 @@ void main() {
       expect(sourceReleases, 1);
     });
 
-  }, skip: samplePhotosSkipReason);
+  });
 
-  // M6 P3 review (task #6), P-14 ruling: exported JPEGs must carry the
-  // source file's EXIF metadata again, with Orientation forced to 1. The
-  // source is a small TIFF with known tags (a real sample costs ~1 s of
-  // full-size preview decode and carries no DateTimeOriginal on some bodies);
-  // its Orientation is 6 so the forcing to 1 is actually exercised.
   group('exportBytesFor: source EXIF carry-over (P3 review P-14 ruling)', () {
     test(
       'export carries source Make/Model/DateTimeOriginal into the output '
