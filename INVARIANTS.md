@@ -207,3 +207,21 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **對應測試名**: none — build and grep.
 - **裁決出處**: user rulings 2026-10-25: "把android 最低版本調到api 28, 這樣應該挨可以支援GPU 硬體緩衝區顯示需要, 記入invairants.md",
   then "如果Flutter 在 API 29 以上才用 Vulkan 繪圖, 那就改成api 29".
+
+## INV-15 The full-resolution viewer renders RGBA8, not yuv420
+
+- **行為**: The full-resolution viewer renders RGBA8 into the native GPU display surface on every platform; only buffer
+  decodes use yuv420 (`kHalcyonDecodeOutputFormat = CeyxOutputFormat.yuv420`,
+  `lib/services/image_pipeline/dng_decode_service.dart:16`). Verified qualification (Flutter 3.44.6 SDK and engine
+  header docs): Dart image APIs accept no YUV (`dart:ui` `PixelFormat` = rgba8888, bgra8888, rgbaFloat32, rFloat32);
+  Windows texture API accepts only RGBA8888/BGRA8888; Linux accepts only GL_RGBA8 ("Flutter only accepts textures in
+  GL_RGBA8 format"); Android `pushImage` documents no pixel format; macOS `FlutterTexture` also accepts
+  `kCVPixelFormatType_420YpCbCr8BiPlanar*` (NV12). RGBA8 is the one format every platform accepts. Ceyx side:
+  `native/src/pipeline/decode_into_display_surface.cpp:80` and Ceyx `INVARIANTS.md` section "Rulings 2026-10-25 (viewer
+  pixel format)".
+- **適用平台**: all.
+- **驗證方式**: grep `kHalcyonDecodeOutputFormat` (yuv420, buffer decodes only); the viewer path is the display surface
+  (RGBA8) in the Ceyx plugin.
+- **對應測試名**: none — grep.
+- **裁決出處**: user statement 2026-10-25 (the full-resolution viewer outputs RGBA8, not yuv420, because Dart/Flutter only
+  supports RGB8) plus the doc evidence above.
