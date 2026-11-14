@@ -40,6 +40,7 @@ import '../views/layout/layout_theme.dart' show LayoutThemeId;
 import 'app_settings.dart';
 import '../services/library/photo_export_service.dart';
 import '../services/rename/rename_coordinator.dart';
+import '../services/rename/rename_progress.dart';
 
 /// The idle window after which a selection's EXIF read starts. Mirrors the
 /// tier-2 navigation debounce (`tierTwoNavigationDebounce`) so holding an
@@ -306,6 +307,11 @@ class AppState extends ChangeNotifier {
       _preloadController.dropBeyondBandTierTwoPixels();
 
   void cancelRename() => _renameCoordinator.cancelRename();
+
+  /// Progress of the running or last rename/undo batch; null until the first
+  /// batch starts. See [RenameProgress].
+  ValueListenable<RenameProgress?> get renameProgress =>
+      _renameCoordinator.progress;
 
   Directory? _currentDir;
   List<PhotoItem> _items = [];
@@ -1119,6 +1125,7 @@ class AppState extends ChangeNotifier {
   Future<Map<String, ExifMetadata?>> readMetadataFor(
     List<PhotoItem> items, {
     void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final paths = <String>[];
     final ids = <String>[];
@@ -1132,7 +1139,11 @@ class AppState extends ChangeNotifier {
     // Chunking (and its progress reporting) lives in ExifMetadataService.
     // This used to chunk by the same fixed size as well, so a 1200-photo
     // folder ran a 500-item loop inside a 500-item loop.
-    final all = await _exifReader(paths, onProgress: onProgress);
+    final all = await _exifReader(
+      paths,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
     final out = <String, ExifMetadata?>{};
     for (var i = 0; i < ids.length && i < all.length; i++) {
       out[ids[i]] = all[i];

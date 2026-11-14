@@ -4,8 +4,17 @@ import 'package:path/path.dart' as p;
 import '../../models/photo_item.dart';
 import '../library/photo_status_store.dart';
 import '../../models/rename_rule.dart';
+import 'rename_progress.dart';
 import 'rename_service.dart';
 import '../../models/status_message.dart';
+
+/// Reads a file's metadata. Injectable so tests can count stat calls.
+typedef FileStatProbe = Future<FileStat> Function(File file);
+
+Future<FileStat> _statFile(File file) => file.stat();
+
+/// Status line shown when a batch is cancelled before any file moved.
+const String kRenameCancelledMessage = '已取消重新命名';
 
 /// Owns the rename domain that used to live directly on `AppState`: renaming
 /// a folder's files from EXIF-derived names, the undo journal, and the
@@ -23,6 +32,7 @@ class RenameCoordinator {
     required Future<Map<String, ExifMetadata?>> Function(
       List<PhotoItem> items, {
       void Function(int done, int total)? onProgress,
+      bool Function()? isCancelled,
     })
     readMetadata,
     required void Function(StatusMessage message) showStatus,
@@ -31,6 +41,7 @@ class RenameCoordinator {
     required VoidCallback notify,
     required Future<void> Function() pauseFileReads,
     required VoidCallback resumeFileReads,
+    @visibleForTesting FileStatProbe statFile = _statFile,
   }) : _statusStore = statusStore,
        _itemsOf = itemsOf,
        _dirOf = dirOf,
@@ -40,7 +51,8 @@ class RenameCoordinator {
        _reloadFolder = reloadFolder,
        _notify = notify,
        _pauseFileReads = pauseFileReads,
-       _resumeFileReads = resumeFileReads;
+       _resumeFileReads = resumeFileReads,
+       _stat = statFile;
 
   final PhotoStatusStore _statusStore;
   final List<PhotoItem> Function() _itemsOf;
@@ -49,6 +61,7 @@ class RenameCoordinator {
   final Future<Map<String, ExifMetadata?>> Function(
     List<PhotoItem> items, {
     void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   })
   _readMetadata;
   final void Function(StatusMessage message) _showStatus;
@@ -66,10 +79,17 @@ class RenameCoordinator {
   /// again in `finally` so every exit path resumes.
   final VoidCallback _resumeFileReads;
 
+  final FileStatProbe _stat;
+
   bool _isRenaming = false;
   bool _renameCancelled = false;
 
   bool get isRenaming => _isRenaming;
+
+  /// Latest progress of the running (or last finished) rename/undo batch.
+  /// Null until the first batch starts; `completed` is never reset to null.
+  final ValueNotifier<RenameProgress?> _progress = ValueNotifier(null);
+  ValueListenable<RenameProgress?> get progress => _progress;
 
   void cancelRename() {
     _renameCancelled = true;
@@ -93,25 +113,58 @@ class RenameCoordinator {
     _renameCancelled = false;
     _notify();
 
+    // Built up as the batch goes; `finally` publishes it as `completed`.
+    var result = const RenameResult();
+    RenameOutcome? outcome;
     try {
-      await _pauseFileReads();
+      final readable = items.where((i) => i.bestFileToLoad != null).length;
+      _progress.value = RenameProgress(
+        phase: RenamePhase.readingMetadata,
+        total: readable,
+        cancellable: true,
+      );
       final metadata = await _readMetadata(
         items,
         onProgress: (done, total) {
+          _progress.value = RenameProgress(
+            phase: RenamePhase.readingMetadata,
+            done: done,
+            total: total,
+            cancellable: true,
+          );
           _showStatus(StatusMessage('讀取 EXIF *$done/$total*…'));
         },
+        isCancelled: () => _renameCancelled,
       );
+      if (_renameCancelled) {
+        result = const RenameResult(cancelled: true);
+        _showStatus(const StatusMessage(kRenameCancelledMessage));
+        return;
+      }
 
-      final fileModified = <String, DateTime>{};
+      _progress.value = const RenameProgress(
+        phase: RenamePhase.planning,
+        cancellable: true,
+      );
       final existingNames = <String>{};
       await for (final entity in dir.list()) {
         existingNames.add(p.basename(entity.path));
       }
-      for (final item in items) {
-        final file = item.bestFileToLoad;
-        if (file == null) continue;
-        fileModified[item.id] = (await file.stat()).modified;
-      }
+      // A capture date wins over the file time in `render`, so only photos
+      // without one need a stat.
+      final needStat = [
+        for (final item in items)
+          if (metadata[item.id]?.captureDate == null &&
+              item.bestFileToLoad != null)
+            item,
+      ];
+      final stats = await Future.wait([
+        for (final item in needStat) _stat(item.bestFileToLoad!),
+      ]);
+      final fileModified = <String, DateTime>{
+        for (var i = 0; i < needStat.length; i++)
+          needStat[i].id: stats[i].modified,
+      };
 
       final plans = planRenames(
         items: items,
@@ -121,15 +174,29 @@ class RenameCoordinator {
         existingNames: existingNames,
       );
 
+      if (_renameCancelled) {
+        result = const RenameResult(cancelled: true);
+        _showStatus(const StatusMessage(kRenameCancelledMessage));
+        return;
+      }
       if (plans.isEmpty) {
+        result = const RenameResult(nothingToRename: true);
         _showStatus(const StatusMessage('沒有檔案需要重新命名'));
         return;
       }
 
-      final outcome = await applyRenames(
+      // Only now: the read and planning phases above leave browsing live.
+      await _pauseFileReads();
+      _progress.value = RenameProgress(
+        phase: RenamePhase.renaming,
+        total: plans.length,
+        cancellable: true,
+      );
+      final applied = await applyRenames(
         plans,
         dir,
         onProgress: (done, total) {
+          _publishRenaming(plans[done - 1], done, total, cancellable: true);
           _showStatus(
             StatusMessage(
               '重新命名 *$done/$total*…',
@@ -140,6 +207,8 @@ class RenameCoordinator {
         },
         isCancelled: () => _renameCancelled,
       );
+      outcome = applied;
+      _progress.value = const RenameProgress(phase: RenamePhase.finishing);
 
       // The status file is keyed by item id (the basename), so without this
       // every star, trash mark and the last-viewed pointer would be orphaned.
@@ -152,8 +221,8 @@ class RenameCoordinator {
       // keys rather than betting on either (F1).
       await _statusStore.remapKeys(
         dir,
-        {...outcome.idMap, ...outcome.partialIdMap},
-        keepOriginal: outcome.partialIdMap.keys.toSet(),
+        {...applied.idMap, ...applied.partialIdMap},
+        keepOriginal: applied.partialIdMap.keys.toSet(),
       );
       await _statusStore.saveRenameRule(dir, isCustom ? rule.template : null);
 
@@ -164,30 +233,62 @@ class RenameCoordinator {
       await _reloadFolder(
         dir,
         targetSelectionId:
-            outcome.idMap[selectedId] ??
-            outcome.partialIdMap[selectedId] ??
+            applied.idMap[selectedId] ??
+            applied.partialIdMap[selectedId] ??
             selectedId,
       );
 
-      var message = '已重新命名 *${outcome.renamedCount}* 個項目';
-      if (outcome.cancelled) message += '（已取消）';
-      message += _failureSuffix(outcome.failures, 'Rename failure');
+      result = _resultOf(applied);
+      var message = '已重新命名 *${applied.renamedCount}* 個項目';
+      if (applied.cancelled) message += '（已取消）';
+      message += _failureSuffix(applied.failures, 'Rename failure');
       _showStatus(
         StatusMessage(
           message,
           actionLabel: '還原',
           onAction: undoRename,
-          isFailure: outcome.failures.isNotEmpty,
+          isFailure: applied.failures.isNotEmpty,
         ),
       );
     } catch (e) {
+      // Files that already moved stay counted: the error does not undo them.
+      result = _resultOf(outcome, error: '$e');
       _showStatus(StatusMessage('重新命名失敗：$e', isFailure: true));
     } finally {
       _resumeFileReads();
       _isRenaming = false;
+      _progress.value = RenameProgress(
+        phase: RenamePhase.completed,
+        result: result,
+      );
       _notify();
     }
   }
+
+  void _publishRenaming(
+    RenamePlan plan,
+    int done,
+    int total, {
+    required bool cancellable,
+  }) {
+    _progress.value = RenameProgress(
+      phase: RenamePhase.renaming,
+      done: done,
+      total: total,
+      currentName: p.basename(plan.moves.first.from),
+      newName: plan.newId,
+      cancellable: cancellable,
+    );
+  }
+
+  /// [outcome] is null when the batch failed before any file moved.
+  RenameResult _resultOf(RenameOutcome? outcome, {String? error}) =>
+      RenameResult(
+        renamedCount: outcome?.renamedCount ?? 0,
+        failures: outcome?.failures ?? const [],
+        cancelled: outcome?.cancelled ?? false,
+        error: error,
+      );
 
   /// Replays the folder's rename journal backwards. No-op when there is none.
   Future<void> undoRename() async {
@@ -200,18 +301,37 @@ class RenameCoordinator {
       return;
     }
 
+    _progress.value = const RenameProgress(phase: RenamePhase.renaming);
+    RenameOutcome? outcome;
+    String? error;
     try {
-      await _undoRename(dir);
+      outcome = await _undoRename(dir);
     } catch (e) {
+      error = '$e';
       _showStatus(StatusMessage('還原失敗：$e', isFailure: true));
     } finally {
       _resumeFileReads();
+      _progress.value = RenameProgress(
+        phase: RenamePhase.completed,
+        result: _resultOf(outcome, error: error),
+      );
     }
   }
 
-  Future<void> _undoRename(Directory dir) async {
+  Future<RenameOutcome> _undoRename(Directory dir) async {
     await _pauseFileReads();
-    final outcome = await undoLastRename(dir);
+    // Journal lines, not photo groups: undo replays one file move per line.
+    final outcome = await undoLastRename(
+      dir,
+      onProgress: (done, total) {
+        _progress.value = RenameProgress(
+          phase: RenamePhase.renaming,
+          done: done,
+          total: total,
+        );
+      },
+    );
+    _progress.value = const RenameProgress(phase: RenamePhase.finishing);
 
     // Sourced from the on-disk journal that `undoLastRename` just replayed,
     // NOT from anything this object remembered: undo's whole point is to be
@@ -240,6 +360,7 @@ class RenameCoordinator {
     _showStatus(
       StatusMessage(message, isFailure: outcome.failures.isNotEmpty),
     );
+    return outcome;
   }
 
   /// Empty when [failures] is empty. Otherwise names up to three failed
@@ -247,18 +368,19 @@ class RenameCoordinator {
   /// their old names -- and adds the first failure in full
   /// (`<file>: <OS message> (errno N)`), so the cause is on screen rather
   /// than only in a debug log, the gap that left the "second rename pass
-  /// fixes it" report without a root cause. Entries are `"<file>: <reason>"`
-  /// (rename_service.dart).
-  String _failureSuffix(List<String> failures, String logTag) {
+  /// fixes it" report without a root cause.
+  String _failureSuffix(
+    List<RenameFailure> failures,
+    String logTag,
+  ) {
     if (failures.isEmpty) return '';
     for (final failure in failures) {
-      debugPrint('$logTag: $failure');
+      debugPrint('$logTag: ${failure.name}: ${failure.reason}');
     }
-    final named = failures
-        .take(3)
-        .map((failure) => failure.split(': ').first)
-        .join('、');
+    final named = failures.take(3).map((failure) => failure.name).join('、');
     final more = failures.length > 3 ? ' …' : '';
-    return '，*${failures.length}* 個失敗：$named$more\n${failures.first}';
+    final first = failures.first;
+    return '，*${failures.length}* 個失敗：$named$more\n'
+        '${first.name}: ${first.reason}';
   }
 }

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:halcyon_flutter/models/photo_item.dart';
 import 'package:halcyon_flutter/models/status_message.dart';
 import 'package:halcyon_flutter/services/rename/rename_coordinator.dart';
+import 'package:halcyon_flutter/services/rename/rename_progress.dart';
 import 'package:halcyon_flutter/services/library/photo_status_store.dart';
 import 'package:halcyon_flutter/models/rename_rule.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,7 +50,7 @@ void main() {
         itemsOf: itemsOf,
         dirOf: () => tempDir,
         selectedIdOf: selectedIdOf,
-        readMetadata: (its, {onProgress}) async => {
+        readMetadata: (its, {onProgress, isCancelled}) async => {
           for (final item in its)
             item.id: ExifMetadata(captureDate: DateTime(2026, 4, 7, 9, 3, 5)),
         },
@@ -99,7 +100,7 @@ void main() {
         itemsOf: () => items,
         dirOf: () => tempDir,
         selectedIdOf: () => 'A',
-        readMetadata: (its, {onProgress}) async => {
+        readMetadata: (its, {onProgress, isCancelled}) async => {
           for (final item in its)
             item.id: ExifMetadata(captureDate: DateTime(2026, 4, 7, 9, 3, 5)),
         },
@@ -163,7 +164,7 @@ void main() {
         itemsOf: () => items,
         dirOf: () => tempDir,
         selectedIdOf: () => 'A',
-        readMetadata: (its, {onProgress}) async => {
+        readMetadata: (its, {onProgress, isCancelled}) async => {
           for (final item in its)
             item.id: ExifMetadata(captureDate: DateTime(2026, 4, 7, 9, 3, 5)),
         },
@@ -279,7 +280,7 @@ void main() {
         itemsOf: () => items,
         dirOf: () => tempDir,
         selectedIdOf: () => 'A',
-        readMetadata: (its, {onProgress}) async => {
+        readMetadata: (its, {onProgress, isCancelled}) async => {
           for (final item in its) item.id: ExifMetadata(captureDate: dates[item.id]!),
         },
         showStatus: (_) {},
@@ -363,6 +364,184 @@ void main() {
         File(p.join(tempDir.path, '2026-04-07-09-03-07.JPG')).existsSync(),
         isFalse,
       );
+    });
+
+    // -----------------------------------------------------------------
+    // Rename speed-up D1/D4: the file-read pause covers only the moves,
+    // stat runs only for photos with no capture date, and progress is
+    // pushed through `progress` phase by phase.
+    // -----------------------------------------------------------------
+
+    const rule = RenameRule(RenameRule.kDefaultTemplate);
+
+    Future<List<PhotoItem>> twoPhotos() async {
+      for (final name in ['A', 'B']) {
+        await File(p.join(tempDir.path, '$name.JPG')).writeAsBytes(<int>[1]);
+      }
+      return [
+        PhotoItem(id: 'A', files: [File(p.join(tempDir.path, 'A.JPG'))]),
+        PhotoItem(id: 'B', files: [File(p.join(tempDir.path, 'B.JPG'))]),
+      ];
+    }
+
+    final dates = {
+      'A': DateTime(2026, 4, 7, 9, 3, 5),
+      'B': DateTime(2026, 4, 7, 9, 3, 6),
+    };
+
+    ({RenameCoordinator coordinator, List<String> events, List<RenameProgress> seen})
+    instrumented(
+      List<PhotoItem> items, {
+      Map<String, DateTime?>? captureDates,
+      void Function(RenameCoordinator c, RenameProgress p)? onProgressSeen,
+    }) {
+      final events = <String>[];
+      final seen = <RenameProgress>[];
+      late final RenameCoordinator coordinator;
+      coordinator = RenameCoordinator(
+        statusStore: PhotoStatusStore(),
+        itemsOf: () => items,
+        dirOf: () => tempDir,
+        selectedIdOf: () => null,
+        readMetadata: (its, {onProgress, isCancelled}) async {
+          events.add('read');
+          for (var i = 0; i < its.length; i++) {
+            onProgress?.call(i + 1, its.length);
+          }
+          return {
+            for (final item in its)
+              item.id: ExifMetadata(
+                captureDate: (captureDates ?? dates)[item.id],
+              ),
+          };
+        },
+        showStatus: (_) {},
+        reloadFolder: (d, {targetSelectionId}) async {},
+        notify: () {},
+        pauseFileReads: () async {
+          events.add('pause');
+        },
+        resumeFileReads: () {},
+        statFile: (file) {
+          events.add('stat');
+          return file.stat();
+        },
+      );
+      coordinator.progress.addListener(() {
+        final value = coordinator.progress.value!;
+        seen.add(value);
+        if (value.phase == RenamePhase.renaming && value.done == 1) {
+          events.add('renamed');
+        }
+        onProgressSeen?.call(coordinator, value);
+      });
+      return (coordinator: coordinator, events: events, seen: seen);
+    }
+
+    List<RenamePhase> phasesOf(List<RenameProgress> seen) {
+      final phases = <RenamePhase>[];
+      for (final value in seen) {
+        if (phases.isEmpty || phases.last != value.phase) {
+          phases.add(value.phase);
+        }
+      }
+      return phases;
+    }
+
+    test('metadata is read before the file-read pause, and the pause comes '
+        'before the first rename', () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.renameByExif(rule, isCustom: false);
+      expect(run.events, ['read', 'pause', 'renamed']);
+    });
+
+    test('no stat call when every photo has a capture date', () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.renameByExif(rule, isCustom: false);
+      expect(run.events.where((e) => e == 'stat'), isEmpty);
+    });
+
+    test('only the photo with no capture date is stat-ed', () async {
+      final run = instrumented(
+        await twoPhotos(),
+        captureDates: {'A': dates['A'], 'B': null},
+      );
+      await run.coordinator.renameByExif(rule, isCustom: false);
+      expect(run.events.where((e) => e == 'stat').length, 1);
+    });
+
+    test('progress runs readingMetadata -> planning -> renaming -> finishing '
+        '-> completed with a matching result', () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.renameByExif(rule, isCustom: false);
+
+      expect(phasesOf(run.seen), [
+        RenamePhase.readingMetadata,
+        RenamePhase.planning,
+        RenamePhase.renaming,
+        RenamePhase.finishing,
+        RenamePhase.completed,
+      ]);
+      for (var i = 1; i < run.seen.length; i++) {
+        final prev = run.seen[i - 1];
+        final cur = run.seen[i];
+        if (prev.phase == cur.phase) {
+          expect(cur.done, greaterThanOrEqualTo(prev.done),
+              reason: 'done went backwards in ${cur.phase}');
+        }
+      }
+      final renaming =
+          run.seen.where((v) => v.phase == RenamePhase.renaming).last;
+      expect(renaming.done, 2);
+      expect(renaming.total, 2);
+      expect(renaming.newName, '2026-04-07-09-03-06');
+
+      final result = run.coordinator.progress.value!.result!;
+      expect(result.renamedCount, 2);
+      expect(result.failures, isEmpty);
+      expect(result.cancelled, isFalse);
+      expect(result.nothingToRename, isFalse);
+      expect(result.error, isNull);
+    });
+
+    for (final cancelPhase in [
+      RenamePhase.readingMetadata,
+      RenamePhase.planning,
+    ]) {
+      test('cancel during ${cancelPhase.name} touches no file', () async {
+        final run = instrumented(
+          await twoPhotos(),
+          onProgressSeen: (c, value) {
+            if (value.phase == cancelPhase) c.cancelRename();
+          },
+        );
+        await run.coordinator.renameByExif(rule, isCustom: false);
+
+        expect(run.events, isNot(contains('pause')));
+        expect(File(p.join(tempDir.path, 'A.JPG')).existsSync(), isTrue);
+        expect(File(p.join(tempDir.path, 'B.JPG')).existsSync(), isTrue);
+        final result = run.coordinator.progress.value!.result!;
+        expect(result.cancelled, isTrue);
+        expect(result.renamedCount, 0);
+      });
+    }
+
+    test('undo progress runs renaming -> finishing -> completed', () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.renameByExif(rule, isCustom: false);
+      run.seen.clear();
+
+      await run.coordinator.undoRename();
+
+      expect(phasesOf(run.seen), [
+        RenamePhase.renaming,
+        RenamePhase.finishing,
+        RenamePhase.completed,
+      ]);
+      final result = run.coordinator.progress.value!.result!;
+      expect(result.error, isNull);
+      expect(result.renamedCount, 2);
+      expect(File(p.join(tempDir.path, 'A.JPG')).existsSync(), isTrue);
     });
   });
 
