@@ -73,12 +73,12 @@ bool renameSummaryOffersUndo(RenameSummaryKind kind, {required bool undo}) =>
       ),
       RenameSummaryKind.partial => (
         label: 'Finished with errors',
-        title: 'Restored $renamed of $attempted photos',
-        body: '$failed photos could not be restored.',
+        title: 'Restored $renamed of $attempted files',
+        body: '$failed files could not be restored.',
       ),
       _ => (
         label: 'Finished',
-        title: 'Restored $renamed photos',
+        title: 'Restored $renamed files',
         body:
             'The names from the last batch are back. Marks moved with the '
             'files.',
@@ -197,7 +197,7 @@ class RenameSummaryPane extends StatelessWidget {
             const SizedBox(height: 14),
             Row(
               children: [
-                _stat(t, n, undo ? 'restored' : 'renamed', t.success),
+                _stat(t, n, undo ? 'files restored' : 'renamed', t.success),
                 const SizedBox(width: 8),
                 _stat(
                   t,

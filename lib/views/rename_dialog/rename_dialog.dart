@@ -400,6 +400,20 @@ class _RenameDialogState extends State<RenameDialog> {
     }
   }
 
+  /// File reads pause only once files move (renaming and finishing); while
+  /// EXIF is read and names are planned, browsing still works. Undo pauses
+  /// for its whole run.
+  String _runningSubtitle(RenameProgress? p) {
+    if (_undo) {
+      return 'Restoring original names · browsing is paused until this '
+          'finishes';
+    }
+    final paused =
+        p?.phase == RenamePhase.renaming || p?.phase == RenamePhase.finishing;
+    return 'Renaming ${formatRenameCount(_folderCount)} photos · '
+        '${paused ? 'browsing is paused until this finishes' : 'you can keep browsing until files start to move'}';
+  }
+
   Widget _header(HalcyonTokens t, int itemCount) {
     final String subtitle;
     final String pill;
@@ -410,10 +424,8 @@ class _RenameDialogState extends State<RenameDialog> {
             'Applies to all $itemCount photos in this folder · reversible via Undo';
         pill = 'Whole folder';
       case RenameRunView.running:
-        subtitle = _undo
-            ? 'Restoring original names · browsing is paused until this finishes'
-            : 'Renaming ${formatRenameCount(_folderCount)} photos · browsing is '
-                  'paused until this finishes';
+        // Filled per phase by the live subtitle below.
+        subtitle = '';
         pill = 'Running';
         pillColor = t.accent;
       case RenameRunView.summary:
@@ -443,10 +455,19 @@ class _RenameDialogState extends State<RenameDialog> {
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  style: TextStyle(fontSize: 11.5, color: t.textDim),
-                ),
+                if (_paneKey == RenameRunView.running)
+                  ValueListenableBuilder<RenameProgress?>(
+                    valueListenable: context.read<AppState>().renameProgress,
+                    builder: (context, p, _) => Text(
+                      _runningSubtitle(p),
+                      style: TextStyle(fontSize: 11.5, color: t.textDim),
+                    ),
+                  )
+                else
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 11.5, color: t.textDim),
+                  ),
               ],
             ),
           ),

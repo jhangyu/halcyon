@@ -75,7 +75,13 @@ class AppActionsMenu extends StatelessWidget {
       if (!context.mounted) return;
       showBatchDeleteFeedback(context, result);
     } else if (value == kRenameMenuValue) {
-      showDialog(context: context, builder: (ctx) => const RenameDialog());
+      // A running rename must not be dismissed by a barrier tap; the dialog's
+      // PopScope also blocks it, this matches the design.
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => const RenameDialog(),
+      );
     } else if (value == kSettingsMenuValue) {
       showDialog(context: context, builder: (ctx) => SettingsDialog());
     }

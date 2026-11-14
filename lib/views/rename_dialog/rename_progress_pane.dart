@@ -123,7 +123,7 @@ class RenameProgressPane extends StatelessWidget {
     final noun = step == 0
         ? 'photos read'
         : undo
-        ? 'photos restored'
+        ? 'files restored'
         : 'photos renamed';
     return Text.rich(
       TextSpan(
