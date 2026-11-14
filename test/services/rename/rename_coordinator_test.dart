@@ -553,6 +553,23 @@ void main() {
       expect(File(p.join(tempDir.path, 'A.JPG')).existsSync(), isTrue);
     });
 
+    test('a second undo or a rename started while an undo runs does not '
+        'start', () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.renameByExif(rule, isCustom: false);
+      run.events.clear();
+
+      final first = run.coordinator.undoRename();
+      final second = run.coordinator.undoRename();
+      final rename = run.coordinator.renameByExif(rule, isCustom: false);
+      await Future.wait([first, second, rename]);
+
+      // One pause = one batch ran. A rename would also add 'read'.
+      expect(run.events.where((e) => e == 'pause' || e == 'read'), ['pause'],
+          reason: 'only the first undo may run: ${run.events}');
+      expect(run.coordinator.progress.value!.result!.renamedCount, 2);
+    });
+
     test('undo with no journal still publishes a fresh completed result',
         () async {
       final run = instrumented(await twoPhotos());

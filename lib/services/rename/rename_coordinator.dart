@@ -314,24 +314,29 @@ class RenameCoordinator {
       return;
     }
 
-    final logExists = await File(p.join(dir.path, kRenameLogName)).exists();
-    if (!logExists) {
-      _showStatus(const StatusMessage(kNoUndoJournalMessage));
-      _complete(const RenameResult(error: kNoUndoJournalMessage));
-      return;
-    }
-
-    _progress.value = const RenameProgress(phase: RenamePhase.renaming);
+    // Set before the first await, so a second undo or a rename started
+    // meanwhile is refused instead of interleaving with this one.
+    _isRenaming = true;
+    _notify();
     RenameOutcome? outcome;
     String? error;
     try {
+      final logExists = await File(p.join(dir.path, kRenameLogName)).exists();
+      if (!logExists) {
+        _showStatus(const StatusMessage(kNoUndoJournalMessage));
+        error = kNoUndoJournalMessage;
+        return;
+      }
+      _progress.value = const RenameProgress(phase: RenamePhase.renaming);
       outcome = await _undoRename(dir);
     } catch (e) {
       error = '$e';
       _showStatus(StatusMessage('還原失敗：$e', isFailure: true));
     } finally {
       _resumeFileReads();
+      _isRenaming = false;
       _complete(_resultOf(outcome, error: error));
+      _notify();
     }
   }
 
