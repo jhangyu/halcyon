@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/rename/exif_metadata_service.dart';
 
@@ -22,4 +24,18 @@ void main() {
     expect(progressCalls, greaterThan(0));
     expect(progressCalls, lessThan(chunks));
   });
+
+  test(
+    'callbacks that capture an unsendable Timer do not reach the isolate',
+    () async {
+      final timer = Timer(const Duration(hours: 1), () {});
+      addTearDown(timer.cancel);
+      final result = await ExifMetadataService.readBatch(
+        ['/nonexistent/exif_timer.jpg'],
+        onProgress: (_, __) => timer.isActive,
+        isCancelled: () => !timer.isActive,
+      );
+      expect(result, [null]);
+    },
+  );
 }

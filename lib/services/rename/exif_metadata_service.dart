@@ -48,7 +48,7 @@ class ExifMetadataService {
         final start = (nextChunk++) * kExifChunkSize;
         final end = (start + kExifChunkSize).clamp(0, paths.length);
         final chunk = paths.sublist(start, end);
-        final parsed = await Isolate.run(() => _parseChunk(chunk));
+        final parsed = await _runChunk(chunk);
         results.setRange(start, end, parsed);
         done += chunk.length;
         onProgress?.call(done, paths.length);
@@ -62,6 +62,12 @@ class ExifMetadataService {
     await Future.wait(List.generate(workers, (_) => worker()));
     return results;
   }
+
+  /// Static so the isolate closure captures only [chunk]: a closure created
+  /// inside the worker would drag the caller's callbacks (and their Timers)
+  /// into the isolate message, which is unsendable.
+  static Future<List<ExifMetadata?>> _runChunk(List<String> chunk) =>
+      Isolate.run(() => _parseChunk(chunk));
 
   /// Runs inside an isolate: parsing a RAW header reads and scans megabytes.
   static Future<List<ExifMetadata?>> _parseChunk(List<String> chunk) async {
