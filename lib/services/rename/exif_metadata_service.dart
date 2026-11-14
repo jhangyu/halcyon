@@ -13,6 +13,7 @@ import '../../models/rename_rule.dart';
 typedef ExifBatchReader = Future<List<ExifMetadata?>> Function(
   List<String> paths, {
   void Function(int done, int total)? onProgress,
+  bool Function()? isCancelled,
 });
 
 /// Paths per chunk. Large enough that 10,000 photos cost 20 chunks, small
@@ -30,6 +31,7 @@ class ExifMetadataService {
   static Future<List<ExifMetadata?>> readBatch(
     List<String> paths, {
     void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final results = <ExifMetadata?>[];
     for (var start = 0; start < paths.length; start += kExifChunkSize) {
