@@ -13,6 +13,12 @@ typedef FileStatProbe = Future<FileStat> Function(File file);
 
 Future<FileStat> _statFile(File file) => file.stat();
 
+/// Result error when rename or undo is asked for with no folder open.
+const String kNoFolderOpenError = '沒有開啟的資料夾';
+
+/// Status line and result error when undo finds no rename journal.
+const String kNoUndoJournalMessage = '沒有可還原的重新命名紀錄';
+
 /// Status line shown when a batch is cancelled before any file moved.
 const String kRenameCancelledMessage = '已取消重新命名';
 
@@ -107,7 +113,17 @@ class RenameCoordinator {
   Future<void> renameByExif(RenameRule rule, {required bool isCustom}) async {
     final dir = _dirOf();
     final items = _itemsOf();
-    if (dir == null || items.isEmpty || _isRenaming) return;
+    // A batch already running owns the notifier; this call must not
+    // overwrite its progress.
+    if (_isRenaming) return;
+    if (dir == null) {
+      _complete(const RenameResult(error: kNoFolderOpenError));
+      return;
+    }
+    if (items.isEmpty) {
+      _complete(const RenameResult(nothingToRename: true));
+      return;
+    }
 
     _isRenaming = true;
     _renameCancelled = false;
@@ -257,12 +273,16 @@ class RenameCoordinator {
     } finally {
       _resumeFileReads();
       _isRenaming = false;
-      _progress.value = RenameProgress(
-        phase: RenamePhase.completed,
-        result: result,
-      );
+      _complete(result);
       _notify();
     }
+  }
+
+  void _complete(RenameResult result) {
+    _progress.value = RenameProgress(
+      phase: RenamePhase.completed,
+      result: result,
+    );
   }
 
   void _publishRenaming(
@@ -293,11 +313,16 @@ class RenameCoordinator {
   /// Replays the folder's rename journal backwards. No-op when there is none.
   Future<void> undoRename() async {
     final dir = _dirOf();
-    if (dir == null || _isRenaming) return;
+    if (_isRenaming) return;
+    if (dir == null) {
+      _complete(const RenameResult(error: kNoFolderOpenError));
+      return;
+    }
 
     final logExists = await File(p.join(dir.path, kRenameLogName)).exists();
     if (!logExists) {
-      _showStatus(const StatusMessage('沒有可還原的重新命名紀錄'));
+      _showStatus(const StatusMessage(kNoUndoJournalMessage));
+      _complete(const RenameResult(error: kNoUndoJournalMessage));
       return;
     }
 
@@ -311,10 +336,7 @@ class RenameCoordinator {
       _showStatus(StatusMessage('還原失敗：$e', isFailure: true));
     } finally {
       _resumeFileReads();
-      _progress.value = RenameProgress(
-        phase: RenamePhase.completed,
-        result: _resultOf(outcome, error: error),
-      );
+      _complete(_resultOf(outcome, error: error));
     }
   }
 

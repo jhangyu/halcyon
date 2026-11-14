@@ -543,6 +543,15 @@ void main() {
       expect(result.renamedCount, 2);
       expect(File(p.join(tempDir.path, 'A.JPG')).existsSync(), isTrue);
     });
+
+    test('undo with no journal still publishes a fresh completed result',
+        () async {
+      final run = instrumented(await twoPhotos());
+      await run.coordinator.undoRename();
+      final value = run.coordinator.progress.value!;
+      expect(value.phase, RenamePhase.completed);
+      expect(value.result!.error, kNoUndoJournalMessage);
+    });
   });
 
 }
