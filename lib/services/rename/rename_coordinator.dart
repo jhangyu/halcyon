@@ -208,11 +208,22 @@ class RenameCoordinator {
         total: plans.length,
         cancellable: true,
       );
+      var failedSoFar = 0;
       final applied = await applyRenames(
         plans,
         dir,
+        onFailure: (_) => failedSoFar++,
         onProgress: (done, total) {
-          _publishRenaming(plans[done - 1], done, total, cancellable: true);
+          final plan = plans[done - 1];
+          _progress.value = RenameProgress(
+            phase: RenamePhase.renaming,
+            done: done,
+            total: total,
+            currentName: p.basename(plan.moves.first.from),
+            newName: plan.newId,
+            failedSoFar: failedSoFar,
+            cancellable: true,
+          );
           _showStatus(
             StatusMessage(
               '重新命名 *$done/$total*…',
@@ -285,22 +296,6 @@ class RenameCoordinator {
     );
   }
 
-  void _publishRenaming(
-    RenamePlan plan,
-    int done,
-    int total, {
-    required bool cancellable,
-  }) {
-    _progress.value = RenameProgress(
-      phase: RenamePhase.renaming,
-      done: done,
-      total: total,
-      currentName: p.basename(plan.moves.first.from),
-      newName: plan.newId,
-      cancellable: cancellable,
-    );
-  }
-
   /// [outcome] is null when the batch failed before any file moved.
   RenameResult _resultOf(RenameOutcome? outcome, {String? error}) =>
       RenameResult(
@@ -343,13 +338,16 @@ class RenameCoordinator {
   Future<RenameOutcome> _undoRename(Directory dir) async {
     await _pauseFileReads();
     // Journal lines, not photo groups: undo replays one file move per line.
+    var failedSoFar = 0;
     final outcome = await undoLastRename(
       dir,
+      onFailure: (_) => failedSoFar++,
       onProgress: (done, total) {
         _progress.value = RenameProgress(
           phase: RenamePhase.renaming,
           done: done,
           total: total,
+          failedSoFar: failedSoFar,
         );
       },
     );

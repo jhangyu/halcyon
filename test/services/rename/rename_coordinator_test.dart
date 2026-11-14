@@ -121,10 +121,19 @@ void main() {
         pauseFileReads: () async {},
         resumeFileReads: () {},
       );
+      var lastRenamingFailed = 0;
+      coordinator.progress.addListener(() {
+        final failedSoFar = coordinator.progress.value!.failedSoFar;
+        if (coordinator.progress.value!.phase == RenamePhase.renaming) {
+          lastRenamingFailed = failedSoFar;
+        }
+      });
       await coordinator.renameByExif(
         const RenameRule(RenameRule.kDefaultTemplate),
         isCustom: false,
       );
+      // B's failure is counted live, before the batch completes.
+      expect(lastRenamingFailed, 1);
 
       final map = await readStatusJson();
       // B is still called B on disk; its trash mark must still be keyed 'B'.
