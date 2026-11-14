@@ -10,64 +10,81 @@ import '../../models/rename_rule.dart';
 /// `DngFullDecoder` typedef pattern so `AppState` can be tested without a
 /// platform channel. Returned list is index-aligned with the input; an entry
 /// is null when nothing could be read.
-typedef ExifBatchReader = Future<List<ExifMetadata?>> Function(
-  List<String> paths, {
-  void Function(int done, int total)? onProgress,
-  bool Function()? isCancelled,
-});
+typedef ExifBatchReader =
+    Future<List<ExifMetadata?>> Function(
+      List<String> paths, {
+      void Function(int done, int total)? onProgress,
+      bool Function()? isCancelled,
+    });
 
-/// Paths per chunk. Large enough that 10,000 photos cost 20 chunks, small
-/// enough that progress updates stay smooth.
-const int kExifChunkSize = 500;
+/// Paths per chunk: one `Isolate.run` parses one chunk sequentially, so the
+/// spawn cost is paid once per 32 files and progress stays smooth.
+const int kExifChunkSize = 32;
+
+/// Upper bound on concurrent EXIF worker isolates (the lower bound is 2).
+const int kExifReadWorkerCap = 8;
+const int _kExifReadWorkerFloor = 2;
 
 class ExifMetadataService {
-  /// Reads metadata for [paths], chunked, order preserved.
+  /// Reads metadata for [paths], order preserved (index-aligned result).
   ///
-  /// M6 F-14: the native channel is deleted; the package/isolate path —
-  /// formerly the fallback and always the reference implementation — is the
-  /// only path everywhere (matrix F-14, parity gold standard per
-  /// m6-spec-contract §3). Chunking is retained so a huge folder still
-  /// yields incremental progress rather than one giant `Future.wait`.
+  /// Workers pull chunk indices (same pattern as `PhotoExportService`); each
+  /// chunk is one isolate that parses its files sequentially. A file that
+  /// cannot be parsed yields null for that file only; an isolate that itself
+  /// fails propagates. Workers stop taking chunks once [isCancelled] returns
+  /// true, leaving the untaken entries null (no exception on cancel).
   static Future<List<ExifMetadata?>> readBatch(
     List<String> paths, {
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
-    final results = <ExifMetadata?>[];
-    for (var start = 0; start < paths.length; start += kExifChunkSize) {
-      final end = (start + kExifChunkSize).clamp(0, paths.length);
-      final chunk = paths.sublist(start, end);
-      results.addAll(await _readChunk(chunk));
-      onProgress?.call(end, paths.length);
+    final results = List<ExifMetadata?>.filled(paths.length, null);
+    final chunkCount = (paths.length / kExifChunkSize).ceil();
+    var nextChunk = 0;
+    var done = 0;
+
+    Future<void> worker() async {
+      while (isCancelled?.call() != true && nextChunk < chunkCount) {
+        final start = (nextChunk++) * kExifChunkSize;
+        final end = (start + kExifChunkSize).clamp(0, paths.length);
+        final chunk = paths.sublist(start, end);
+        final parsed = await Isolate.run(() => _parseChunk(chunk));
+        results.setRange(start, end, parsed);
+        done += chunk.length;
+        onProgress?.call(done, paths.length);
+      }
     }
+
+    final workers = Platform.numberOfProcessors.clamp(
+      _kExifReadWorkerFloor,
+      kExifReadWorkerCap,
+    );
+    await Future.wait(List.generate(workers, (_) => worker()));
     return results;
   }
 
-  static Future<List<ExifMetadata?>> _readChunk(List<String> chunk) {
-    return Future.wait(chunk.map(readWithPackage));
-  }
-
-  /// The only EXIF read path, on every platform (M6 F-14). Runs off the UI
-  /// isolate because parsing a RAW header reads and scans megabytes.
-  static Future<ExifMetadata?> readWithPackage(String path) async {
-    try {
-      return await Isolate.run(() => _parseWithPackage(path));
-    } catch (e) {
-      // Only print in debug builds when the file actually exists on disk —
-      // tests with fake paths (e.g. /nonexistent/...) would otherwise spam
-      // the log with hundreds of lines per gate run.
-      assert(() {
-        if (File(path).existsSync()) {
-          debugPrint('EXIF package read failed for $path: $e');
-        }
-        return true;
-      }());
-      return null;
+  /// Runs inside an isolate: parsing a RAW header reads and scans megabytes.
+  static Future<List<ExifMetadata?>> _parseChunk(List<String> chunk) async {
+    final out = <ExifMetadata?>[];
+    for (final path in chunk) {
+      try {
+        out.add(await _parseWithPackage(path));
+      } catch (e) {
+        // A bad file maps to null (rename falls back to file mtime).
+        assert(() {
+          if (File(path).existsSync()) {
+            debugPrint('EXIF package read failed for $path: $e');
+          }
+          return true;
+        }());
+        out.add(null);
+      }
     }
+    return out;
   }
 
   static Future<ExifMetadata?> _parseWithPackage(String path) async {
-    final tags = await pkg.readExifFromFile(File(path));
+    final tags = await pkg.readExifFromFile(File(path), details: false);
     if (tags.isEmpty) return null;
     String? tag(String key) => tags[key]?.printable.trim();
     return ExifMetadata(
