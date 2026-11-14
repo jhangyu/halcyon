@@ -34,7 +34,7 @@ void main() {
     );
   }
 
-  test('TC-031 sibling RAW + JPG + sidecar all get the same new base', () {
+  test('TC-031 sibling RAW + JPG get the same new base', () {
     final plans = plan(
       [item('DSC_0431', ['DSC_0431.NEF', 'DSC_0431.JPG'])],
       metadata: {'DSC_0431': at(DateTime(2026, 4, 7, 9, 3, 5))},
@@ -42,11 +42,10 @@ void main() {
     );
 
     expect(plans.single.newId, '2026-04-07-09-03-05');
-    // Each file is followed by its own sidecar, so the NEF's `._` companion
-    // sits between the NEF and the JPG.
+    // Photo files only: the NEF's `._` companion is moved at apply time by
+    // `moveSidecarAfterPhoto`, after the whole group landed.
     expect(plans.single.moves.map((m) => p.basename(m.to)), [
       '2026-04-07-09-03-05.NEF',
-      '._2026-04-07-09-03-05.NEF',
       '2026-04-07-09-03-05.JPG',
     ]);
     expect(plans.single.moves.first.from, p.join(dir, 'DSC_0431.NEF'));
@@ -247,6 +246,62 @@ void main() {
       expect(outcome.partialIdMap, {'A': 'new-A'});
       expect(File(p.join(tempDir.path, 'new-A.NEF')).existsSync(), isTrue);
       expect(File(p.join(tempDir.path, 'A.JPG')).existsSync(), isTrue);
+    });
+
+    // Reproduces the user's "the displayed photo always fails" report on a
+    // macOS exFAT volume: the kernel moves `._X.JPG` together with `X.JPG`,
+    // so the planner's own move of that sidecar found no source (errno 2),
+    // the plan was booked as failed and the NEF after it never moved.
+    // Evidence: docs/logs/2026-11-14/exif-rename/findings-logic.md.
+    test('a sidecar the OS already moved with its photo does not fail the '
+        'group', () async {
+      await touch('DSC_0003.JPG');
+      await touch('DSC_0003.NEF');
+      await touch('._DSC_0003.JPG');
+
+      // Mimics the macOS exFAT kernel: a photo rename carries its `._` file.
+      Future<void> kernelCarry(String from, String to) async {
+        await File(from).rename(to);
+        final sidecar = File(p.join(p.dirname(from), '._${p.basename(from)}'));
+        if (sidecar.existsSync()) {
+          await sidecar.rename(p.join(p.dirname(to), '._${p.basename(to)}'));
+        }
+      }
+
+      final plans = planRenames(
+        items: [
+          PhotoItem(
+            id: 'DSC_0003',
+            files: [
+              File(p.join(tempDir.path, 'DSC_0003.JPG')),
+              File(p.join(tempDir.path, 'DSC_0003.NEF')),
+            ],
+          ),
+        ],
+        metadata: {'DSC_0003': at(DateTime(2026, 4, 7, 9, 3, 2))},
+        fileModified: {'DSC_0003': mtime},
+        rule: const RenameRule(RenameRule.kDefaultTemplate),
+        existingNames: {
+          for (final e in tempDir.listSync()) p.basename(e.path),
+        },
+      );
+      final outcome = await applyRenames(
+        plans,
+        tempDir,
+        renameFile: kernelCarry,
+      );
+
+      const newId = '2026-04-07-09-03-02';
+      expect(outcome.failures, isEmpty);
+      expect(outcome.idMap, {'DSC_0003': newId});
+      expect(outcome.partialIdMap, isEmpty);
+      final names = tempDir.listSync().map((e) => p.basename(e.path)).toSet();
+      expect(names, containsAll(['$newId.JPG', '$newId.NEF', '._$newId.JPG']));
+      expect(names, isNot(contains('._DSC_0003.JPG')));
+      expect(names, isNot(contains('DSC_0003.NEF')));
+      final journal =
+          File(p.join(tempDir.path, kRenameLogName)).readAsLinesSync();
+      expect(journal, hasLength(2));
     });
 
     // -------------------------------------------------------------------

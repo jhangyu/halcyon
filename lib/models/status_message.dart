@@ -10,6 +10,7 @@ class StatusMessage {
     this.revealPath,
     this.actionLabel,
     this.onAction,
+    this.isFailure = false,
   });
 
   final String text;
@@ -18,6 +19,11 @@ class StatusMessage {
   /// Optional trailing button (e.g. "還原" after a rename batch).
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// A failure report: `StatusLine` keeps it on screen for
+  /// `StatusLine.failureVisibleDuration` instead of the normal duration, so
+  /// the reason can actually be read.
+  final bool isFailure;
 }
 
 /// A single [showStatus] emission, tagged with a monotonically increasing

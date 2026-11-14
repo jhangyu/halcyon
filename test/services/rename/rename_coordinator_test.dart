@@ -56,6 +56,8 @@ void main() {
         showStatus: messages.add,
         reloadFolder: (d, {targetSelectionId}) async {},
         notify: () {},
+        pauseFileReads: () async {},
+        resumeFileReads: () {},
       );
       return (coordinator: coordinator, messages: messages);
     }
@@ -115,6 +117,8 @@ void main() {
         },
         reloadFolder: (d, {targetSelectionId}) async {},
         notify: () {},
+        pauseFileReads: () async {},
+        resumeFileReads: () {},
       );
       await coordinator.renameByExif(
         const RenameRule(RenameRule.kDefaultTemplate),
@@ -169,6 +173,8 @@ void main() {
         },
         reloadFolder: (d, {targetSelectionId}) async {},
         notify: () {},
+        pauseFileReads: () async {},
+        resumeFileReads: () {},
       );
 
       await coordinator.renameByExif(
@@ -279,6 +285,8 @@ void main() {
         showStatus: (_) {},
         reloadFolder: (d, {targetSelectionId}) async {},
         notify: () {},
+        pauseFileReads: () async {},
+        resumeFileReads: () {},
       );
       await firstCoordinator.renameByExif(
         const RenameRule(RenameRule.kDefaultTemplate),

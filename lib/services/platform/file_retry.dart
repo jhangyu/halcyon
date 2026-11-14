@@ -48,10 +48,11 @@ const List<int> kRetryDelaysMs = <int>[20, 40, 80, 160];
 /// fraction of a second after it is touched, so a photographer pressing
 /// "move starred" on a folder mid-scan gets failed items today with no retry.
 /// POSIX has no equivalent: unlink and rename succeed regardless of open
-/// handles. Halcyon itself is not the locker — `dartImageLoad` uses
-/// `readAsBytes` and the EXIF read is isolate-scoped and fully awaited before
-/// any rename — so this guards against an EXTERNAL holder we cannot coordinate
-/// with. Waiting is the only available remedy.
+/// handles. Halcyon's own reads (image decode, probes, caption EXIF) DO hold
+/// such handles while they run, so a rename or undo batch first stops and
+/// drains them (`AppState._pauseFileReads` -> `ImagePreloadController.quiesce`).
+/// What remains is an EXTERNAL holder we cannot coordinate with, and waiting
+/// is the only available remedy.
 ///
 /// ## Contract (do not weaken)
 ///

@@ -195,6 +195,8 @@ class AppState extends ChangeNotifier {
       showStatus: showStatus,
       reloadFolder: loadFolder,
       notify: notifyListeners,
+      pauseFileReads: _pauseFileReads,
+      resumeFileReads: _resumeFileReads,
     );
     // Derived once, from the policy main.dart already probed for. No second
     // RAM probe, and an injected controller cannot drift from it.
@@ -309,6 +311,16 @@ class AppState extends ChangeNotifier {
   List<PhotoItem> _items = [];
   String? _selectedItemID;
   Timer? _viewDebounceTimer;
+
+  /// Navigation quiet time before the last-viewed photo is persisted.
+  static const Duration _kLastViewedSaveDelay = Duration(seconds: 5);
+
+  // Rename/undo batch guard: while true, nothing in this app starts a new read
+  // of a photo file (navigation, thumbnail ranges, caption EXIF), so the batch
+  // never races Halcyon's own open handles. See [_pauseFileReads].
+  bool _fileReadsPaused = false;
+  (int, int)? _lastThumbRange;
+  Future<void>? _selectionExifRead;
 
   // Per-selection EXIF (T13): EXIF for the currently selected photo, read
   // through the SAME [_exifReader] the rename dialog uses. Deliberately NOT a
@@ -746,6 +758,7 @@ class AppState extends ChangeNotifier {
   }
 
   void selectItem(String id) {
+    if (_fileReadsPaused) return;
     if (_selectedItemID != id) {
       noteInputActivity();
       final tEnter = PerfLog.us; // PERF-INSTRUMENTATION
@@ -770,7 +783,7 @@ class AppState extends ChangeNotifier {
       _scheduleExifRead();
 
       _viewDebounceTimer?.cancel();
-      _viewDebounceTimer = Timer(const Duration(seconds: 5), _saveLastViewedId);
+      _viewDebounceTimer = Timer(_kLastViewedSaveDelay, _saveLastViewedId);
 
       // PERF-INSTRUMENTATION
       PerfLog.log('selectItem.notify|$id|sinceEnter=${PerfLog.us - tEnter}');
@@ -981,7 +994,7 @@ class AppState extends ChangeNotifier {
   // retention_policy.dart.
   Future<void> _preloadImages() async {
     final selectedId = _selectedItemID;
-    if (selectedId == null) return;
+    if (selectedId == null || _fileReadsPaused) return;
 
     // No `notifyLoaded`: since P1 a landing wakes exactly the item that
     // landed, through `payloadStateFor(id)` -> the viewer's
@@ -1000,6 +1013,8 @@ class AppState extends ChangeNotifier {
   // [startIdx]..[endIdx] is the sidebar's VISIBLE row range; the controller
   // adds its own prefetch margin around it (see thumbnailPrefetchMargin).
   Future<void> preloadThumbnails(int startIdx, int endIdx) async {
+    _lastThumbRange = (startIdx, endIdx);
+    if (_fileReadsPaused) return;
     // No `notifyLoaded`: since Phase 5 commit B a landed tile wakes its own
     // row's listener (see `SidebarThumbnailController._onTileLanded`), so
     // there is nothing strip-wide left to notify.
@@ -1132,6 +1147,43 @@ class AppState extends ChangeNotifier {
   /// Thin forwarder — see [RenameCoordinator].
   Future<void> undoRename() => _renameCoordinator.undoRename();
 
+  /// Stops every read of photo files this app would start, then waits until
+  /// the ones already running have finished. Called by [RenameCoordinator]
+  /// before a rename or undo batch: on Windows an open read makes the rename
+  /// of that file fail (sharing violation), and the displayed photo is the
+  /// one most likely to be mid-read. Same code on every platform.
+  ///
+  /// Waits on state (the caption read's future, the pipeline's idle signal),
+  /// never on a clock; [ImagePreloadController.quiesce] throws after its
+  /// fail-fast cap. [_resumeFileReads] undoes this on every exit path.
+  Future<void> _pauseFileReads() async {
+    _fileReadsPaused = true;
+    _exifDebounceTimer?.cancel();
+    _exifDebounceTimer = null;
+    // The 5 s last-viewed save writes the status file the batch remaps; the
+    // reload after the batch re-selects and re-arms it.
+    _viewDebounceTimer?.cancel();
+    _viewDebounceTimer = null;
+    // Errors are caught inside [_readSelectionExif].
+    await _selectionExifRead;
+    await _preloadController.quiesce();
+  }
+
+  /// Lifts [_pauseFileReads] and replays the work it suppressed. Idempotent:
+  /// the coordinator calls it before its reload and again in `finally`.
+  void _resumeFileReads() {
+    if (!_fileReadsPaused) return;
+    _fileReadsPaused = false;
+    _preloadImages();
+    _scheduleExifRead();
+    if (_selectedItemID != null) {
+      _viewDebounceTimer?.cancel();
+      _viewDebounceTimer = Timer(_kLastViewedSaveDelay, _saveLastViewedId);
+    }
+    final range = _lastThumbRange;
+    if (range != null) preloadThumbnails(range.$1, range.$2);
+  }
+
   /// Arms the 250ms quiet debounce for the current selection's EXIF read.
   ///
   /// Every selection change cancels and re-arms the timer, so only the photo
@@ -1155,7 +1207,7 @@ class AppState extends ChangeNotifier {
     final generation = _exifGeneration;
     _exifDebounceTimer?.cancel();
     _exifDebounceTimer = Timer(_exifDebounce, () {
-      _readSelectionExif(id, generation);
+      _selectionExifRead = _readSelectionExif(id, generation);
     });
   }
 

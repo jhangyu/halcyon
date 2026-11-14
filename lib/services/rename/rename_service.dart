@@ -17,8 +17,13 @@ class RenameMove {
   final String to;
 }
 
-/// Every move needed to rename one [PhotoItem] group, plus the id change so
-/// the caller can remap persisted per-photo state.
+/// Every photo-file move needed to rename one [PhotoItem] group, plus the id
+/// change so the caller can remap persisted per-photo state.
+///
+/// AppleDouble `._` sidecars are NOT planned here: whether one still needs
+/// moving is only known after its photo moved (a macOS non-native-xattr
+/// volume carries it along), so [applyRenames] decides that at apply time
+/// through [moveSidecarAfterPhoto].
 class RenamePlan {
   const RenamePlan({
     required this.oldId,
@@ -116,14 +121,6 @@ List<RenamePlan> planRenames({
           to: p.join(file.parent.path, '$candidate$ext'),
         ),
       );
-      if (existingNames.contains('._$name')) {
-        moves.add(
-          RenameMove(
-            from: sidecarPathFor(file.path),
-            to: sidecarPathFor(p.join(file.parent.path, '$candidate$ext')),
-          ),
-        );
-      }
     }
 
     plans.add(
@@ -146,6 +143,17 @@ String _baseOf(String filename) {
 /// single JSON array: rewriting a growing array once per plan would be
 /// O(n^2) at 10,000 photos, an append is O(n) and survives a crash mid-batch.
 const String kRenameLogName = '.halcyon_rename_log.jsonl';
+
+/// `"<osError.message> (errno N)"` for a filesystem error, without the two
+/// absolute paths Dart's `toString` repeats; anything else verbatim. This is
+/// the text the user sees after `<filename>: `, so it must name the cause.
+String _reason(Object e) {
+  if (e is FileSystemException) {
+    final os = e.osError;
+    return os == null ? e.message : '${os.message} (errno ${os.errorCode})';
+  }
+  return '$e';
+}
 
 /// Result of a rename batch. [failures] entries are `"<filename>: <error>"`,
 /// mirroring `RecycleOutcome` — a silently failed rename looks identical to a
@@ -356,7 +364,12 @@ Future<String?> _canonicalPath(String path) async {
   }
 }
 
-/// Executes [plans] serially. Rename is a same-volume metadata operation, so
+/// Executes [plans] serially. Within a plan every photo file moves first;
+/// only then are the photos' `._` sidecars handled, best-effort, through
+/// [moveSidecarAfterPhoto]. A sidecar can therefore never split a RAW+JPG
+/// pair, and a sidecar failure is reported without un-booking its plan.
+///
+/// Rename is a same-volume metadata operation, so
 /// parallelism buys nothing here and would turn the planner's collision
 /// avoidance into a race.
 ///
@@ -379,8 +392,16 @@ Future<RenameOutcome> applyRenames(
   var renamed = 0;
   var cancelled = false;
 
+  Future<void> rename(String from, String to) => _renameWithRetry(
+    from,
+    to,
+    renameFile: renameFile,
+    canonicalPath: canonicalPath,
+  );
+
   try {
-    for (final plan in plans) {
+    for (var i = 0; i < plans.length; i++) {
+      final plan = plans[i];
       if (isCancelled?.call() ?? false) {
         cancelled = true;
         break;
@@ -389,14 +410,13 @@ Future<RenameOutcome> applyRenames(
       // is reported as PARTIAL rather than as "nothing happened" -- the item
       // now exists under both ids and its marks belong to both.
       var landed = 0;
+      // The move being attempted, so a failure names the file that actually
+      // failed rather than the group's first file.
+      var current = plan.moves.first;
       try {
         for (final move in plan.moves) {
-          await _renameWithRetry(
-            move.from,
-            move.to,
-            renameFile: renameFile,
-            canonicalPath: canonicalPath,
-          );
+          current = move;
+          await rename(move.from, move.to);
           landed++;
           sink.writeln(json.encode({'from': move.from, 'to': move.to}));
         }
@@ -406,14 +426,38 @@ Future<RenameOutcome> applyRenames(
         renamed++;
         idMap[plan.oldId] = plan.newId;
       } catch (e) {
-        failures.add('${p.basename(plan.moves.first.from)}: $e');
+        failures.add('${p.basename(current.from)}: ${_reason(e)}');
         if (landed > 0) partialIdMap[plan.oldId] = plan.newId;
         // Flush here too: the moves that DID land are already on disk, so
         // their journal lines must be durable even though the plan failed,
         // or undo cannot put them back.
         await sink.flush();
+        onProgress?.call(i + 1, plans.length);
+        continue;
       }
-      onProgress?.call(renamed + failures.length, plans.length);
+      // Sidecars only after the whole group landed. A sidecar holds Finder
+      // metadata, never photo data: its failure is reported, but the photos
+      // stay renamed and remapped. Journalled only when WE moved it -- one
+      // the OS carried with its photo is carried back by the same OS when
+      // undo moves the photo.
+      for (final move in plan.moves) {
+        try {
+          if (await moveSidecarAfterPhoto(move.from, move.to, rename)) {
+            sink.writeln(
+              json.encode({
+                'from': sidecarPathFor(move.from),
+                'to': sidecarPathFor(move.to),
+              }),
+            );
+          }
+        } catch (e) {
+          failures.add('${p.basename(sidecarPathFor(move.from))}: ${_reason(e)}');
+        }
+      }
+      await sink.flush();
+      // By plan index: a sidecar failure adds a failure line without adding
+      // a plan, so `renamed + failures.length` could exceed the total.
+      onProgress?.call(i + 1, plans.length);
     }
   } finally {
     await sink.flush();
@@ -476,7 +520,7 @@ Future<RenameOutcome> undoLastRename(Directory dir) async {
       restored++;
       idMap[_baseOf(p.basename(to))] = _baseOf(p.basename(from));
     } catch (e) {
-      failures.add('${p.basename(to)}: $e');
+      failures.add('${p.basename(to)}: ${_reason(e)}');
     }
   }
 

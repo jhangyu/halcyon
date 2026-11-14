@@ -12,18 +12,33 @@ import '../models/status_message.dart';
 /// SnackBar was swapped out for two reasons: its fade-out is hardcoded to
 /// 250ms (the design calls for 500ms), and its default M3 colours sat too
 /// close to the app's own surfaces. Timing here is explicit: 2.5s at full
-/// opacity, 0.5s fade, gone at 3.0s.
+/// opacity, 0.5s fade, gone at 3.0s. A failure message
+/// ([StatusMessage.isFailure]) stays at full opacity for 5s so its reason can
+/// be read. A newer message replaces either one at once.
 ///
 /// Colours are inverse-contrast (variant B): a light bar in dark mode, a dark
 /// bar in light mode, with an amber emphasis span (variant A's accent) whose
 /// shade flips with the bar so it stays readable either way.
 class StatusLine extends StatefulWidget {
-  const StatusLine({super.key, this.revealInFinder});
+  const StatusLine({
+    super.key,
+    this.revealInFinder,
+    this.createTimer = Timer.new,
+  });
 
   /// Injection point for tests; defaults to [revealInFileManager].
   final Future<String?> Function(String path)? revealInFinder;
 
+  /// Arms the hide timer. Injectable so tests drive the visible duration
+  /// with a fake clock.
+  final Timer Function(Duration duration, void Function() callback)
+  createTimer;
+
   static const visibleDuration = Duration(milliseconds: 2500);
+
+  /// How long a failure message stays fully visible: long enough to read a
+  /// file name plus an OS error such as `No such file or directory (errno 2)`.
+  static const failureVisibleDuration = Duration(seconds: 5);
   static const fadeDuration = Duration(milliseconds: 500);
 
   @override
@@ -65,7 +80,10 @@ class _StatusLineState extends State<StatusLine> {
     _message = event.message;
     _visible = true;
     _timer?.cancel();
-    _timer = Timer(StatusLine.visibleDuration, () {
+    final visibleFor = event.message.isFailure
+        ? StatusLine.failureVisibleDuration
+        : StatusLine.visibleDuration;
+    _timer = widget.createTimer(visibleFor, () {
       if (mounted) setState(() => _visible = false);
     });
   }

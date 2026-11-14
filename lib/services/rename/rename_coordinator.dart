@@ -29,6 +29,8 @@ class RenameCoordinator {
     required Future<void> Function(Directory dir, {String? targetSelectionId})
     reloadFolder,
     required VoidCallback notify,
+    required Future<void> Function() pauseFileReads,
+    required VoidCallback resumeFileReads,
   }) : _statusStore = statusStore,
        _itemsOf = itemsOf,
        _dirOf = dirOf,
@@ -36,7 +38,9 @@ class RenameCoordinator {
        _readMetadata = readMetadata,
        _showStatus = showStatus,
        _reloadFolder = reloadFolder,
-       _notify = notify;
+       _notify = notify,
+       _pauseFileReads = pauseFileReads,
+       _resumeFileReads = resumeFileReads;
 
   final PhotoStatusStore _statusStore;
   final List<PhotoItem> Function() _itemsOf;
@@ -51,6 +55,16 @@ class RenameCoordinator {
   final Future<void> Function(Directory dir, {String? targetSelectionId})
   _reloadFolder;
   final VoidCallback _notify;
+
+  /// Stops and drains every read Halcyon itself holds on the folder's photos
+  /// (preload decodes, the caption EXIF read) and blocks navigation, so none
+  /// of our own handles is open while files move. On Windows an open read
+  /// makes the rename fail with a sharing violation.
+  final Future<void> Function() _pauseFileReads;
+
+  /// Undoes [_pauseFileReads]. Idempotent: called before the reload and
+  /// again in `finally` so every exit path resumes.
+  final VoidCallback _resumeFileReads;
 
   bool _isRenaming = false;
   bool _renameCancelled = false;
@@ -80,6 +94,7 @@ class RenameCoordinator {
     _notify();
 
     try {
+      await _pauseFileReads();
       final metadata = await _readMetadata(
         items,
         onProgress: (done, total) {
@@ -142,34 +157,33 @@ class RenameCoordinator {
       );
       await _statusStore.saveRenameRule(dir, isCustom ? rule.template : null);
 
+      // A partial plan landed at least one file under the new id, so the
+      // reload finds it there; the old id may be gone.
       final selectedId = _selectedIdOf();
+      _resumeFileReads();
       await _reloadFolder(
         dir,
-        targetSelectionId: outcome.idMap[selectedId] ?? selectedId,
+        targetSelectionId:
+            outcome.idMap[selectedId] ??
+            outcome.partialIdMap[selectedId] ??
+            selectedId,
       );
 
       var message = '已重新命名 *${outcome.renamedCount}* 個項目';
       if (outcome.cancelled) message += '（已取消）';
-      if (outcome.failures.isNotEmpty) {
-        // Named, not just counted. A bare count leaves the user unable to
-        // tell WHICH photos kept their old names, which is the whole
-        // complaint behind the "second rename pass fixes it" report.
-        final named = outcome.failures
-            .take(3)
-            .map((failure) => failure.split(':').first)
-            .join('、');
-        message += '，*${outcome.failures.length}* 個失敗：$named';
-        if (outcome.failures.length > 3) message += ' …';
-        for (final failure in outcome.failures) {
-          debugPrint('Rename failure: $failure');
-        }
-      }
+      message += _failureSuffix(outcome.failures, 'Rename failure');
       _showStatus(
-        StatusMessage(message, actionLabel: '還原', onAction: undoRename),
+        StatusMessage(
+          message,
+          actionLabel: '還原',
+          onAction: undoRename,
+          isFailure: outcome.failures.isNotEmpty,
+        ),
       );
     } catch (e) {
-      _showStatus(StatusMessage('重新命名失敗：$e'));
+      _showStatus(StatusMessage('重新命名失敗：$e', isFailure: true));
     } finally {
+      _resumeFileReads();
       _isRenaming = false;
       _notify();
     }
@@ -186,6 +200,17 @@ class RenameCoordinator {
       return;
     }
 
+    try {
+      await _undoRename(dir);
+    } catch (e) {
+      _showStatus(StatusMessage('還原失敗：$e', isFailure: true));
+    } finally {
+      _resumeFileReads();
+    }
+  }
+
+  Future<void> _undoRename(Directory dir) async {
+    await _pauseFileReads();
     final outcome = await undoLastRename(dir);
 
     // Sourced from the on-disk journal that `undoLastRename` just replayed,
@@ -194,35 +219,46 @@ class RenameCoordinator {
     // map is empty then -- the files went back to their old names while every
     // mark stayed keyed to the abandoned new ones (F2).
     //
-    // No `partialIdMap` handling here (unlike the apply path at lines
-    // 138-142): `undoLastRename` always constructs its `RenameOutcome` with
-    // `partialIdMap` at its `const {}` default (rename_service.dart:437-442)
-    // and never populates it. Undo replays the journal one FILE MOVE per
-    // line (rename_service.dart:409-431), each independently succeeding into
+    // No `partialIdMap` handling here (unlike the apply path's remapKeys
+    // call): `undoLastRename` always constructs its `RenameOutcome` with
+    // `partialIdMap` at its `const {}` default and never populates it. Undo
+    // replays the journal one FILE MOVE per line, each independently succeeding into
     // `idMap` or failing into `failures` -- there is no per-plan grouping of
     // multiple moves the way `applyRenames` groups a RAW+JPG pair, so no
     // "some moves of a group landed, one didn't" split can occur at undo
     // scope. `idMap` alone is therefore the complete OUTCOME for undo.
     await _statusStore.remapKeys(dir, outcome.idMap);
 
+    _resumeFileReads();
     await _reloadFolder(dir);
 
-    var message = '已還原 *${outcome.renamedCount}* 個檔案的原始檔名';
-    if (outcome.failures.isNotEmpty) {
-      // Named, not just counted -- mirrors the apply path's failure
-      // reporting (lines 157-166) so a partially-refused undo (e.g. an
-      // original name now occupied by an unrelated file, see 26db896) is
-      // visible instead of being reported as plain success.
-      final named = outcome.failures
-          .take(3)
-          .map((failure) => failure.split(':').first)
-          .join('、');
-      message += '，*${outcome.failures.length}* 個失敗：$named';
-      if (outcome.failures.length > 3) message += ' …';
-      for (final failure in outcome.failures) {
-        debugPrint('Undo rename failure: $failure');
-      }
+    // A partially-refused undo (e.g. an original name now occupied by an
+    // unrelated file, see 26db896) must be visible, not plain success.
+    final message =
+        '已還原 *${outcome.renamedCount}* 個檔案的原始檔名'
+        '${_failureSuffix(outcome.failures, 'Undo rename failure')}';
+    _showStatus(
+      StatusMessage(message, isFailure: outcome.failures.isNotEmpty),
+    );
+  }
+
+  /// Empty when [failures] is empty. Otherwise names up to three failed
+  /// files -- a bare count leaves the user unable to tell WHICH photos kept
+  /// their old names -- and adds the first failure in full
+  /// (`<file>: <OS message> (errno N)`), so the cause is on screen rather
+  /// than only in a debug log, the gap that left the "second rename pass
+  /// fixes it" report without a root cause. Entries are `"<file>: <reason>"`
+  /// (rename_service.dart).
+  String _failureSuffix(List<String> failures, String logTag) {
+    if (failures.isEmpty) return '';
+    for (final failure in failures) {
+      debugPrint('$logTag: $failure');
     }
-    _showStatus(StatusMessage(message));
+    final named = failures
+        .take(3)
+        .map((failure) => failure.split(': ').first)
+        .join('、');
+    final more = failures.length > 3 ? ' …' : '';
+    return '，*${failures.length}* 個失敗：$named$more\n${failures.first}';
   }
 }

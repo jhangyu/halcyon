@@ -52,6 +52,12 @@ ImageProvider fullSizeProviderFor(Uint8List bytes) => MemoryImage(bytes);
 /// expensive full-frame decodes for images the user only passed through.
 const Duration tierTwoNavigationDebounce = Duration(milliseconds: 250);
 
+/// Fail-fast ceiling for [ImagePreloadController.quiesce]. Not a wait: the
+/// wait ends on the pipeline's own idle signal. A single full-size decode
+/// takes seconds, so still being busy after this long means a hung decode,
+/// and the caller fails loudly instead of waiting forever.
+const Duration kQuiesceFailFastCap = Duration(seconds: 30);
+
 /// How long a notifier survives after a view last asked for it, even once its
 /// id has left the retention union.
 ///
@@ -300,6 +306,49 @@ class ImagePreloadController {
       _pacer.queuedCount == 0 &&
       !_tierTwo.hasPendingDecode &&
       _surfaceBand.isIdle;
+
+  /// Resolves once the pipeline holds no file open and will open none on its
+  /// own: every queued or running read has settled and both debounce timers
+  /// (tier-2 settle sweep, sidebar range) are disarmed. Callers that move or
+  /// rename photo files await this first, because on Windows an open read
+  /// makes the rename fail with a sharing violation.
+  ///
+  /// The caller must first stop issuing new work (navigation, thumbnail
+  /// ranges); this only drains what is already in the pipeline. The armed
+  /// timers are re-cancelled on every settle, because a settling unit (for
+  /// example an encoded-preview failure) may re-arm one.
+  ///
+  /// Throws [StateError] if the pipeline is still busy after [failFastCap].
+  Future<void> quiesce({Duration failFastCap = kQuiesceFailFastCap}) async {
+    // Let an intent pass that is already scheduled run first: it does not
+    // notify [progress] when it issues nothing.
+    await Future<void>.microtask(() {});
+    final idle = Completer<void>();
+    void check() {
+      _tierTwoScheduler.cancelArmedTimer();
+      _sidebar.cancelArmedTimer();
+      if (isIdle && !idle.isCompleted) idle.complete();
+    }
+
+    _progress.addListener(check);
+    try {
+      check();
+      await idle.future.timeout(
+        failFastCap,
+        onTimeout: () => throw StateError(
+          'image pipeline still busy after ${failFastCap.inSeconds} s '
+          '(expected idle before moving photo files; '
+          'inFlight=${_progress.inFlight}, '
+          'lanePending=${_decodeLane.pendingCount}, '
+          'laneBusy=${_decodeLane.isBusy}, '
+          'surfaceIdle=${_surfaceBand.isIdle}, '
+          'tierTwoPending=${_tierTwo.hasPendingDecode})',
+        ),
+      );
+    } finally {
+      _progress.removeListener(check);
+    }
+  }
 
   /// Re-tunes retention at runtime (the user's memory-tier setting).
   ///

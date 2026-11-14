@@ -16,6 +16,30 @@ typedef MoveFile = Future<void> Function(File file, String newPath);
 String sidecarPathFor(String filePath) =>
     p.join(p.dirname(filePath), '._${p.basename(filePath)}');
 
+/// Moves the `._` sidecar of a photo that has ALREADY moved from [photoFrom]
+/// to [photoTo], via [move]. Returns true if it moved a file, false if no
+/// sidecar was left at the old name. The ONE sidecar-move rule, shared by
+/// rename and recycle.
+///
+/// Call it only after the photo move landed. On a macOS volume without
+/// native extended attributes (exFAT, FAT, SMB) the kernel moves `._X` along
+/// with `X`, so a sidecar listed beforehand is gone by now. Moving it again
+/// failed with errno 2 and booked the photo as failed -- the "the displayed
+/// photo always fails to rename" report. A sidecar that is gone for any
+/// other reason (deleted after the listing) also needs nothing: it holds
+/// Finder metadata, never photo data. One code path on every platform: the
+/// decision is what the disk shows now, not which OS this is.
+Future<bool> moveSidecarAfterPhoto(
+  String photoFrom,
+  String photoTo,
+  Future<void> Function(String from, String to) move,
+) async {
+  final from = sidecarPathFor(photoFrom);
+  if (!await File(from).exists()) return false;
+  await move(from, sidecarPathFor(photoTo));
+  return true;
+}
+
 /// Result of a recycle batch. [failures] entries are
 /// `"<filename>: <error message>"` and MUST be surfaced to the user — a
 /// silently failed delete looks identical to a broken app.
@@ -157,6 +181,10 @@ class PhotoFileActions {
   /// Moves every file of each trashed item — plus its `._` AppleDouble
   /// sidecar — into `<dir>/.trash/`. Same-volume rename, so this is instant
   /// and works on cards where the system trash API is unavailable.
+  ///
+  /// Each item's photos move first; sidecars follow through
+  /// [moveSidecarAfterPhoto] and keep their photo's (possibly suffixed)
+  /// destination name.
   Future<RecycleOutcome> recycleTrashed(
     List<PhotoItem> items,
     Directory dir,
@@ -172,27 +200,34 @@ class PhotoFileActions {
     for (final item in items) {
       if (item.status != PhotoStatus.trashed) continue;
 
+      final landed = <({String from, String to})>[];
       for (final file in item.files) {
         // Already gone (e.g. sent to the system trash before the bridge
         // vanished mid-batch): nothing to move and nothing failed.
         if (!await file.exists()) continue;
-        final sidecar = File(sidecarPathFor(file.path));
-        // The photo moves; its AppleDouble sidecar only if present.
-        final targets = <File>[
-          file,
-          if (await sidecar.exists()) sidecar,
-        ];
-
-        for (final target in targets) {
-          try {
-            await _moveFile(
-              target,
-              await _availablePath(trashDir.path, p.basename(target.path)),
-            );
+        try {
+          final to = await _availablePath(
+            trashDir.path,
+            p.basename(file.path),
+          );
+          await _moveFile(file, to);
+          movedCount++;
+          landed.add((from: file.path, to: to));
+        } catch (e) {
+          failures.add('${p.basename(file.path)}: $e');
+        }
+      }
+      for (final move in landed) {
+        try {
+          if (await moveSidecarAfterPhoto(
+            move.from,
+            move.to,
+            (from, to) => _moveFile(File(from), to),
+          )) {
             movedCount++;
-          } catch (e) {
-            failures.add('${p.basename(target.path)}: $e');
           }
+        } catch (e) {
+          failures.add('${p.basename(sidecarPathFor(move.from))}: $e');
         }
       }
     }

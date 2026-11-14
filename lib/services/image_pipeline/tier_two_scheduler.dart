@@ -449,6 +449,11 @@ class TierTwoScheduler {
   /// Cancels a pending debounce. The tier-2 slice of both `reset()` and
   /// `dispose()`; the registry's own `clear()` stays a separate call, because
   /// state and scheduling have separate owners.
+  /// Disarms the pending settle sweep without forgetting the band memo, so a
+  /// later [schedule] for the same position resumes normally (unlike
+  /// [cancelDebounce], which also clears it and would re-dispatch the band).
+  void cancelArmedTimer() => _debounceTimer?.cancel();
+
   void cancelDebounce() {
     _debounceTimer?.cancel();
     _settleSweep = null;

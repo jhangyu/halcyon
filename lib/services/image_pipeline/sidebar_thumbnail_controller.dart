@@ -612,6 +612,14 @@ class SidebarThumbnailController {
     );
   }
 
+  /// Disarms the pending range sweep and forgets the last range, so the same
+  /// range requested again afterwards is not dropped as "unchanged".
+  void cancelArmedTimer() {
+    _debounceTimer?.cancel();
+    _lastPreloadStart = -1;
+    _lastPreloadEnd = -1;
+  }
+
   void reset() {
     _cache.clear();
     _waiters.clear();
