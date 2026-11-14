@@ -149,7 +149,7 @@ void main() {
 
       expect(outcome.renamedCount, 1);
       expect(outcome.failures, hasLength(1));
-      expect(outcome.failures.single, contains('A.NEF'));
+      expect(outcome.failures.single.name, contains('A.NEF'));
       expect(File(p.join(tempDir.path, 'new-B.JPG')).existsSync(), isTrue);
     });
 
@@ -187,7 +187,7 @@ void main() {
 
       expect(outcome.renamedCount, 1);
       expect(outcome.failures, hasLength(1));
-      expect(outcome.failures.single, contains('malformed'));
+      expect(outcome.failures.single.reason, contains('malformed'));
       expect(await File(p.join(tempDir.path, 'OLD_0001.jpg')).exists(), isTrue);
       expect(await File(p.join(tempDir.path, kRenameLogName)).exists(), isFalse);
     });
@@ -604,9 +604,9 @@ void main() {
       expect(outcome.failures, hasLength(1));
       // The lead asked for a message the user can act on: both paths and the
       // reason.
-      expect(outcome.failures.single, contains('A.JPG'));
-      expect(outcome.failures.single, contains('different file'));
-      expect(outcome.failures.single, contains(nfcPath));
+      expect(outcome.failures.single.name, contains('A.JPG'));
+      expect(outcome.failures.single.reason, contains('different file'));
+      expect(outcome.failures.single.reason, contains(nfcPath));
     });
 
     test('TC-725 a normalization-only rename of a file onto ITSELF is still '
@@ -712,8 +712,8 @@ void main() {
       expect(outcome.idMap, isEmpty);
       expect(outcome.partialIdMap, isEmpty);
       expect(outcome.failures, hasLength(1));
-      expect(outcome.failures.single, contains('different file'));
-      expect(outcome.failures.single, contains(otherFile));
+      expect(outcome.failures.single.reason, contains('different file'));
+      expect(outcome.failures.single.reason, contains(otherFile));
     });
 
     test('TC-726 the NFC and NFD literals these tests rely on are actually '

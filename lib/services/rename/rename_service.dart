@@ -155,9 +155,12 @@ String _reason(Object e) {
   return '$e';
 }
 
-/// Result of a rename batch. [failures] entries are `"<filename>: <error>"`,
-/// mirroring `RecycleOutcome` — a silently failed rename looks identical to a
-/// broken app.
+/// One failed file: [name] is the basename, [reason] the cause text from
+/// [_reason]. Structured so callers never split a `"<name>: <reason>"` string.
+typedef RenameFailure = ({String name, String reason});
+
+/// Result of a rename batch. A silently failed rename looks identical to a
+/// broken app, so every failure is listed in [failures].
 class RenameOutcome {
   const RenameOutcome({
     required this.renamedCount,
@@ -168,7 +171,7 @@ class RenameOutcome {
   });
 
   final int renamedCount;
-  final List<String> failures;
+  final List<RenameFailure> failures;
   final bool cancelled;
 
   /// `oldId -> newId` for the plans that landed COMPLETELY, and for undo the
@@ -386,7 +389,7 @@ Future<RenameOutcome> applyRenames(
 }) async {
   final log = File(p.join(dir.path, kRenameLogName));
   final sink = log.openWrite(mode: FileMode.write);
-  final failures = <String>[];
+  final failures = <RenameFailure>[];
   final idMap = <String, String>{};
   final partialIdMap = <String, String>{};
   var renamed = 0;
@@ -426,7 +429,7 @@ Future<RenameOutcome> applyRenames(
         renamed++;
         idMap[plan.oldId] = plan.newId;
       } catch (e) {
-        failures.add('${p.basename(current.from)}: ${_reason(e)}');
+        failures.add((name: p.basename(current.from), reason: _reason(e)));
         if (landed > 0) partialIdMap[plan.oldId] = plan.newId;
         // Flush here too: the moves that DID land are already on disk, so
         // their journal lines must be durable even though the plan failed,
@@ -451,7 +454,10 @@ Future<RenameOutcome> applyRenames(
             );
           }
         } catch (e) {
-          failures.add('${p.basename(sidecarPathFor(move.from))}: ${_reason(e)}');
+          failures.add((
+            name: p.basename(sidecarPathFor(move.from)),
+            reason: _reason(e),
+          ));
         }
       }
       await sink.flush();
@@ -476,7 +482,10 @@ Future<RenameOutcome> applyRenames(
 /// Replays [kRenameLogName] backwards, then deletes it. Missing entries are
 /// reported rather than thrown: a file the user moved away by hand should not
 /// block the rest of the undo.
-Future<RenameOutcome> undoLastRename(Directory dir) async {
+Future<RenameOutcome> undoLastRename(
+  Directory dir, {
+  void Function(int done, int total)? onProgress,
+}) async {
   final log = File(p.join(dir.path, kRenameLogName));
   if (!await log.exists()) {
     return const RenameOutcome(
@@ -491,7 +500,7 @@ Future<RenameOutcome> undoLastRename(Directory dir) async {
       .toList()
       .reversed
       .toList();
-  final failures = <String>[];
+  final failures = <RenameFailure>[];
   // newId -> oldId, built from the JOURNAL rather than from anything the
   // caller remembered. The caller's in-memory map is empty after a restart,
   // and undo is exactly the feature a user reaches for on the next launch
@@ -512,7 +521,11 @@ Future<RenameOutcome> undoLastRename(Directory dir) async {
       // A truncated or hand-edited journal line must not strand the entries
       // below it, and must not stop the log from being deleted -- otherwise
       // undo is wedged forever on a file the user can't see.
-      failures.add('line ${lines.length - i}: malformed journal entry');
+      failures.add((
+        name: 'line ${lines.length - i}',
+        reason: 'malformed journal entry',
+      ));
+      onProgress?.call(i + 1, lines.length);
       continue;
     }
     try {
@@ -520,8 +533,9 @@ Future<RenameOutcome> undoLastRename(Directory dir) async {
       restored++;
       idMap[_baseOf(p.basename(to))] = _baseOf(p.basename(from));
     } catch (e) {
-      failures.add('${p.basename(to)}: ${_reason(e)}');
+      failures.add((name: p.basename(to), reason: _reason(e)));
     }
+    onProgress?.call(i + 1, lines.length);
   }
 
   // Also retried: the journal lives in the user's photo folder, so an indexer
