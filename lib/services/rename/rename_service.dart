@@ -79,11 +79,22 @@ List<RenamePlan> planRenames({
   final taken = <String>{...existingNames.map((n) => _baseOf(n).toLowerCase())};
   final plans = <RenamePlan>[];
 
+  // Deterministic numbering regardless of scan order: sort each group ONCE
+  // (O(n log n) overall) instead of once per member.
+  final seqOf = <PhotoItem, int>{};
+  for (final group in groups.values) {
+    group.sort((a, b) => a.id.compareTo(b.id));
+    for (var i = 0; i < group.length; i++) {
+      seqOf[group[i]] = i + 1;
+    }
+  }
+
+  // Next suffix to try per folded candidate. `taken` only grows, so every
+  // suffix below the remembered one is still taken and the search can resume.
+  final nextSuffix = <String, int>{};
+
   for (final item in items) {
-    final group = groups[renderFor(item, 1)]!;
-    // Deterministic numbering regardless of scan order.
-    final ordered = [...group]..sort((a, b) => a.id.compareTo(b.id));
-    final seq = ordered.indexOf(item) + 1;
+    final seq = seqOf[item]!;
 
     var candidate = renderFor(item, seq);
     if (candidate == item.id) {
@@ -103,10 +114,11 @@ List<RenamePlan> planRenames({
     final folded = candidate.toLowerCase();
     final ownFold = item.id.toLowerCase();
     if (folded != ownFold && taken.contains(folded)) {
-      var suffix = 1;
+      var suffix = nextSuffix[folded] ?? 1;
       while (taken.contains('$candidate-$suffix'.toLowerCase())) {
         suffix++;
       }
+      nextSuffix[folded] = suffix + 1;
       candidate = '$candidate-$suffix';
     }
     taken.add(candidate.toLowerCase());

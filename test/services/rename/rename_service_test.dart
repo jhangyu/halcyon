@@ -79,6 +79,26 @@ void main() {
     expect(plans.single.newId, '2026-04-07-09-03-05-1');
   });
 
+  test('seq follows id order whatever the scan order, and suffixes skip '
+      'taken names without restarting', () {
+    // Scan order c, a, b; {camera} gives all three the same name.
+    final items = [for (final id in ['c', 'a', 'b']) item(id, ['$id.JPG'])];
+    final meta = {for (final i in items) i.id: at(DateTime(2026, 1, 1))};
+    final seqPlans = plan(items, metadata: meta, template: '{seq}');
+    expect(
+      {for (final pl in seqPlans) pl.oldId: pl.newId},
+      {'a': '1', 'b': '2', 'c': '3'},
+    );
+
+    final plans = plan(
+      items,
+      metadata: meta,
+      template: '{camera}',
+      existing: {'X-T5.JPG', 'X-T5-2.JPG'},
+    );
+    expect(plans.map((pl) => pl.newId), ['X-T5-1', 'X-T5-3', 'X-T5-4']);
+  });
+
   test('TC-035 an item already named correctly produces no moves', () {
     final plans = plan(
       [item('2026-04-07-09-03-05', ['2026-04-07-09-03-05.JPG'])],
