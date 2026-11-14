@@ -395,6 +395,7 @@ Future<RenameOutcome> applyRenames(
   List<RenamePlan> plans,
   Directory dir, {
   void Function(int done, int total)? onProgress,
+  void Function(RenameFailure failure)? onFailure,
   bool Function()? isCancelled,
   @visibleForTesting RenameFileOp renameFile = _defaultRenameFile,
   @visibleForTesting CanonicalPathProbe canonicalPath = _canonicalPath,
@@ -406,6 +407,11 @@ Future<RenameOutcome> applyRenames(
   final partialIdMap = <String, String>{};
   var renamed = 0;
   var cancelled = false;
+
+  void fail(RenameFailure failure) {
+    failures.add(failure);
+    onFailure?.call(failure);
+  }
 
   Future<void> rename(String from, String to) => _renameWithRetry(
     from,
@@ -441,7 +447,7 @@ Future<RenameOutcome> applyRenames(
         renamed++;
         idMap[plan.oldId] = plan.newId;
       } catch (e) {
-        failures.add((name: p.basename(current.from), reason: _reason(e)));
+        fail((name: p.basename(current.from), reason: _reason(e)));
         if (landed > 0) partialIdMap[plan.oldId] = plan.newId;
         // Flush here too: the moves that DID land are already on disk, so
         // their journal lines must be durable even though the plan failed,
@@ -466,7 +472,7 @@ Future<RenameOutcome> applyRenames(
             );
           }
         } catch (e) {
-          failures.add((
+          fail((
             name: p.basename(sidecarPathFor(move.from)),
             reason: _reason(e),
           ));
@@ -497,6 +503,7 @@ Future<RenameOutcome> applyRenames(
 Future<RenameOutcome> undoLastRename(
   Directory dir, {
   void Function(int done, int total)? onProgress,
+  void Function(RenameFailure failure)? onFailure,
 }) async {
   final log = File(p.join(dir.path, kRenameLogName));
   if (!await log.exists()) {
@@ -513,6 +520,11 @@ Future<RenameOutcome> undoLastRename(
       .reversed
       .toList();
   final failures = <RenameFailure>[];
+  void fail(RenameFailure failure) {
+    failures.add(failure);
+    onFailure?.call(failure);
+  }
+
   // newId -> oldId, built from the JOURNAL rather than from anything the
   // caller remembered. The caller's in-memory map is empty after a restart,
   // and undo is exactly the feature a user reaches for on the next launch
@@ -533,7 +545,7 @@ Future<RenameOutcome> undoLastRename(
       // A truncated or hand-edited journal line must not strand the entries
       // below it, and must not stop the log from being deleted -- otherwise
       // undo is wedged forever on a file the user can't see.
-      failures.add((
+      fail((
         name: 'line ${lines.length - i}',
         reason: 'malformed journal entry',
       ));
@@ -545,7 +557,7 @@ Future<RenameOutcome> undoLastRename(
       restored++;
       idMap[_baseOf(p.basename(to))] = _baseOf(p.basename(from));
     } catch (e) {
-      failures.add((name: p.basename(to), reason: _reason(e)));
+      fail((name: p.basename(to), reason: _reason(e)));
     }
     onProgress?.call(i + 1, lines.length);
   }
