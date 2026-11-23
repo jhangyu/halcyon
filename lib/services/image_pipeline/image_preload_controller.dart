@@ -1254,23 +1254,12 @@ class ImagePreloadController {
     return payload is EncodedPayload ? payload.bytes : null;
   }
 
-  /// The provider for a pixel-backed item, or null if [id] is not one.
-  ///
-  /// Replaces the old decoded-provider accessor 1-for-1. The provider no
-  /// longer has to be owned and handed out by this class: its key is the
-  /// retained buffer's identity, so building a new one at the display site lands on exactly the
-  /// same ImageCache entry (invariant I1).
-  RawPixelsImage? pixelsProviderFor(String? id) {
-    final payload = _cache.peek(id);
-    return payload is PixelPayload ? RawPixelsImage(payload) : null;
-  }
-
   /// The full-resolution tier-2 provider for [id], for EITHER tier-2 family
   /// (pixel-backed [RawFullResImage] or encoded-payload `MemoryImage`), or
   /// null when there is no resident full-resolution entry for the item's
   /// current payload.
   ///
-  /// Unlike [pixelsProviderFor], this must NOT be rebuilt at the display site:
+  /// This must NOT be rebuilt at the display site:
   /// every tier-2 key IS its own provider, so the object handed out here is
   /// the very object the controller registered as the ImageCache key.
   /// Resolving it while [isFullSizeReady] is true is a plain cache hit --

@@ -31,7 +31,6 @@ import '../services/image_pipeline/retention_policy.dart';
 import '../services/library/photo_file_actions.dart';
 import '../services/library/photo_library_scanner.dart';
 import '../services/library/photo_status_store.dart';
-import '../services/image_pipeline/raw_pixels_image.dart';
 import '../models/rename_rule.dart';
 import '../models/status_message.dart';
 import '../models/shortcut_bindings.dart';
@@ -584,32 +583,21 @@ class AppState extends ChangeNotifier {
     return _exifCache[id];
   }
 
-  /// Non-null when the current item is one whose source produced PIXELS rather
-  /// than an encoded bitstream -- a file with no usable embedded JPEG, decoded
-  /// natively and reduced to window resolution. Such items have no preview
-  /// bytes at all, so this provider
-  /// is what the view paints, and it must be checked before deciding to show a
-  /// spinner.
-  RawPixelsImage? get currentDecodedProvider =>
-      _preloadController.pixelsProviderFor(_selectedItemID);
-
   /// The FULL-RESOLUTION provider for the current pixel-backed item, or null
   /// when its tier-2 upgrade has not landed (or was evicted). Non-null means a
   /// resident ImageCache entry for the item's CURRENT payload, so selecting it
   /// in the view is a cache hit, never a decode on the build path (M5 design
-  /// §2.3). When it is null the view paints an interim source that needs no
-  /// decode of its own (see [displayProvider]).
+  /// §2.3). When it is null the view shows a spinner (see [displayProvider]).
   ImageProvider? get currentFullResProvider =>
       _preloadController.fullResProviderFor(_selectedItemID);
 
   /// The provider the detail view should paint right now: the full-size entry
-  /// once resident, else a pixel payload painted directly, else null (the view
-  /// then shows a spinner). Same object
-  /// identity as [currentFullResProvider]/[currentDecodedProvider] — never
-  /// constructs a provider (that would break the full-size cache-key rule).
-  /// There is no viewport-resolution decode (memory.md AD-072).
+  /// once resident, else null (the view then shows a spinner). Never an
+  /// interim smaller image. Same object identity as [currentFullResProvider]
+  /// -- never constructs a provider (that would break the full-size
+  /// cache-key rule).
   ImageProvider? get displayProvider =>
-      currentItemHasFullSize ? currentFullResProvider : currentDecodedProvider;
+      currentItemHasFullSize ? currentFullResProvider : null;
 
   /// The native GPU display surface showing the current item at full
   /// resolution (ruling D9), or null while it is not decoded yet or the item

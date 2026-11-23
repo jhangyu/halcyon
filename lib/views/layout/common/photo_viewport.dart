@@ -251,8 +251,8 @@ class _PhotoViewportState extends State<PhotoViewport>
     ImageProvider? displayProvider, // AppState.displayProvider
   ) {
     _perfResetForSwitch(currentId); // PERF-INSTRUMENTATION
-    // ONE decoded tier (memory.md AD-072): the full-size entry, or a pixel
-    // payload painted directly. Before that the view shows a spinner, never
+    // ONE decoded tier (memory.md AD-072): the full-size entry. Before that
+    // the view shows a spinner, never
     // the sidebar thumbnail. No viewport-resolution decode is ever started
     // here.
     // A ready display surface (ruling D9) is the full-resolution view and wins
