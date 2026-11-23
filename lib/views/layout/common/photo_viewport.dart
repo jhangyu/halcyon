@@ -4,11 +4,9 @@ import 'package:provider/provider.dart';
 import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../../../providers/app_state.dart';
-import '../../../services/image_pipeline/photo_payload.dart';
 import '../../zoom_controller.dart';
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
-import 'photo_thumbnail.dart' show thumbnailProviderFor;
 import '../darkroom/darkroom_empty_state.dart';
 import '../gallery/gallery_palette.dart';
 import '../layout_theme.dart';
@@ -121,7 +119,7 @@ class _PhotoViewportState extends State<PhotoViewport>
           // payload state, not off every app-wide notification. The state value
           // itself is deliberately unused below -- what to paint is still
           // decided by AppState's existing getters (full-size readiness /
-          // interim thumbnail / failure), which are the pipeline's single
+          // failure), which are the pipeline's single
           // source of truth; the
           // listenable only says WHEN to re-read them. Reading them inside this
           // builder is what makes the read fresh.
@@ -142,7 +140,6 @@ class _PhotoViewportState extends State<PhotoViewport>
                       currentId, // PERF-INSTRUMENTATION
                       state.currentDisplaySurface,
                       state.displayProvider,
-                      state.thumbnailPayloadFor(currentId),
                     ),
             ),
           ),
@@ -252,22 +249,15 @@ class _PhotoViewportState extends State<PhotoViewport>
     String currentId, // PERF-INSTRUMENTATION
     CeyxDisplaySurface? surface, // AppState.currentDisplaySurface
     ImageProvider? displayProvider, // AppState.displayProvider
-    SourcePayload? interimThumbnail, // AppState.thumbnailPayloadFor
   ) {
     _perfResetForSwitch(currentId); // PERF-INSTRUMENTATION
     // ONE decoded tier (memory.md AD-072): the full-size entry, or a pixel
-    // payload painted directly. Until it is resident the view shows the
-    // sidebar's already-derived thumbnail -- a source that exists without any
-    // decode of its own -- and only a spinner when even that is absent. No
-    // viewport-resolution decode is ever started here.
+    // payload painted directly. Before that the view shows a spinner, never
+    // the sidebar thumbnail. No viewport-resolution decode is ever started
+    // here.
     // A ready display surface (ruling D9) is the full-resolution view and wins
-    // over every provider; until it is ready the interim below shows.
-    final ImageProvider? provider = surface != null
-        ? null
-        : displayProvider ??
-              (interimThumbnail == null
-                  ? null
-                  : thumbnailProviderFor(interimThumbnail));
+    // over every provider.
+    final ImageProvider? provider = surface != null ? null : displayProvider;
     if (surface == null && provider == null) {
       _perfSpinner(currentId); // PERF-INSTRUMENTATION
       return const Center(child: CircularProgressIndicator());

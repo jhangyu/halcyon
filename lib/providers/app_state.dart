@@ -604,7 +604,7 @@ class AppState extends ChangeNotifier {
 
   /// The provider the detail view should paint right now: the full-size entry
   /// once resident, else a pixel payload painted directly, else null (the view
-  /// then shows the sidebar thumbnail, [thumbnailPayloadFor]). Same object
+  /// then shows a spinner). Same object
   /// identity as [currentFullResProvider]/[currentDecodedProvider] — never
   /// constructs a provider (that would break the full-size cache-key rule).
   /// There is no viewport-resolution decode (memory.md AD-072).
