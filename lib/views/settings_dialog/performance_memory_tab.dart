@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/app_state.dart';
+import '../../services/platform/gpu_choice_channel.dart';
 import '../../services/image_pipeline/retention_policy.dart';
 import '../theme_tokens.dart';
+import 'gpu_choice_section.dart';
 import 'settings_primitives.dart';
 import 'settings_section_label.dart';
 
@@ -44,6 +46,11 @@ class PerformanceMemoryTab extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         _workflow(context, t, state),
+        // Hidden on macOS and Android: one GPU per device.
+        if (GpuChoiceChannel.supported) ...[
+          const SizedBox(height: 18),
+          const GpuChoiceSection(),
+        ],
       ],
     );
   }

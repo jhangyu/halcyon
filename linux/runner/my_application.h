@@ -3,16 +3,18 @@
 
 #include <gtk/gtk.h>
 
+#include "gpu_choice.h"
+
 G_DECLARE_FINAL_TYPE(MyApplication, my_application, MY, APPLICATION,
                      GtkApplication)
 
 /**
  * my_application_new:
  *
- * Creates a new Flutter-based application.
+ * Creates a new Flutter-based application. Takes ownership of @gpu_choice.
  *
  * Returns: a new #MyApplication.
  */
-MyApplication* my_application_new();
+MyApplication* my_application_new(HalcyonGpuChoice* gpu_choice);
 
 #endif  // FLUTTER_MY_APPLICATION_H_

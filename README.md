@@ -1266,7 +1266,7 @@ highest requirement in the set is macOS 14.
 
 | Requirement | Version verified in this tree | Notes |
 |---|---|---|
-| Flutter SDK | 3.44.6 | Dart 3.12.2; `pubspec.yaml` declares `sdk: ^3.9.0` |
+| Flutter SDK | 3.50.1 | Dart 3.14.0; `pubspec.yaml` declares `sdk: ^3.9.0` |
 | Ceyx checkout | sibling directory | Must be at `../ceyx` relative to this repository |
 | JDK (Android only) | Temurin 25, or Homebrew `openjdk@21` / `openjdk@17` | Auto-selected by the build script in that order |
 | Gradle (Android only) | 9.1.0 | Pinned by the wrapper |

@@ -1132,7 +1132,7 @@ Silicon 上，真正卡住下限的是隨附 OpenMP runtime 要求的 macOS 15�
 
 | 需求 | 本樹已驗證的版本 | 備註 |
 |---|---|---|
-| Flutter SDK | 3.44.6 | Dart 3.12.2；`pubspec.yaml` 宣告 `sdk: ^3.9.0` |
+| Flutter SDK | 3.50.1 | Dart 3.14.0；`pubspec.yaml` 宣告 `sdk: ^3.9.0` |
 | Ceyx 簽出 | 相鄰目錄 | 必須位於相對於本儲存庫的 `../ceyx` |
 | JDK（僅 Android 需要） | Temurin 25，或 Homebrew 的 `openjdk@21` / `openjdk@17` | 由建置腳本按此順序自動選擇 |
 | Gradle（僅 Android 需要） | 9.1.0 | 由 wrapper 鎖定版本 |

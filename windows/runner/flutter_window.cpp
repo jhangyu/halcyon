@@ -1,13 +1,15 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             halcyon::GpuChoice gpu_choice)
+    : project_(project), gpu_choice_(std::move(gpu_choice)) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -34,8 +36,9 @@ bool FlutterWindow::OnCreate() {
 
   // Halcyon's own channels are registered directly on the engine messenger
   // rather than as a plugin, mirroring macos/Runner/AppDelegate.swift.
+  halcyon::RecordEngineAdapter(*flutter_controller_->engine(), gpu_choice_);
   channels_ = std::make_unique<halcyon::Channels>(
-      flutter_controller_->engine()->messenger());
+      flutter_controller_->engine()->messenger(), &gpu_choice_);
 
   // Deliver the launch file now. Dart has certainly NOT registered its
   // halcyon/open_with handler yet at this point -- that is fine and is the

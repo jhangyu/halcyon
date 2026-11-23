@@ -33,6 +33,8 @@
 #include <thread>
 #include <vector>
 
+#include "gpu_choice.h"
+
 namespace halcyon {
 
 // Outcome of a Recycle Bin request. Dart only distinguishes success from
@@ -63,7 +65,9 @@ class Channels {
   // Registers `halcyon/trash`'s handler immediately. `halcyon/open_with` and
   // `halcyon/memory_pressure` are created but get NO handler: like macOS
   // (AppDelegate.swift) they are push-only, native -> Dart.
-  explicit Channels(flutter::BinaryMessenger* messenger);
+  // `halcyon/gpu` (gpu_choice_channel.dart) reads |gpu_choice|, which the
+  // caller owns and keeps alive longer than this object.
+  Channels(flutter::BinaryMessenger* messenger, const GpuChoice* gpu_choice);
   ~Channels();
 
   Channels(const Channels&) = delete;
@@ -101,6 +105,7 @@ class Channels {
   void WatchMemoryPressure();
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> trash_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> gpu_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> open_with_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       memory_pressure_;

@@ -292,7 +292,7 @@ TARGETS: dict = {
         "artifact_kind": "dir",
         # Flutter's Windows desktop output dir is build/windows/<arch>/runner/
         # <mode>; the arch segment is "arm64" for an arm64 build (the x64 leg's
-        # path above has "x64"). UNVERIFIED on Flutter 3.44.6 until the first CI
+        # path above has "x64"). UNVERIFIED on Flutter 3.50.1 until the first CI
         # run (contract ruling 1a: if Flutter windows-arm64 is unsupported the
         # leg STOPS and reports).
         "artifact_path": "build/windows/arm64/runner/Release",
@@ -344,14 +344,14 @@ TARGETS: dict = {
             {"argv": ["sudo", "apt-get", "update"], "cwd": None},
             {"argv": ["sudo", "apt-get", "install", "-y", "ninja-build", "libgtk-3-dev"], "cwd": None},
             # subosito/flutter-action picks the SDK by runner arch and Flutter
-            # 3.44.6 publishes no Linux arm64 SDK archive (round-1 review
+            # 3.50.1 publishes no Linux arm64 SDK archive (round-1 review
             # blocker), so the workflow skips the action for this leg
             # (matrix flutter_source: git) and the SDK is cloned at the tag
             # here. The tag MUST equal the workflows' flutter-version — a
             # policy test in test_policy.py enforces it. install_flutter.py
             # appends <dest>/bin to $GITHUB_PATH for the later build steps.
             {"argv": ["python3", "scripts/ci/install_flutter.py",
-                      "--tag", "3.44.6", "--dest", "~/flutter"],
+                      "--tag", "3.50.1", "--dest", "~/flutter"],
              "cwd": None},
         ],
         # build/linux/<arch>/release/bundle — glob covers arm64 (build_apps.py

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "flutter_window.h"
+#include "gpu_choice.h"
 #include "halcyon_native.h"
 #include "utils.h"
 
@@ -20,10 +21,26 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
-
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+
+  // The engine GPU is fixed when the engine starts, so it is chosen here.
+  halcyon::GpuChoice gpu_choice = halcyon::ResolveGpuChoice();
+
+  // Console check: `Halcyon.exe --list-gpus <file>` writes the adapter list
+  // and the choice to <file> and exits before any window or engine exists.
+  for (size_t index = 0; index + 1 < command_line_arguments.size(); ++index) {
+    if (command_line_arguments[index] == "--list-gpus") {
+      ::CoUninitialize();
+      return halcyon::WriteGpuChoiceReport(gpu_choice,
+                                            command_line_arguments[index + 1])
+                 ? EXIT_SUCCESS
+                 : EXIT_FAILURE;
+    }
+  }
+
+  flutter::DartProject project(L"data");
+  project.set_gpu_preference(gpu_choice.preference);
 
   // A shell association ("Open with" / double-clicking a photo) appends the
   // file path to the command line. Resolve it BEFORE the vector is moved into
@@ -33,7 +50,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, std::move(gpu_choice));
   // Must precede Create(): Create() runs OnCreate(), which is where the
   // channel is built and the pending path is pushed.
   window.SetLaunchFile(launch_file);

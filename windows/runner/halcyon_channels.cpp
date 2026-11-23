@@ -49,9 +49,41 @@ std::string StringArgument(const EncodableMap& map,
   return fallback;
 }
 
+// gpu_choice_channel.dart GpuChoiceState.fromWire reads these keys.
+EncodableValue GpuStateValue(const GpuChoice& choice) {
+  flutter::EncodableList adapters;
+  for (const GpuAdapter& adapter : choice.adapters) {
+    adapters.push_back(EncodableValue(EncodableMap{
+        {EncodableValue("id"), EncodableValue(adapter.identifier)},
+        {EncodableValue("name"), EncodableValue(adapter.name)},
+        {EncodableValue("dedicatedVideoMemoryBytes"),
+         EncodableValue(
+             static_cast<int64_t>(adapter.dedicated_video_memory_bytes))},
+    }));
+  }
+  const auto text_or_null = [](const std::string& text) {
+    return text.empty() ? EncodableValue() : EncodableValue(text);
+  };
+  return EncodableValue(EncodableMap{
+      {EncodableValue("adapters"), EncodableValue(adapters)},
+      {EncodableValue("chosenId"),
+       choice.chosen_index
+           ? EncodableValue(choice.adapters[*choice.chosen_index].identifier)
+           : EncodableValue()},
+      {EncodableValue("engineId"), text_or_null(choice.engine_identifier)},
+      {EncodableValue("engineName"), text_or_null(choice.engine_name)},
+      {EncodableValue("savedMissingName"),
+       text_or_null(choice.saved_missing_name)},
+      {EncodableValue("error"),
+       text_or_null(choice.error.empty() ? choice.engine_error
+                                         : choice.error)},
+  });
+}
+
 }  // namespace
 
-Channels::Channels(flutter::BinaryMessenger* messenger) {
+Channels::Channels(flutter::BinaryMessenger* messenger,
+                   const GpuChoice* gpu_choice) {
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
 
   // trash_service.dart:7 (channel), :11 (method `trashFile` and key `path`).
@@ -84,6 +116,50 @@ Channels::Channels(flutter::BinaryMessenger* messenger) {
         }
         // trash_service.dart:11 awaits invokeMethod<void>, so a null result.
         result->Success();
+      });
+
+  // gpu_choice_channel.dart (channel `halcyon/gpu`, methods `gpuState` and
+  // `relaunchWithGpu` with key `id`).
+  gpu_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "halcyon/gpu", &codec);
+  gpu_->SetMethodCallHandler(
+      [gpu_choice](
+          const flutter::MethodCall<EncodableValue>& call,
+          std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        if (call.method_name() == "gpuState") {
+          result->Success(GpuStateValue(*gpu_choice));
+          return;
+        }
+        if (call.method_name() != "relaunchWithGpu") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* arguments = std::get_if<EncodableMap>(call.arguments());
+        const std::string identifier =
+            arguments == nullptr ? std::string()
+                                 : StringArgument(*arguments, "id", "");
+        const GpuAdapter* adapter = nullptr;
+        for (const GpuAdapter& candidate : gpu_choice->adapters) {
+          if (candidate.identifier == identifier) {
+            adapter = &candidate;
+          }
+        }
+        if (adapter == nullptr) {
+          result->Error("UNKNOWN_GPU", "No GPU with id '" + identifier + "'");
+          return;
+        }
+        std::string failure = SaveGpuChoice(*adapter);
+        if (failure.empty()) {
+          failure = RelaunchSelf();
+        }
+        if (!failure.empty()) {
+          result->Error("RELAUNCH_FAILED", failure);
+          return;
+        }
+        result->Success();
+        // The new instance is running; this one ends through the normal
+        // message-loop exit in main.cpp.
+        ::PostQuitMessage(0);
       });
 
   // open_with_channel.dart:22 (channel), :28 (method `openFile`). Deliberately
@@ -246,11 +322,14 @@ Channels::~Channels() {
   StopMemoryPressureWatch();
   // Handlers are owned by the binary messenger and outlive the channel
   // objects, so they are unregistered explicitly here (see the note on
-  // MethodChannel::SetMethodCallHandler). Both handlers capture nothing, so
-  // there is no dangling state either way, but leaving a live handler bound to
-  // a destroyed channel is exactly the shape of a later use-after-free.
+  // MethodChannel::SetMethodCallHandler). The gpu handler captures the
+  // GpuChoice pointer, which dies with FlutterWindow, so leaving it bound
+  // would be a use-after-free.
   if (trash_) {
     trash_->SetMethodCallHandler(nullptr);
+  }
+  if (gpu_) {
+    gpu_->SetMethodCallHandler(nullptr);
   }
 }
 

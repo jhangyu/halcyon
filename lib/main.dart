@@ -11,11 +11,13 @@ import 'package:provider/provider.dart';
 import 'memory_pressure_wiring.dart';
 import 'perf/perf_driver.dart'; // PERF-INSTRUMENTATION
 import 'perf/perf_log.dart'; // PERF-INSTRUMENTATION (D1)
+import 'models/status_message.dart';
 import 'providers/app_state.dart';
 import 'providers/legacy_prefs_migration.dart';
 import 'services/image_pipeline/cache_budget.dart';
 import 'services/image_pipeline/full_decoder_dispatch.dart';
 import 'services/image_pipeline/retention_policy.dart';
+import 'services/platform/gpu_choice_channel.dart';
 import 'services/platform/open_with_channel.dart';
 import 'views/layout/layout_registry.dart';
 import 'views/main_screen.dart';
@@ -141,6 +143,24 @@ Future<void> main() async {
       child: const HalcyonApp(),
     ),
   );
+  // The engine may not be on the GPU the runner chose (three or more GPUs, or
+  // an OS override); the decoder follows the engine, so decoding continues,
+  // and the user is told which GPU is in use.
+  if (GpuChoiceChannel.supported) {
+    GpuChoiceChannel.loadState().then(
+      (state) {
+        final warnings = state.warnings;
+        if (warnings.isNotEmpty) {
+          appState.showStatus(
+            StatusMessage(warnings.join('；'), isFailure: true),
+          );
+        }
+      },
+      onError: (Object error) => appState.showStatus(
+        StatusMessage('GPU 狀態讀取失敗：$error', isFailure: true),
+      ),
+    );
+  }
   // PERF-INSTRUMENTATION: requires --dart-define=HALCYON_PERF_DRIVER=1 at
   // build time AND HALCYON_PERF_DIR at run time (see kPerfDriver).
   if (PerfDriver.active) {

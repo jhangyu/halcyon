@@ -8,6 +8,7 @@ project(runner LANGUAGES CXX)
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
+  "gpu_choice.cpp"
   "halcyon_channels.cpp"
   "halcyon_trash.cpp"
   "main.cpp"
@@ -44,7 +45,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 #   ole32.lib         - CoCreateInstance, CreateStreamOnHGlobal,
 #                       GetHGlobalFromStream, PropVariantClear.
 #   oleaut32.lib      - VariantInit / VariantClear for the JPEG encoder options.
+#   dxgi.lib          - CreateDXGIFactory1 (GPU choice, gpu_choice.cpp).
 target_link_libraries(${BINARY_NAME} PRIVATE
+  "dxgi.lib"
   "windowscodecs.lib"
   "shell32.lib"
   "ole32.lib"

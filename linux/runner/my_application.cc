@@ -13,6 +13,7 @@ struct _MyApplication {
   char** dart_entrypoint_arguments;
   HalcyonChannels* channels;
   gchar* pending_open_file;
+  HalcyonGpuChoice* gpu_choice;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -107,7 +108,8 @@ static void my_application_activate(GApplication* application) {
   // mirroring macos/Runner/AppDelegate.swift and
   // windows/runner/halcyon_channels.cpp:46-94.
   self->channels = halcyon_channels_new(
-      fl_engine_get_binary_messenger(fl_view_get_engine(view)));
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      self->gpu_choice);
 
   // Dart has certainly not registered its halcyon/open_with handler yet; the
   // channel is push-only precisely so Flutter buffers this until it does
@@ -182,6 +184,7 @@ static void my_application_dispose(GObject* object) {
     halcyon_channels_free(self->channels);
     self->channels = nullptr;
   }
+  g_clear_pointer(&self->gpu_choice, halcyon_gpu_choice_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -195,15 +198,16 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {}
 
-MyApplication* my_application_new() {
+MyApplication* my_application_new(HalcyonGpuChoice* gpu_choice) {
   // Set the program name to the application ID, which helps various systems
   // like GTK and desktop environments map this running application to its
   // corresponding .desktop file. This ensures better integration by allowing
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID,
-                                     "flags", G_APPLICATION_NON_UNIQUE,
-                                     nullptr));
+  MyApplication* self = MY_APPLICATION(
+      g_object_new(my_application_get_type(), "application-id", APPLICATION_ID,
+                   "flags", G_APPLICATION_NON_UNIQUE, nullptr));
+  self->gpu_choice = gpu_choice;
+  return self;
 }

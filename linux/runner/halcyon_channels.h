@@ -3,6 +3,8 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "gpu_choice.h"
+
 G_BEGIN_DECLS
 
 // Halcyon's Linux native bridges. Mirrors macos/Runner/AppDelegate.swift and
@@ -21,7 +23,10 @@ typedef struct _HalcyonChannels HalcyonChannels;
 // channel additionally arms a real /proc/pressure/memory PSI trigger on
 // Linux (OQ-R5 reversed the earlier register-and-silent plan); see the
 // design doc cited in halcyon_channels.cc.
-HalcyonChannels* halcyon_channels_new(FlBinaryMessenger* messenger);
+// halcyon/gpu (gpu_choice_channel.dart) reads `gpu_choice`, which the caller
+// keeps alive longer than the channels.
+HalcyonChannels* halcyon_channels_new(FlBinaryMessenger* messenger,
+                                      const HalcyonGpuChoice* gpu_choice);
 
 // Pushes `path` to Dart on halcyon/open_with as method `openFile` with a bare
 // String argument (open_with_channel.dart:36-38).

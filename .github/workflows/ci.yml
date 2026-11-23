@@ -54,7 +54,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.6'
+          flutter-version: '3.50.1'
           channel: 'stable'
           # R-8 cache added in F6 after R-7 assertions are green (Spec §6)
 
@@ -124,7 +124,7 @@ jobs:
           # pinned to ceyx v0.1.34 (f05458d0); bump all three ref sites together (see ci.yml header)
 
       # architecture: the action's own default is runner.arch, so every leg but
-      # windows-arm is unchanged. Flutter 3.44.6 ships no windows-arm64 SDK, so
+      # windows-arm is unchanged. Flutter 3.50.1 ships no windows-arm64 SDK, so
       # that leg installs the x64 SDK and scripts/ci provision swaps in arm64
       # Dart. linux-arm skips the action (flutter_source: git) and is installed
       # by its provision step instead. (action.yaml@v2: input `architecture`,
@@ -132,7 +132,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: ${{ matrix.flutter_source != 'git' }}
         with:
-          flutter-version: '3.44.6'
+          flutter-version: '3.50.1'
           channel: 'stable'
           architecture: ${{ matrix.flutter_arch || runner.arch }}
           # R-8 cache added in F6 after R-7 assertions are green (Spec §6)

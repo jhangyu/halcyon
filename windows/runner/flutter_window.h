@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "gpu_choice.h"
 #include "halcyon_native.h"
 #include "win32_window.h"
 
@@ -14,7 +15,9 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  // |gpu_choice| is the GPU the engine was asked for (main.cpp).
+  FlutterWindow(const flutter::DartProject& project,
+                halcyon::GpuChoice gpu_choice);
   virtual ~FlutterWindow();
 
   // Records the file Windows handed the app on the command line (shell
@@ -40,6 +43,10 @@ class FlutterWindow : public Win32Window {
   // and destroyed in OnDestroy BEFORE |flutter_controller_|, since the
   // channels hold a messenger borrowed from the engine.
   std::unique_ptr<halcyon::Channels> channels_;
+
+  // The GPU choice; the engine adapter is added in OnCreate. Outlives
+  // |channels_|, which reads it.
+  halcyon::GpuChoice gpu_choice_;
 
   // File passed on the command line at launch, pending delivery to Dart.
   std::string launch_file_;

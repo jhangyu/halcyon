@@ -4,7 +4,7 @@ subosito/flutter-action selects the SDK by runner architecture, and Flutter
 publishes no Linux arm64 SDK archive, so the arm leg clones the tag instead.
 All facts (tag, destination) arrive as argv from targets.py (G-5); this file
 names no platform. Stdlib only, run as a script:
-``install_flutter.py --tag 3.44.6 --dest ~/flutter``. Appends <dest>/bin to
+``install_flutter.py --tag 3.50.1 --dest ~/flutter``. Appends <dest>/bin to
 $GITHUB_PATH when set (later workflow steps see it) and bootstraps with an
 absolute-path ``flutter --version``.
 """
