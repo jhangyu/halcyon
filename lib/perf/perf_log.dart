@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' show FramePhase;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/painting.dart';
@@ -197,6 +198,16 @@ class PerfLog {
         final buildUs = t.buildDuration.inMicroseconds;
         final rasterUs = t.rasterDuration.inMicroseconds;
         final totalUs = t.totalSpan.inMicroseconds;
+        // Every rendered frame, so tools/perf/analyze_perf.py can count frames
+        // drawn while the app is idle. Timeline.now and FrameTiming share the
+        // engine trace clock, so `at` (this log's clock) = now - lag. A lag
+        // larger than the engine's ~100 ms report batch means the clocks differ.
+        final lagUs = developer.Timeline.now -
+            t.timestampInMicroseconds(FramePhase.rasterFinish);
+        log(
+          'frame|at=${us - lagUs}|build_us=$buildUs'
+          '|raster_us=$rasterUs|lag_us=$lagUs',
+        );
         // 17ms budget (~60fps), matching AC3's "frame_overrun" marker.
         if (totalUs > 17000) {
           log(

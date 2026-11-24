@@ -389,6 +389,60 @@ def concurrency_share(wins):
             max(share), median)
 
 
+# A frame within this long after the last activity still belongs to that
+# activity (the final paint and the engine's report batching land just after).
+ACTIVITY_SETTLE_US = 300_000
+
+
+def frame_activity(events):
+    """Count rendered `frame` events inside vs outside activity.
+
+    Activity = each photo switch (`nav` until the first `image.painted` of that
+    id, or the next nav) plus every decode window (req_start..req_end), each
+    extended by ACTIVITY_SETTLE_US. A frame outside all of it was drawn while
+    the app had no input, no decode and no switch in flight.
+    -> dict; frames is a string when the log has no `frame` events (older capture).
+    """
+    frames = sorted(int(kv["at"]) for _, name, kv in events
+                    if name == "frame" and "at" in kv)
+    navs = [(us, _id_of(kv)) for us, name, kv in events if name == "nav"]
+    painted = {}
+    for us, name, kv in events:
+        if name == "image.painted":
+            painted.setdefault(_id_of(kv), []).append(us)
+    switches = []
+    for i, (t0, pid) in enumerate(navs):
+        nxt = navs[i + 1][0] if i + 1 < len(navs) else float("inf")
+        ends = [u for u in painted.get(pid, []) if t0 <= u <= nxt]
+        switches.append((t0, (ends[0] if ends else min(nxt, t0))
+                         + ACTIVITY_SETTLE_US))
+    busy = sorted(switches + [(a, b + ACTIVITY_SETTLE_US)
+                              for a, b in decode_windows(events)])
+    merged = []
+    for a, b in busy:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    in_busy = lambda t: any(a <= t <= b for a, b in merged)
+    idle_frames = sum(1 for t in frames if not in_busy(t))
+    first, last = events[0][0], events[-1][0]
+    idle_s = ((last - first) - sum(min(b, last) - max(a, first)
+                                   for a, b in merged
+                                   if b >= first and a <= last)) / 1e6
+    per_switch = [sum(1 for t in frames if a <= t <= b) for a, b in switches]
+    return {
+        "frames": len(frames) if frames else "n/a (no frame events)",
+        "idle_frames": idle_frames,
+        "idle_s": idle_s,
+        "idle_fps": idle_frames / idle_s if idle_s > 0 else 0.0,
+        "switches": len(switches),
+        "frames_per_switch": (sum(per_switch) / len(per_switch)
+                              if per_switch else 0.0),
+        "frames_per_switch_max": max(per_switch) if per_switch else 0,
+    }
+
+
 def summarise_log(path):
     events = parse_log(path)
     span_s = (events[-1][0] - events[0][0]) / 1e6
@@ -442,6 +496,7 @@ def summarise_log(path):
         "conc_share": share,
         "conc_max": max_level,
         "conc_median": median_level,
+        "frame_activity": frame_activity(events),
         "idle_runs": idle_runs,
         "safeguard_runs": safeguard,
         "safeguard_pct": _pct(safeguard, idle_runs + safeguard),
@@ -456,6 +511,13 @@ LOG_ROWS = [
     ("stall mode", ("stall", "mode"), "{}"),
     ("UI lateness (ms)", ("stall", "late_ms"), "{:,}"),
     ("stall duty cycle (%)", ("stall", "duty_pct"), "{:.1f}"),
+    ("frames rendered (all)", ("frame_activity", "frames"), "{}"),
+    ("idle seconds (no input/decode/switch)", ("frame_activity", "idle_s"), "{:.1f}"),
+    ("frames rendered while idle", ("frame_activity", "idle_frames"), "{:,}"),
+    ("idle frames per second", ("frame_activity", "idle_fps"), "{:.2f}"),
+    ("photo switches (nav)", ("frame_activity", "switches"), "{:,}"),
+    ("frames per switch (mean)", ("frame_activity", "frames_per_switch"), "{:.1f}"),
+    ("frames per switch (max)", ("frame_activity", "frames_per_switch_max"), "{:,}"),
     ("frame_overrun count", "overrun_n", "{:,}"),
     ("overrun total p50 (ms)", "overrun_p50", "{:.0f}"),
     ("overrun total p90 (ms)", "overrun_p90", "{:.0f}"),
