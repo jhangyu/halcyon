@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false        # lets sibling OS jobs finish; a job still fails when it fails
       matrix:
-        os: [macos-14, windows-latest, ubuntu-latest]
+        os: [macos-26, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     env:
       # Belt-and-suspenders alongside scripts/ci/run.py's explicit
@@ -96,7 +96,7 @@ jobs:
   # Six legs: two macOS architectures plus windows/linux (x64 and arm64), all built and
   # asserted on every push/pull_request (not just at release tag), so the
   # compile claim stays continuously maintained. The macOS pair BOTH run on
-  # macos-14 (Apple silicon): the x64 leg is a CROSS-COMPILE (`--macos-arch
+  # macos-26 (Apple silicon): the x64 leg is a CROSS-COMPILE (`--macos-arch
   # x86_64`, rendered by scripts/ci/targets.py), not an Intel runner. That is
   # deliberate — it matches how the capability was first proved locally and
   # avoids depending on the retiring macos-13 Intel image — and it has a
@@ -114,8 +114,8 @@ jobs:
       fail-fast: false        # lets sibling matrix legs finish; a leg still fails when it fails
       matrix:
         include:
-          - {os: macos-14,       target: macos}
-          - {os: macos-14,       target: macos-x64}
+          - {os: macos-26,       target: macos}
+          - {os: macos-26,       target: macos-x64}
           - {os: windows-latest, target: windows}
           - {os: ubuntu-latest,  target: linux}
           # Native arm64 runners (armci campaign): no cross-compile here, so the

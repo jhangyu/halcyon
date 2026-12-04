@@ -130,7 +130,7 @@ class TargetsAssertionListsTest(unittest.TestCase):
         # smuggled in as a platform name.
         entry = targets.TARGETS["macos-x64"]
         self.assertEqual(entry["assert_platform"], "macos")
-        self.assertEqual(entry["runs_on"], "macos-14")
+        self.assertEqual(entry["runs_on"], "macos-26")
 
     def test_rosetta_rejection_comment_present_exactly_once(self):
         source = (CI_PKG_DIR / "targets.py").read_text(encoding="utf-8")

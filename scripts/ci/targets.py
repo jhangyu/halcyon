@@ -55,7 +55,7 @@ TARGETS: dict = {
     "macos": {
         "build_target": "macos",
         "assert_platform": "macos",
-        "runs_on": "macos-14",
+        "runs_on": "macos-26",
         # --fetch-native: as of the HALCYON-MIGRATION campaign (2026-09, tag
         # v0.1.8) macOS is fetched from the ceyx release pin, the same as
         # windows/linux, rather than keeping its dylibs committed (six at the
@@ -122,12 +122,12 @@ TARGETS: dict = {
         # is not a platform here; it is asserted directly, by H-ARCH and
         # H-DECODER-ARCH, against expected_arch=x86_64.
         "assert_platform": "macos",
-        # macos-14 (Apple silicon), not macos-13 (Intel): this leg is a
+        # macos-26 (Apple silicon), not macos-13 (Intel): this leg is a
         # cross-compile, which is exactly what the local proof did, and it keeps
         # both macOS legs on one runner image rather than depending on the
         # retiring Intel image. The cost is stated, not hidden — see the
         # H-CEYX-SYMBOLS omission in "assertions" below.
-        "runs_on": "macos-14",
+        "runs_on": "macos-26",
         "build_flags": ["--macos-arch", "x86_64", "--fetch-native"],
         # Identical to the arm64 leg: same Podfile, same gitignored
         # Flutter-Generated.xcconfig that only `pub get` creates.
@@ -430,7 +430,7 @@ TARGETS: dict = {
 # label in a workflow matrix with no entry here fails `ci.py prepush` loudly
 # (and the policy test), so a leg can never silently drop out of the local gate.
 RUNNER_HOST: dict = {
-    "macos-14": ("macos", "arm64"),
+    "macos-26": ("macos", "arm64"),
     "windows-latest": ("windows", "x86_64"),
     "ubuntu-latest": ("linux", "x86_64"),
     "ubuntu-24.04-arm": ("linux", "arm64"),
