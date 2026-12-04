@@ -285,6 +285,23 @@ def _git_head(repo):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def _link_ceyx_samples(ceyx_src, ceyx, out):
+    """Links every git-ignored, non-dotfile entry of ceyx image_samples/ in the
+    source checkout into the fresh ceyx clone (read-only test data that git does
+    not carry). Same rule as ceyx native/scripts/worktree_outputs.py sample_entries."""
+    r = run.run(["git", "-C", os.fspath(ceyx_src), "ls-files", "--others", "--ignored",
+                 "--exclude-standard", "--directory", "image_samples"])
+    if r.returncode:
+        raise RuntimeError(f"listing ignored samples of {ceyx_src} failed: {r.stderr}")
+    entries = [p.rstrip("/") for p in r.stdout.split("\n")
+               if p and not Path(p.rstrip("/")).name.startswith(".")]
+    for relative in entries:
+        link = ceyx / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(ceyx_src / relative, target_is_directory=(ceyx_src / relative).is_dir())
+    out.append(f"CEYX-SAMPLES linked {len(entries)} ignored entries from {ceyx_src}")
+
+
 def _rmtree(path):
     def _writable(func, target, _exc):
         os.chmod(target, stat.S_IWRITE)
@@ -395,6 +412,7 @@ def _clone_pair(layout, head, clone, ref, out):
         if r.returncode:
             raise RuntimeError(f"ceyx clone/checkout of pinned ref {ref} failed "
                                f"(is {ref} present in {ceyx_src}?)")
+    _link_ceyx_samples(ceyx_src, ceyx, out)
     out.append(f"CEYX-REF {ref} (pinned by the workflows) CEYX-HEAD {_git_head(ceyx)}")
     pin = _pin(clone)
     out += _seed([_cache_dir(layout.source, pin), layout.cache / pin["tag"]],
@@ -566,7 +584,26 @@ def judge_tests(run_tests_output, raw_rc, clone):
     return rc, lines
 
 
+def _stage_host_library(layout):
+    """Copies the pin-verified ceyx plugin/<os>/Libraries that the host-arch
+    leg fetched into the main clone's ceyx, which `tests` (ceyx-library group)
+    reads. Returns a log line; raises when no such leg ran."""
+    os_name, arch = host_key()
+    for name, spec in targets.TARGETS.items():
+        runner_host = targets.RUNNER_HOST.get(spec["runs_on"])
+        if runner_host == (os_name, arch) and targets.HOST_ARCH.get(spec["expected_arch"]) == arch:
+            source = layout.leg_clone(name).parent / "ceyx" / "plugin" / os_name / "Libraries"
+            if not source.is_dir():
+                raise RuntimeError(f"tests need the {name} leg's fetched libraries at {source}; "
+                                   "run that leg's provision/build step first")
+            destination = layout.clone.parent / "ceyx" / "plugin" / os_name / "Libraries"
+            shutil.copytree(source, destination, dirs_exist_ok=True)
+            return f"CEYX-LIBRARIES staged {source} -> {destination}"
+    raise RuntimeError(f"no workflow target runs natively on {os_name}/{arch}")
+
+
 def _step_tests(layout, log_path):
+    stage_line = _stage_host_library(layout)
     argv = [sys.executable, os.fspath(layout.clone / "scripts" / "run_tests.py")]
     r = run.run(argv, cwd=layout.clone)
     output = r.stdout + r.stderr
@@ -575,7 +612,7 @@ def _step_tests(layout, log_path):
         if line.startswith("TESTS-RED"):
             print(line)
     report.write_log(log_path, header=" ".join(r.argv),
-                     body=output + "\n" + "\n".join(lines), rc=rc)
+                     body=stage_line + "\n" + output + "\n" + "\n".join(lines), rc=rc)
     return rc
 
 
