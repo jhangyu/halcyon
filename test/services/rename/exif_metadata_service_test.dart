@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/services/rename/exif_metadata_service.dart';
@@ -26,14 +26,14 @@ void main() {
   });
 
   test(
-    'callbacks that capture an unsendable Timer do not reach the isolate',
+    'callbacks that capture an unsendable ReceivePort do not reach the isolate',
     () async {
-      final timer = Timer(const Duration(hours: 1), () {});
-      addTearDown(timer.cancel);
+      final port = ReceivePort();
+      addTearDown(port.close);
       final result = await ExifMetadataService.readBatch(
         ['/nonexistent/exif_timer.jpg'],
-        onProgress: (_, __) => timer.isActive,
-        isCancelled: () => !timer.isActive,
+        onProgress: (_, __) => port.hashCode,
+        isCancelled: () => port.hashCode == 0,
       );
       expect(result, [null]);
     },
