@@ -61,9 +61,8 @@ const int kPayloadByteBudget = 256 * 1024 * 1024;
 class PhotoPayloadCache {
   PhotoPayloadCache({
     int byteBudget = kPayloadByteBudget,
-    void Function(String id)? onEvicted,
-  }) : _byteBudget = byteBudget < 1 ? 1 : byteBudget,
-       _onEvicted = onEvicted;
+    this._onEvicted,
+  }) : _byteBudget = byteBudget < 1 ? 1 : byteBudget;
 
   /// Reports every id dropped BY BUDGET PRESSURE, after the entry is gone (so a
   /// handler that re-reads [contains] sees the truth).

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme_tokens.dart';
 
 /// D1's `.block` (D1.html:65): the bordered card each control sits inside.

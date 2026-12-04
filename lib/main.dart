@@ -5,7 +5,7 @@ import 'package:ceyx/ceyx.dart'
         CeyxDisplaySurface,
         DngDecoderService,
         ceyxPhysicalMemoryBytes;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'memory_pressure_wiring.dart';

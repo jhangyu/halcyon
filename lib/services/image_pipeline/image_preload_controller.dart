@@ -117,10 +117,10 @@ class ImagePreloadController {
     // the pre-D behaviour passes null.
     PointerYuv420PayloadEncoder? pointerYuv420PayloadEncoder =
         encodeJpegFromNativeYuv420,
-    RetentionPolicy retention = const RetentionPolicy.floor(),
+    this._retention = const RetentionPolicy.floor(),
     int decodeLaneWidth = 1,
     FrameHook? scheduleFrameCallback,
-    int publicationsPerFrame = 1,
+    this._publicationsPerFrame = 1,
     int? inflightByteBudget,
     // The machine's total physical memory, used ONLY as the safety ceiling of
     // the decode byte budget (decision D1-a). Optional with a null default:
@@ -129,42 +129,16 @@ class ImagePreloadController {
     // the behaviour before the ceiling existed.
     int? physicalMemoryBytes,
     CompositeGate compositeGate = immediateCompositeGate,
-    // Test-only seam (test-speedup campaign 2026-09-06): lets tests shrink
-    // the production 250ms tier-2 quiet period instead of waiting it out in
-    // real time. Production callers must not pass this.
-    Duration navigationDebounce = tierTwoNavigationDebounce,
-    // The clock behind the tier-2 navigation debounce and the sidebar's scroll
-    // debounce. Production passes nothing and gets the real timer.
-    TimerFactory createTimer = Timer.new,
-    // The decoder supplier the DEFERRED full-size residency job consults
-    // (compressed-residency v2 Task 4). OPT-IN: null -- the default -- means
-    // the job takes the already-specced "no decoder" abandon exit (plan Task 3
-    // Behavior) BEFORE it buys a decode, so a caller that does not name this
-    // argument gets scheduling, guards, dedup and abandon accounting but no
-    // deferred decode.
-    //
-    // It is separate from [dngDecoder] rather than derived from it because the
-    // deferred job's decode is an EXTRA decode of a path the caller may already
-    // be counting; the pre-existing decode-arithmetic tests must be able to
-    // keep their exact counts without a timing-dependent threshold, and the
-    // four tests the plan pins as "green, unedited" must not need an edit at
-    // all.
-    //
-    // PRODUCTION MUST PASS THIS. `app_state.dart` supplies the real decoder
-    // explicitly; if that argument were dropped, compressed residency would go
-    // silently absent in a shipped binding while every test stayed green.
-    DngFullDecoder? Function()? deferredEncodeDecoder,
+    this._navigationDebounce = tierTwoNavigationDebounce,
+    this._createTimer = Timer.new,
+    this._deferredEncodeDecoder,
     // User ruling 2026-10-23 (D9): the full-resolution viewer shows the files
     // [viewsThroughDisplaySurface] selects through native GPU display
     // surfaces. The composition root (main.dart, through AppState) passes
     // `CeyxDisplaySurface.create`; tests pass a GPU-free fake, so they drive
     // the same route.
     required DisplaySurfaceFactory createDisplaySurface,
-  }) : _deferredEncodeDecoder = deferredEncodeDecoder,
-       _navigationDebounce = navigationDebounce,
-       _createTimer = createTimer,
-       _retention = retention,
-       _explicitInflightByteBudgetOverride = inflightByteBudget,
+  }) : _explicitInflightByteBudgetOverride = inflightByteBudget,
        _physicalMemoryBytes = physicalMemoryBytes,
        _inflight = InflightBytesBudget(
          maxBytes:
@@ -180,7 +154,6 @@ class ImagePreloadController {
          ),
        ),
        _frameHook = scheduleFrameCallback,
-       _publicationsPerFrame = publicationsPerFrame,
        _compositeGate = compositeGate,
        _source = PhotoSource(
          loader: imageLoader,

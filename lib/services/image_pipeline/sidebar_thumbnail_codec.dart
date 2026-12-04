@@ -66,7 +66,7 @@ Future<Uint8List> sidebarCacheBytes(
     final height = frame.image.height;
     frame.image.dispose();
     if (data == null) return encoded;
-    return encodeJpegFromRgba(
+    return await encodeJpegFromRgba(
       data.buffer.asUint8List(),
       width: width,
       height: height,

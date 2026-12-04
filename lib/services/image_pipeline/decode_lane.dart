@@ -78,11 +78,9 @@ typedef LaneKey = (LaneTaskKind kind, String id);
 class DecodeLane {
   DecodeLane({
     int width = 1,
-    InflightBytesBudget? budget,
-    void Function()? onBodySettled,
-  })  : _width = width < 1 ? 1 : width,
-        _budget = budget,
-        _onBodySettled = onBodySettled;
+    this._budget,
+    this._onBodySettled,
+  })  : _width = width < 1 ? 1 : width;
 
   /// Called after every task body settles (its resources already given back)
   /// and again after its runner retires, so a listener that re-reads

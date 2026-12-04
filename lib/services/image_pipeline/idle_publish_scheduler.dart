@@ -53,12 +53,10 @@ const Duration kIdleInputSettleWindow = Duration(milliseconds: 150);
 /// This class knows nothing about images or the pipeline: it hands out slots.
 class IdlePublishScheduler {
   IdlePublishScheduler({
-    Duration safeguard = kIdlePublishSafeguard,
-    Duration settleWindow = kIdleInputSettleWindow,
-    DateTime Function() now = DateTime.now,
-  }) : _safeguard = safeguard,
-       _settleWindow = settleWindow,
-       _now = now;
+    this._safeguard = kIdlePublishSafeguard,
+    this._settleWindow = kIdleInputSettleWindow,
+    this._now = DateTime.now,
+  });
 
   final Duration _safeguard;
   final Duration _settleWindow;

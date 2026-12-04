@@ -3,7 +3,7 @@ import 'dart:async';
 // dart:typed_data is not imported: package:flutter/services.dart (added for
 // LogicalKeyboardKey) already re-exports Uint8List.
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxEncodeService;
 import 'package:file_selector/file_selector.dart';
@@ -133,14 +133,11 @@ class AppState extends ChangeNotifier {
     ExifBatchReader? exifReader,
     RetentionPolicy retention = const RetentionPolicy.floor(),
     int? physicalMemoryBytes,
-    Duration exifDebounce = kSelectionExifDebounce,
-    void Function()? requestNativeReclaim,
-    CeyxEncodeService? encodeService,
+    this._exifDebounce = kSelectionExifDebounce,
+    this._requestNativeReclaim,
+    this._encodeService,
     DisplaySurfaceFactory? createDisplaySurface,
-  }) : _requestNativeReclaim = requestNativeReclaim,
-       _encodeService = encodeService,
-       _exifDebounce = exifDebounce,
-       _scanner = scanner ?? PhotoLibraryScanner(),
+  }) : _scanner = scanner ?? PhotoLibraryScanner(),
        _exifReader = exifReader ?? ExifMetadataService.readBatch,
        _statusStore = statusStore ?? PhotoStatusStore(),
        _fileActions = fileActions ?? PhotoFileActions(),

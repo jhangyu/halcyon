@@ -26,16 +26,16 @@ import 'thumbnail_derivation.dart';
 /// second place that builds providers is a second place that decides cache keys.
 class SidebarThumbnailController {
   SidebarThumbnailController({
-    required SourcePayload? Function(String id) peekPayload,
-    required bool Function(String id) hasPayload,
-    required bool Function(String id) isPreviewPermanentMiss,
-    required DecodeLane decodeLane,
-    required Future<void> Function(PhotoItem item) ensurePayload,
-    required Set<String> Function() retentionIds,
-    required VoidCallback republishEvictionPriority,
+    required this._peekPayload,
+    required this._hasPayload,
+    required this._isPreviewPermanentMiss,
+    required this._decodeLane,
+    required this._ensurePayload,
+    required this._retentionIds,
+    required this._republishEvictionPriority,
     required PipelineProgress progress,
-    required TimerFactory createTimer,
-    void Function(String id)? onTileLanded,
+    required this._createTimer,
+    this._onTileLanded,
     // Construction default for this class's OWN unit tests only: production
     // always passes the derived width explicitly (`deriveQueueWidth:
     // _stageWidths.derive` in ImagePreloadController), and a live change
@@ -44,20 +44,11 @@ class SidebarThumbnailController {
     // such concept any more (user ruling 2026-09-06: every stage pool is as
     // wide as the one configured decode width).
     int deriveQueueWidth = 2,
-  }) : _onTileLanded = onTileLanded,
-       _peekPayload = peekPayload,
-       _hasPayload = hasPayload,
-       _isPreviewPermanentMiss = isPreviewPermanentMiss,
-       _decodeLane = decodeLane,
-       _ensurePayload = ensurePayload,
-       _retentionIds = retentionIds,
-       _progress = progress,
-       _createTimer = createTimer,
+  }) : _progress = progress,
        _deriveQueue = DeriveQueue(
          width: deriveQueueWidth,
          onJobSettled: progress.markSettled,
-       ),
-       _republishEvictionPriority = republishEvictionPriority;
+       );
 
   /// The owner's completion signal: every sweep and derive job reports to it.
   final PipelineProgress _progress;

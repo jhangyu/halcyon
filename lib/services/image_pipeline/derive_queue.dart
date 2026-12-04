@@ -17,9 +17,8 @@ class DeriveQueue {
   DeriveQueue({
     int width = 2,
     this.jobTimeout = const Duration(seconds: 5),
-    void Function()? onJobSettled,
-  }) : _width = width < 1 ? 1 : width,
-       _onJobSettled = onJobSettled;
+    this._onJobSettled,
+  }) : _width = width < 1 ? 1 : width;
 
   /// Called after every job settles and its slot is free again. The owner
   /// wires its `PipelineProgress.markSettled` here.

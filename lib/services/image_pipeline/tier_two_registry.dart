@@ -27,10 +27,9 @@ import 'raw_full_res_image.dart';
 /// the ONLY place the four terms of the conjunction exist.
 class TierTwoRegistry {
   TierTwoRegistry({
-    required SourcePayload? Function(String id) currentPayloadFor,
-    void Function(String id)? onStateChanged,
-  }) : _currentPayloadFor = currentPayloadFor,
-       _onStateChanged = onStateChanged;
+    required this._currentPayloadFor,
+    this._onStateChanged,
+  });
 
   /// The controller's CURRENT payload for an id -- bound to
   /// `PhotoPayloadCache.peek`. Injected rather than holding the cache itself,

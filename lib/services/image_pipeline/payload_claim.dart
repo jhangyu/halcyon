@@ -12,9 +12,9 @@ enum PayloadClaimOwner { producer, laneQueue, offLaneEncode }
 class PayloadClaim {
   PayloadClaim({
     required this.id,
-    required PayloadClaimOwner owner,
+    required this._owner,
     required this.generation,
-  }) : _owner = owner;
+  });
 
   final String id;
 

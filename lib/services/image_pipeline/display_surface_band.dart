@@ -67,14 +67,11 @@ class _Entry {
 /// folder switch ([reset]) releases every surface.
 class DisplaySurfaceBand extends ChangeNotifier {
   DisplaySurfaceBand({
-    required DisplaySurfaceFactory createSurface,
-    required DisplayOrientationFor orientationFor,
-    required DisplaySurfaceVerdict viewsThroughSurface,
-    required VoidCallback onSettled,
-  }) : _createSurface = createSurface,
-       _orientationFor = orientationFor,
-       _viewsThroughSurface = viewsThroughSurface,
-       _onSettled = onSettled;
+    required this._createSurface,
+    required this._orientationFor,
+    required this._viewsThroughSurface,
+    required this._onSettled,
+  });
 
   final DisplaySurfaceFactory _createSurface;
   final DisplayOrientationFor _orientationFor;

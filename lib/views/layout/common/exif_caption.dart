@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:halcyon_flutter/models/rename_rule.dart' show ExifMetadata;
 

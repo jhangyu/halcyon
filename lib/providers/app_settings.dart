@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' show immutable;
-import 'package:flutter/material.dart' show ThemeMode;
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:shared_preferences/shared_preferences.dart';
 

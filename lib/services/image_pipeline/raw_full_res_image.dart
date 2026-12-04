@@ -36,8 +36,8 @@ class RawFullResImage extends ImageProvider<RawFullResImage> {
     required this.payloadIdentity,
     required this.width,
     required this.height,
-    required ui.Image image,
-  }) : _image = image;
+    required ui.Image this._image,
+  });
 
   /// Identity anchor -- typically the window-resolution payload object this
   /// full-resolution upgrade was decoded on behalf of. Compared with

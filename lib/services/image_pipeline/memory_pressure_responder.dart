@@ -72,10 +72,9 @@ abstract class MemoryPressureTarget {
 /// restores unconditionally.
 class MemoryPressureResponder {
   MemoryPressureResponder({
-    required MemoryPressureMonitor monitor,
-    required MemoryPressureTarget target,
-  }) : _monitor = monitor,
-       _target = target;
+    required this._monitor,
+    required this._target,
+  });
 
   final MemoryPressureMonitor _monitor;
   final MemoryPressureTarget _target;

@@ -29,29 +29,16 @@ import 'photo_payload.dart';
 /// comment at that enqueue for why that was wrong and what it changes.
 class DeferredFullSizeEncoder {
   DeferredFullSizeEncoder({
-    required DecodeLane lane,
-    required DngFullDecoder? Function() dngDecoder,
-    required PayloadEncoder encoder,
-    PointerPayloadEncoder? pointerEncoder,
-    required int? Function(String id) exifOrientationFor,
-    required SourcePayload? Function(String id) currentPayloadFor,
-    required bool Function(String id) isRetained,
-    required void Function(
-      String id,
-      SourcePayload previous,
-      EncodedPayload replacement,
-    )
-    onEncoded,
-    required Future<void> Function() awaitIdleSlot,
-  }) : _lane = lane,
-       _dngDecoder = dngDecoder,
-       _encoder = encoder,
-       _pointerEncoder = pointerEncoder,
-       _exifOrientationFor = exifOrientationFor,
-       _currentPayloadFor = currentPayloadFor,
-       _isRetained = isRetained,
-       _onEncoded = onEncoded,
-       _awaitIdleSlot = awaitIdleSlot;
+    required this._lane,
+    required this._dngDecoder,
+    required this._encoder,
+    this._pointerEncoder,
+    required this._exifOrientationFor,
+    required this._currentPayloadFor,
+    required this._isRetained,
+    required this._onEncoded,
+    required this._awaitIdleSlot,
+  });
 
   final DecodeLane _lane;
   final DngFullDecoder? Function() _dngDecoder;

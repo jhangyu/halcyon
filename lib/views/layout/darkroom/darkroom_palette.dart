@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../theme_tokens.dart';
 
 /// The `darkroom` theme's own palette, for both brightnesses.

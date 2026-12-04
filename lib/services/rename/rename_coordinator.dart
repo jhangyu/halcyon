@@ -31,34 +31,18 @@ const String kRenameCancelledMessage = '已取消重新命名';
 /// decision entry for this extraction.
 class RenameCoordinator {
   RenameCoordinator({
-    required PhotoStatusStore statusStore,
-    required List<PhotoItem> Function() itemsOf,
-    required Directory? Function() dirOf,
-    required String? Function() selectedIdOf,
-    required Future<Map<String, ExifMetadata?>> Function(
-      List<PhotoItem> items, {
-      void Function(int done, int total)? onProgress,
-      bool Function()? isCancelled,
-    })
-    readMetadata,
-    required void Function(StatusMessage message) showStatus,
-    required Future<void> Function(Directory dir, {String? targetSelectionId})
-    reloadFolder,
-    required VoidCallback notify,
-    required Future<void> Function() pauseFileReads,
-    required VoidCallback resumeFileReads,
+    required this._statusStore,
+    required this._itemsOf,
+    required this._dirOf,
+    required this._selectedIdOf,
+    required this._readMetadata,
+    required this._showStatus,
+    required this._reloadFolder,
+    required this._notify,
+    required this._pauseFileReads,
+    required this._resumeFileReads,
     @visibleForTesting FileStatProbe statFile = _statFile,
-  }) : _statusStore = statusStore,
-       _itemsOf = itemsOf,
-       _dirOf = dirOf,
-       _selectedIdOf = selectedIdOf,
-       _readMetadata = readMetadata,
-       _showStatus = showStatus,
-       _reloadFolder = reloadFolder,
-       _notify = notify,
-       _pauseFileReads = pauseFileReads,
-       _resumeFileReads = resumeFileReads,
-       _stat = statFile;
+  }) : _stat = statFile;
 
   final PhotoStatusStore _statusStore;
   final List<PhotoItem> Function() _itemsOf;

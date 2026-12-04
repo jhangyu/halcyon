@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../../services/platform/gpu_choice_channel.dart';
 import '../theme_tokens.dart';

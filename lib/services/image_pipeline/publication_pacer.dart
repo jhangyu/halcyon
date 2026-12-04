@@ -25,12 +25,11 @@ class PublicationPacer {
     // count-only behaviour byte for byte.
     int perFrameBytes = 1 << 62,
     int maxQueued = 4,
-    bool Function(String id)? isSelected,
+    this._isSelected,
   })  : _frameHook = scheduleFrameCallback,
         _perFrame = perFrame < 1 ? 1 : perFrame,
         _perFrameBytes = perFrameBytes < 1 ? 1 : perFrameBytes,
-        _maxQueued = maxQueued < 1 ? 1 : maxQueued,
-        _isSelected = isSelected;
+        _maxQueued = maxQueued < 1 ? 1 : maxQueued;
 
   final FrameHook? _frameHook;
   final int _perFrame;

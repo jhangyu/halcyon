@@ -118,30 +118,19 @@ typedef FullSizeProviderFor = ImageProvider Function(SourcePayload payload);
 /// single-owned.
 class TierTwoScheduler {
   TierTwoScheduler({
-    required TierTwoRegistry registry,
-    required DecodeLane lane,
-    required SourcePayload? Function(String id) currentPayloadFor,
+    required this._registry,
+    required this._lane,
+    required this._currentPayloadFor,
     required FullSizeProviderFor fullSizeProviderFor,
-    required EnsurePayload ensurePayload,
-    required DngFullDecoder? Function() dngDecoder,
-    required int? Function(String id) exifOrientationFor,
-    required bool Function(String id) shownOnDisplaySurface,
-    required Duration navigationDebounce,
-    TimerFactory createTimer = Timer.new,
-    CompositeGate compositeGate = immediateCompositeGate,
-    PublishPacer publishPacer = immediatePublishPacer,
-  }) : _createTimer = createTimer,
-       _registry = registry,
-       _lane = lane,
-       _currentPayloadFor = currentPayloadFor,
-       _fullSizeProviderForPayload = fullSizeProviderFor,
-       _ensurePayload = ensurePayload,
-       _dngDecoder = dngDecoder,
-       _exifOrientationFor = exifOrientationFor,
-       _shownOnDisplaySurface = shownOnDisplaySurface,
-       _navigationDebounce = navigationDebounce,
-       _compositeGate = compositeGate,
-       _publishPacer = publishPacer;
+    required this._ensurePayload,
+    required this._dngDecoder,
+    required this._exifOrientationFor,
+    required this._shownOnDisplaySurface,
+    required this._navigationDebounce,
+    this._createTimer = Timer.new,
+    this._compositeGate = immediateCompositeGate,
+    this._publishPacer = immediatePublishPacer,
+  }) : _fullSizeProviderForPayload = fullSizeProviderFor;
 
   /// Count of catch-up re-enqueues issued by [_enqueueLoad] (the sweep path
   /// TC-984 exists to pin the order of). Incremented, never reset, so a test

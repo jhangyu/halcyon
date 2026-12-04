@@ -1,5 +1,5 @@
 import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxDisplaySurfaceView;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION

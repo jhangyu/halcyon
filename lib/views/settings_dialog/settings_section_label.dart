@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme_tokens.dart';
 
 /// D1's `.section-label` (D1.html:56-60): uppercase caption plus a hairline
