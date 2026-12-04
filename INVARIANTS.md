@@ -172,10 +172,13 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **行為**: Settings expose a user-facing GPU device option (default: the integrated GPU on machines with an integrated
   and a discrete GPU). Decodes queue for free VRAM; the settings UI shows the effective (VRAM-limited) parallelism next to
   the user's own lane setting. The user's setting itself stays unclamped (INV-8 range 1..8 holds).
-- **適用平台**: all.
+- **適用平台**: the decode parallelism display applies to all; the GPU device option applies to Windows and Linux only.
+  macOS and Android hide the option because each has one GPU, so there is nothing to choose
+  (`lib/services/platform/gpu_choice_channel.dart` `supported`).
 - **驗證方式**: user review of the settings UI on a dual-GPU machine.
 - **對應測試名**: none — user visual review.
-- **裁決出處**: user rulings 2026-10-23 (D2 "Default to the integrated GPU; add a user-facing device option." and D3).
+- **裁決出處**: user rulings 2026-10-23 (D2 "Default to the integrated GPU; add a user-facing device option." and D3);
+  user ruling 2026-12-04 (G2): the GPU device option is shown on Windows and Linux only.
 
 ## INV-12 Single test entry within 40 s
 

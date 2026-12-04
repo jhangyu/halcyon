@@ -15,6 +15,9 @@ in the same commit that removes the fork. Campaign end state: no open_forks anyw
 REQUIRE_CLOSED = False
 
 REGISTRY: dict[str, dict] = {
+    "lib/services/platform/gpu_choice_channel.dart": {
+        "guard_lines": 1, "role": "parked",
+        "contract": "GPU device option is shown on Windows and Linux only; macOS and Android have one GPU so nothing to choose (user ruling 2026-12-04 (G2), INVARIANTS.md INV-11)"},
     "lib/services/platform/file_retry.dart": {
         "guard_lines": 1, "role": "adapter",
         "contract": "comment-only match: documents that the retry loop is deliberately unconditional (no platform branch)"},
