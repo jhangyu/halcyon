@@ -272,11 +272,15 @@ TARGETS: dict = {
         "build_flags": ["--desktop-arch", "arm64", "--fetch-native"],
         # Flutter picks its Windows build target from the Dart VM's own ABI
         # (flutter_tools base/os.dart:479-485, build_windows.dart:67-69), and
-        # flutter-action installs an SDK with x64 Dart — so without this the leg
-        # would build windows-x64 under emulation. bin/internal/update_dart_sdk.ps1
-        # picks the arm64 Dart zip when $env:PROCESSOR_ARCHITECTURE is ARM64
-        # (lines 55-62; falls back to x64 if the engine has no arm64 zip). The
-        # stamp (update_dart_sdk.ps1:22) must go first or the refresh is skipped.
+        # an x64 Dart must not survive — so without this the leg would build
+        # windows-x64 under emulation. The refresh is Flutter's own bootstrap
+        # (flutter.bat -> bin/internal/shared.bat): it first writes
+        # bin/cache/engine.stamp via update_engine_version.ps1, then, because the
+        # Dart stamp is gone, runs update_dart_sdk.ps1, which picks the arm64
+        # Dart zip when $env:PROCESSOR_ARCHITECTURE is ARM64 (lines 55-62).
+        # Calling update_dart_sdk.ps1 directly fails on a git install
+        # (flutter-action channel master never runs flutter): it reads
+        # bin/cache/engine.stamp (line 23), which only the bootstrap writes.
         # native_dart.py fails loudly unless `dart --version` then reports
         # windows_arm64; then precache fetches the arm64 engine artifacts.
         "provision": [
@@ -284,8 +288,7 @@ TARGETS: dict = {
                       "--stamp", "bin/cache/engine-dart-sdk.stamp",
                       "--dart", "bin/cache/dart-sdk/bin/dart.exe",
                       "--expect", "windows_arm64",
-                      "--", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                      "-File", "{flutter_root}/bin/internal/update_dart_sdk.ps1"],
+                      "--", "{flutter_root}/bin/flutter.bat", "--version"],
              "cwd": None},
             {"argv": ["flutter", "precache", "--windows"], "cwd": None},
         ],

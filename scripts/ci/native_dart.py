@@ -46,11 +46,15 @@ def main(argv=None):
     if stamp.exists():
         stamp.unlink()
         print(f"removed {stamp}")
-    rc = subprocess.run(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
-    if rc != 0:
-        print(f"ERROR: refresh command exited {rc}: {cmd!r}", file=sys.stderr)
-        return rc
-    out = subprocess.run([str(root / a.dart), "--version"], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    refresh = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    refresh_output = (refresh.stdout + refresh.stderr).strip()
+    if refresh.returncode != 0:
+        print(f"ERROR: refresh command exited {refresh.returncode}: {cmd!r}\n"
+              f"--- refresh output ---\n{refresh_output}", file=sys.stderr)
+        return refresh.returncode
+    print(refresh_output)
+    out = subprocess.run([str(root / a.dart), "--version"], capture_output=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     text = out.stdout + out.stderr
     print(text.strip())
     if a.expect not in text:
