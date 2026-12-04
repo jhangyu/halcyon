@@ -186,7 +186,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
   failures. It exits non-zero when the total or any single test exceeds its limit (slowest cases listed), fails on
   fixed-delay wait words in the test directories, and prints the skip count. No flag, environment switch or default
   skips tests to meet the budget. The idle-funnel wiring test stays. Polling tests use a production completion signal and an
-  injectable clock for the debounce. `scripts/capture_perf.py` and `scripts/analyze_perf.py` are spare perf tools kept outside
+  injectable clock for the debounce. `tools/perf/capture_perf.py` and `tools/perf/analyze_perf.py` are spare perf tools kept outside
   the suite. Test Python requirements are a tracked file and the entry fails fast naming a missing module.
 - **適用平台**: all.
 - **驗證方式**: run the entry; the last lines carry total time and skip count.
@@ -236,6 +236,16 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **對應測試名**: none — grep.
 - **裁決出處**: user statement 2026-10-25 (the full-resolution viewer outputs RGBA8, not yuv420, because Dart/Flutter only
   supports RGB8) plus the doc evidence above.
+
+## INV-16 iOS is not a release target and has no native decoder
+
+- **行為**: iOS is built only on request (`--no-codesign`) and ships no ceyx native library, so none of the native-decoder
+  invariants (INV-2, INV-3, INV-10) apply to it. No iOS decoder port exists, and the code is not changed for it.
+- **適用平台**: iOS.
+- **驗證方式**: grep `scripts/build_apps.py`: the `ios` target help says "not a release target" (`:143`), and the comment at `:160`
+  says a target absent from `NATIVE_SPECS` (web, ios, linux) has no native decoder; `NATIVE_SPECS` has no `ios` entry.
+- **對應測試名**: none — grep.
+- **裁決出處**: user ruling 2026-11-14 (release train v0.1.35 / v1.0.22, ruling 6): iOS is not a release target and has no native decoder.
 
 ## INV-17 No UI operation without an explicit user request
 
