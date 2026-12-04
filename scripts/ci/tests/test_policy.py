@@ -547,12 +547,12 @@ class TestPinFileUntouched(unittest.TestCase):
         )
 
 
-class TestFlutterGitTagMatchesWorkflows(unittest.TestCase):
-    """The linux-arm leg installs Flutter from a git tag named in targets.py
+class TestFlutterGitRefMatchesWorkflows(unittest.TestCase):
+    """The linux-arm leg installs Flutter from a git ref named in targets.py
     while every other leg takes flutter-version from the workflows; the two
     must never drift apart."""
 
-    def test_tag_equals_workflow_flutter_version(self):
+    def test_ref_equals_workflow_flutter_version(self):
         import sys  # noqa: PLC0415
 
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -561,10 +561,10 @@ class TestFlutterGitTagMatchesWorkflows(unittest.TestCase):
         cmds = [c["argv"] for c in targets.spec("linux-arm")["provision"] if any("install_flutter" in a for a in c["argv"])]
         self.assertEqual(len(cmds), 1, "linux-arm must install Flutter exactly once in provision")
         argv = cmds[0]
-        tag = argv[argv.index("--tag") + 1]
+        ref = argv[argv.index("--ref") + 1]
         for name in ("ci.yml", "release.yml"):
             versions = set(re.findall(r"flutter-version:\s*'([^']+)'", (WORKFLOWS_DIR / name).read_text(encoding="utf-8")))
-            self.assertEqual(versions, {tag}, f"{name} flutter-version {versions} != targets.py tag {tag!r}")
+            self.assertEqual(versions, {ref}, f"{name} flutter-version {versions} != targets.py ref {ref!r}")
 
 
 class TestAssertionIdsResolve(unittest.TestCase):

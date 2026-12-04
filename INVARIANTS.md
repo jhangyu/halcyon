@@ -233,3 +233,69 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **對應測試名**: none — grep.
 - **裁決出處**: user statement 2026-10-25 (the full-resolution viewer outputs RGBA8, not yuv420, because Dart/Flutter only
   supports RGB8) plus the doc evidence above.
+
+## INV-17 No UI operation without an explicit user request
+
+- **行為**: No agent or tool operates Halcyon's or any other user interface without an explicit request from the user: no keystroke or mouse injection (osascript / System Events, cliclick, xdotool, SendInput, adb input), no driving the app's windows, and no screenshots of the user's desktop. UI steps are done by the user; agents prepare launchers, logs and dumps and read them afterwards.
+- **適用平台**: every machine the agents reach (macOS workstation, Windows test machines, Android devices).
+- **驗證方式**: review of worker prompts and transcripts; UI input sent without a user request is reported to the user at once with the exact keys, text and times.
+- **對應測試名**: none (agent conduct rule).
+- **裁決出處**: user ruling 2026-11-24 「如果沒有user明確要求，禁止對ui介面進行操作」.
+
+## INV-18 Flutter is pinned to the commit with the Windows ANGLE crash fix
+
+Background: on Windows the Flutter engine raster thread presents through ANGLE (D3D11) while the IO thread uploads
+images into the same D3D11 context without a shared lock; Halcyon then crashes in the Intel or AMD driver
+(flutter/flutter#196618). The engine fix enables D3D11 multithread protection (flutter/flutter PR #196991). No tagged
+release contains it yet.
+
+- **行為**: Every Halcyon build uses Flutter framework commit `585c4cfb06f0a5de26f31c5ae57ffca3a2146a25` (branch
+  `flutter-3.50-candidate.0`, engine `243fd893673d44defeb76ee3f6d310a5f386b419`). CI installs it from git: the three
+  `subosito/flutter-action` steps (`ci.yml` verify and build, `release.yml` release) use `channel: 'master'` with
+  `flutter-version: <commit>`, and the linux-arm leg runs `scripts/ci/install_flutter.py --ref <commit>`
+  (`scripts/ci/targets.py`). `prepush` toolchain step and `test_policy.py` keep all sites equal. When Flutter 3.50.2
+  is tagged, every site moves to 3.50.2 on `stable` (ruling D1). The SDK on each development machine (macOS
+  `~/project/flutter`, Windows `C:\tools\flutter`) is moved to the pinned commit in place, with no second SDK copy
+  beside it (ruling K1). The Ceyx plugin's Flutter floor is `>=3.51.0-1.0.pre-50`, the version string the pinned
+  commit reports; it moves again with 3.50.2 (rulings D5, F1).
+- **適用平台**: all; the crash fix itself is Windows engine code.
+- **驗證方式**: `flutter --version` reports framework revision 585c4cfb06 and engine revision 243fd89367 on the Mac
+  and on win-arc; a stress app on win-arc crashed 3 of 5 runs in `igd10umt64xe.DLL` before the pin and exited 0 in
+  12 of 12 runs (1440 s) after it; the user's 10-minute Halcyon run on the pinned build had zero crash events and zero
+  dumps; `python3 scripts/ci.py prepush` RC=0 on the pin commit. Evidence (ceyx working tree, gitignored):
+  `docs/logs/2026-12-04/fix-a-evidence.md`, `docs/logs/2026-12-04/pin-evidence.md`.
+- **對應測試名**: `TestWorkflowPinnedLiteralsAgree`, `TestFlutterGitRefMatchesWorkflows` (`scripts/ci/tests/test_policy.py`)
+  keep the pin sites equal; the crash checks are one-time runs.
+- **裁決出處**: user rulings 2026-12-04 D1 (pin the candidate commit now, 3.50.2 when tagged), K1 (install in place),
+  D5 and F1 (plugin floor); contract `docs/logs/2026-12-04/windows-angle-crash-contract.md` (ceyx).
+
+## INV-19 Residual ANGLE SwapChain11 race is a known limitation
+
+- **行為**: A remaining ANGLE `SwapChain11` state race (ANGLE state touched by Present without the ANGLE global lock) is
+  accepted until upstream flutter/flutter#197238 ships the ANGLE-fork lock; then the pin moves to the Flutter release
+  that contains it and the Windows stress check is run again.
+- **適用平台**: Windows.
+- **驗證方式**: track flutter/flutter#197238; rerun the stress protocol of `docs/logs/2026-12-04/fix-a-evidence.md` (ceyx).
+- **對應測試名**: none.
+- **裁決出處**: user ruling 2026-12-04 D2.
+
+## INV-20 Stress-test window app on win-arc is allowed
+
+- **行為**: An agent may start a stress-test window app on the Windows test machine win-arc (it opens a window; no
+  keystroke, mouse or other input is sent). This is the one explicit user request under INV-17; every other UI step
+  stays with the user.
+- **適用平台**: the Windows test machine win-arc.
+- **驗證方式**: worker prompts and transcripts; runs are started by a one-shot scheduled task
+  (`docs/logs/2026-12-04/fix-a-evidence.md` A3, ceyx).
+- **對應測試名**: none (agent conduct rule).
+- **裁決出處**: user ruling 2026-12-04 D4.
+
+## INV-21 The sidebar CPU thumbnail experiment is dropped
+
+- **行為**: The sidebar CPU thumbnail experiment (branch `sidebar-cpu-thumbnail`: `sidebarCacheBytes` decoded on the CPU,
+  and the Ceyx CPU JPEG entry point with its still-decode refactor) is dropped entirely; nothing of it, the refactor
+  included, is ported to main. It does not fix the ANGLE crash. This replaces ruling D3, which kept the Ceyx refactor.
+- **適用平台**: all.
+- **驗證方式**: `git branch -a` shows no `sidebar-cpu` branch in either repository.
+- **對應測試名**: none.
+- **裁決出處**: user ruling 2026-12-04 K2.

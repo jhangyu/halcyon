@@ -423,14 +423,16 @@ def _step_toolchain(layout, log_path):
     _, versions = workflow_pins(layout.clone / ".github" / "workflows")
     r = run.run(["flutter", "--version", "--machine"])
     text = r.stdout
-    observed = None
+    info = {}
     try:
-        observed = json.loads(text[text.index("{"):]).get("frameworkVersion")
+        info = json.loads(text[text.index("{"):])
     except ValueError:
         pass
-    out = [f"WORKFLOW flutter-version {sorted(versions)}", f"LOCAL flutter {observed}",
+    # The pin is a release tag or, while the fix has no tag, a framework commit.
+    observed = {info.get("frameworkVersion"), info.get("frameworkRevision")}
+    out = [f"WORKFLOW flutter-version {sorted(versions)}", f"LOCAL flutter {sorted(map(str, observed))}",
            text + r.stderr]
-    rc = 0 if (r.returncode == 0 and versions == {observed}) else 1
+    rc = 0 if (r.returncode == 0 and len(versions) == 1 and versions <= observed) else 1
     report.write_log(log_path, header="flutter --version --machine", body="\n".join(out), rc=rc)
     return rc
 

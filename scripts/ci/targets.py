@@ -346,12 +346,13 @@ TARGETS: dict = {
             # subosito/flutter-action picks the SDK by runner arch and Flutter
             # 3.50.1 publishes no Linux arm64 SDK archive (round-1 review
             # blocker), so the workflow skips the action for this leg
-            # (matrix flutter_source: git) and the SDK is cloned at the tag
-            # here. The tag MUST equal the workflows' flutter-version — a
+            # (matrix flutter_source: git) and the SDK is cloned at the ref
+            # (tag or commit) here. The ref MUST equal the workflows'
+            # flutter-version (INVARIANTS.md INV-18 pin) — a
             # policy test in test_policy.py enforces it. install_flutter.py
             # appends <dest>/bin to $GITHUB_PATH for the later build steps.
             {"argv": ["python3", "scripts/ci/install_flutter.py",
-                      "--tag", "3.50.1", "--dest", "~/flutter"],
+                      "--ref", "585c4cfb06f0a5de26f31c5ae57ffca3a2146a25", "--dest", "~/flutter"],
              "cwd": None},
         ],
         # build/linux/<arch>/release/bundle — glob covers arm64 (build_apps.py

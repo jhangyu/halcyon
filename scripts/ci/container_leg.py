@@ -74,7 +74,7 @@ def main(argv=None):
             # line to derive; legs whose provision does not install Flutter
             # get the same pinned SDK the workflows name.
             rc = run.run_logged([sys.executable, os.fspath(clone / "scripts" / "ci" / "install_flutter.py"),
-                                 "--tag", sorted(flutter_versions)[0], "--dest", "~/flutter"],
+                                 "--ref", sorted(flutter_versions)[0], "--dest", "~/flutter"],
                                 out / "install-flutter.txt", cwd=clone).returncode
             print(f"CONTAINER-STEP install-flutter RC={rc}", flush=True)
             _apply_github_path(github_path)
