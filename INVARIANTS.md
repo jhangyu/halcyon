@@ -302,3 +302,16 @@ release contains it yet.
 - **驗證方式**: `git branch -a` shows no `sidebar-cpu` branch in either repository.
 - **對應測試名**: none.
 - **裁決出處**: user ruling 2026-12-04 K2.
+
+## INV-22 macOS apps start with MallocLargeCache=0 (idle memory return on macOS 27)
+
+- **行為**: On macOS 27 the system allocator (xzone malloc) keeps freed blocks of 128 KiB and more in a deferred-reclaim
+  cache, and the Ceyx idle funnel's `malloc_zone_pressure_relief` returns 0. Halcyon therefore starts with the
+  environment variable `MallocLargeCache=0` (`macos/Runner/Info.plist` `LSEnvironment`), so `free()` returns those
+  pages to the OS at once and idle memory comes back down. Same setting as the Ceyx app and the Ceyx test entry.
+  Decode speed with the variable is unchanged within noise.
+- **適用平台**: macOS.
+- **驗證方式**: `ps -wwE` of the app started by `open` shows `MallocLargeCache=0`; Ceyx
+  `python3 native/tests/run_tests.py --group memory` RC=0 (`docs/logs/2026-12-04/f12-evidence.md` Round 3, ceyx).
+- **對應測試名**: Ceyx `IdleFunnel F9_allocator_trim_returns_free_pages`, `IdleFunnel F12_first_decode_memory_returned_after_idle`.
+- **裁決出處**: user ruling 2026-12-04 G4.

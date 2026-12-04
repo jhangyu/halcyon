@@ -44,6 +44,14 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<!-- macOS 27 xzone malloc keeps freed blocks >= 128 KiB in its deferred-reclaim cache and
+		     malloc_zone_pressure_relief returns 0, so idle memory never goes back to the OS.
+		     MallocLargeCache=0 makes free() return those pages at once (user ruling G4, INV-22). -->
+		<key>MallocLargeCache</key>
+		<string>0</string>
+	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
