@@ -2966,7 +2966,12 @@ def verify_macos_dependency_closure(app_bundle):
 
 
 def refresh_macos_pods(layout):
-    """Re-run `pod install` when Libraries/ and the Pods project disagree.
+    """Re-run `pod install` when Libraries/ or Classes/ and the Pods project disagree.
+
+    The podspec's `source_files = 'Classes/**/*'` glob is snapshotted the same
+    way: after ceyx 6671bc86 replaced Classes/ceyx.c with CeyxDisplayPlugin.*,
+    a stale Pods project failed with "Build input file cannot be found:
+    .../Classes/ceyx.c".
 
     ceyx.podspec declares `vendored_libraries = 'Libraries/*'` (ceyx 633aaa5)
     precisely because the staged set differs per layout: ten files for a local
@@ -2986,13 +2991,20 @@ def refresh_macos_pods(layout):
     libs_dir = layout.decoder / NATIVE_SPECS["macos"]["dest"]
     if not pods_proj.exists() or not libs_dir.is_dir():
         return  # no Pods tree yet: flutter's own pod install resolves the glob
-    staged = {p.name for p in libs_dir.glob("*.dylib")}
-    referenced = set(re.findall(
-        r"macos/Libraries/([^\s;\"]+\.dylib)", pods_proj.read_text(errors="replace")))
+    classes_dir = libs_dir.parent / "Classes"
+    pbxproj = pods_proj.read_text(errors="replace")
+    staged = {f"Libraries/{p.name}" for p in libs_dir.glob("*.dylib")}
+    staged |= {f"Classes/{p.relative_to(classes_dir).as_posix()}"
+               for p in classes_dir.rglob("*")
+               if p.is_file() and not p.name.startswith(".")}
+    referenced = {f"Libraries/{n}" for n in re.findall(
+        r"macos/Libraries/([^\s;\"]+\.dylib)", pbxproj)}
+    referenced |= {f"Classes/{n}" for n in re.findall(
+        r"macos/Classes/([^\s;\"]+)", pbxproj)}
     if staged == referenced:
         return
     drift = ", ".join(sorted(staged ^ referenced))
-    step(f"Pods project disagrees with ceyx Libraries/ ({drift}) - re-running pod install")
+    step(f"Pods project disagrees with ceyx Libraries/ or Classes/ ({drift}) - re-running pod install")
     run_checked("pod", ["install"], layout.halcyon / "macos", "pod install")
 
 
@@ -3019,10 +3031,44 @@ def unregister_from_launch_services(app_bundle):
              f"{result.stderr.strip()} - it will stay in the Open With menu.")
 
 
+def macos_bundle_id(halcyon=Path(__file__).resolve().parent.parent):
+    """Halcyon's bundle id, read from the one place the repo defines it."""
+    xcconfig = halcyon / "macos" / "Runner" / "Configs" / "AppInfo.xcconfig"
+    match = re.search(r"^PRODUCT_BUNDLE_IDENTIFIER\s*=\s*(\S+)", xcconfig.read_text(), re.M)
+    if not match:
+        fail(f"no PRODUCT_BUNDLE_IDENTIFIER in {xcconfig}")
+    return match.group(1)
+
+
+def prune_stale_launch_services_records(bundle_id=None):
+    """Builds made outside this script (flutter run, worktrees, deleted scratch
+    clones) leave LaunchServices records whose directory is gone. Unregister
+    every record with this bundle id whose path no longer exists; existing
+    bundles and other apps are never touched."""
+    bundle_id = bundle_id or macos_bundle_id()
+    try:
+        dump = subprocess.run([LSREGISTER, "-dump"], capture_output=True, text=True,
+                              timeout=120, check=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        warn(f"lsregister -dump could not run ({exc}) - stale records not pruned.")
+        return
+    stale = set()
+    for record in re.split(r"^-{20,}$", dump, flags=re.M):
+        ident = re.search(r"^identifier:\s+(\S+)\s*$", record, re.M)
+        path = re.search(r"^path:\s+(.+?) \(0x[0-9a-f]+\)\s*$", record, re.M)
+        if ident and path and ident.group(1) == bundle_id and not os.path.exists(path.group(1)):
+            stale.add(path.group(1))
+    for path in sorted(stale):
+        unregister_from_launch_services(path)
+    ok(f"pruned {len(stale)} stale LaunchServices record(s) for {bundle_id}")
+
+
 def build_flutter(target, layout, mode, args, placed_native):
     phase(f"Phase 2: flutter build {target} ({mode})")
     run_checked("flutter", ["pub", "get"], layout.halcyon, "flutter pub get")
     if target == "macos":
+        prune_stale_launch_services_records(macos_bundle_id(layout.halcyon))
         refresh_macos_pods(layout)
 
     build_commit = git_build_commit(layout.halcyon)
@@ -3053,10 +3099,12 @@ def build_flutter(target, layout, mode, args, placed_native):
     ok(f"{label}: {artifact}")
 
     if target == "macos":
-        verify_macos_slices(artifact, layout, args)
-        verify_macos_heif_rpaths(artifact)
-        verify_macos_dependency_closure(artifact)
-        unregister_from_launch_services(artifact)
+        try:
+            verify_macos_slices(artifact, layout, args)
+            verify_macos_heif_rpaths(artifact)
+            verify_macos_dependency_closure(artifact)
+        finally:
+            unregister_from_launch_services(artifact)
 
     if target == "windows":
         expect_dll = (layout.decoder / NATIVE_SPECS["windows"]["dest"] /
