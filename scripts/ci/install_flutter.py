@@ -34,7 +34,10 @@ def main(argv=None):
     a = p.parse_args(argv)
     dest = Path(a.dest).expanduser().resolve()
     if not dest.exists():
-        for cmd in (["git", "clone", "--filter=blob:none", "--no-checkout", REPO, str(dest)],
+        # core.longpaths: the Flutter monorepo's engine tree exceeds Windows'
+        # 260-char path limit; stored in the clone so the checkout honours it.
+        for cmd in (["git", "clone", "--filter=blob:none", "--no-checkout",
+                     "--config", "core.longpaths=true", REPO, str(dest)],
                     ["git", "-C", str(dest), "checkout", "--detach", a.ref]):
             rc = subprocess.run(cmd, creationflags=NO_WINDOW).returncode
             if rc != 0:

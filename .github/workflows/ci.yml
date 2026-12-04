@@ -29,6 +29,16 @@ on:
   pull_request:
     branches: [main]
 
+# Git long paths for every git in every job (one setting, all OSes; only Windows
+# reads it): Flutter 585c4cfb is a monorepo whose engine tree has paths past
+# Windows' 260-char limit, so flutter-action's `git clone` fails with "Filename
+# too long" without it. flutter-action@v2 has no input for this, and a `run:`
+# step must be a ci.py line (test_policy AC3), hence git's environment config.
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: "true"
+
 defaults:
   run:
     working-directory: Halcyon

@@ -55,6 +55,10 @@ permissions:
 
 env:
   HALCYON_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+  # Git long paths for flutter-action's Flutter clone on Windows (see ci.yml env).
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: "true"
 
 defaults:
   run:
