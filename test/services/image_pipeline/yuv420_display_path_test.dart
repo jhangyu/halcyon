@@ -68,6 +68,35 @@ void main() {
 
   tearDown(debugResetUpconvertSeam);
 
+  // The first call loads the native library. On a freshly written library the
+  // OS scans it and its dependency dylibs once (about 1.5 s), so the load runs
+  // here, outside every timed case.
+  setUpAll(() {
+    if (_skipReason != null) return;
+    const warmWidth = 2;
+    const warmHeight = 2;
+    final sourceLength = ceyxOutputFormatByteCount(
+        CeyxOutputFormat.yuv420, warmWidth, warmHeight);
+    final destinationLength = ceyxOutputFormatByteCount(
+        CeyxOutputFormat.rgba8, warmWidth, warmHeight);
+    final source = malloc<ffi.Uint8>(sourceLength);
+    final destination = malloc<ffi.Uint8>(destinationLength);
+    try {
+      source.asTypedList(sourceLength).fillRange(0, sourceLength, 128);
+      ceyxYuv420ToRgba8(
+        srcAddress: source.address,
+        srcCapacity: sourceLength,
+        dstAddress: destination.address,
+        dstCapacity: destinationLength,
+        width: warmWidth,
+        height: warmHeight,
+      );
+    } finally {
+      malloc.free(source);
+      malloc.free(destination);
+    }
+  });
+
   /// A synthetic yuv420 frame with a HORIZONTAL LUMA RAMP.
   ///
   /// The ramp matters twice: a uniform frame cannot distinguish a correct
