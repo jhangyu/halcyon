@@ -66,6 +66,8 @@ const Map<String, String> _sampleText = {
   'exposure': '85 mm · ƒ/5.6 · 1/500 · ISO 200',
   'counter': '24 / 318',
   'markedCounter': '★ 12 · ✕ 3',
+  'progressCounter': '37 / 412',
+  'verdictKeyHint': 'S · X',
   'folderCap': 'FOLDER',
 };
 
@@ -211,8 +213,9 @@ class LayoutRegion {
 
   /// Stable id, e.g. `viewport`, `photo`, `column`, `controlsColumn`,
   /// `filmstrip`, `chip.<row>.<index>`, `columnHeader.openFolder`,
-  /// `columnFooter.menu`, `caption`, `cornerText`, `verdict.star`,
-  /// `statusToast`, `widthBadge`, `bar`, `stripRow`, `controlsRow`.
+  /// `columnFooter.menu`, `caption`, `cornerText`, `cornerProgress`,
+  /// `verdict.star`, `verdict.keyHint`, `statusToast`, `widthBadge`, `bar`,
+  /// `stripRow`, `controlsRow`.
   final String name;
   final RegionRole role;
   final LayoutRect rect;
@@ -351,11 +354,15 @@ class CornerSpec {
     required this.text,
     required this.typeRole,
     this.buttons = const [],
+    this.progress,
   });
 
   final String text;
   final TypeRole typeRole;
   final List<String> buttons;
+
+  /// The progress line (`37 / 412`) above [text], region `cornerProgress`.
+  final HeaderText? progress;
 }
 
 /// The only per-theme data (spec §6 table). Every formula is shared.
@@ -378,6 +385,7 @@ class ThemeGeometryParameters {
     required this.caption,
     required this.corner,
     required this.verdict,
+    this.verdictKeyHint,
   });
 
   /// Index into the six-step spacing scale.
@@ -398,6 +406,10 @@ class ThemeGeometryParameters {
   final CaptionSpec caption;
   final CornerSpec? corner;
   final List<String>? verdict;
+
+  /// The key hint (`S · X`) after the verdict buttons, region
+  /// `verdict.keyHint`, on pointer input only.
+  final HeaderText? verdictKeyHint;
 }
 
 class AdaptiveLayout {
@@ -718,11 +730,23 @@ class _Context {
 }
 
 class _ButtonRow {
-  const _ButtonRow(this.all, this.width, this.height);
+  const _ButtonRow(
+    this.all,
+    this.width,
+    this.height, {
+    required this.buttonsWidth,
+    required this.gap,
+    required this.x,
+    required this.y,
+  });
 
   final List<LayoutRegion> all;
   final double width;
   final double height;
+  final double buttonsWidth;
+  final double gap;
+  final double x;
+  final double y;
 }
 
 /// A row or stack of buttons inside one container region: a row when it fits
@@ -740,13 +764,17 @@ _ButtonRow _buttonRow(
   bool floating = false,
   String? align,
   String? alignGroup,
+  double trailingWidth = 0,
 }) {
+  // trailingWidth: room the container keeps right of the buttons (the verdict
+  // key hint).
   final buttonSize = context.buttonSize;
   final effectiveGap = gap ?? context.buttonGap;
   final rowWidth =
       actions.length * buttonSize + (actions.length - 1) * effectiveGap;
-  final asRow = rowAllowed && rowWidth <= availableWidth;
-  final width = asRow ? rowWidth : buttonSize;
+  final asRow = rowAllowed && rowWidth + trailingWidth <= availableWidth;
+  final buttonsWidth = asRow ? rowWidth : buttonSize;
+  final width = buttonsWidth + trailingWidth;
   final height = asRow
       ? buttonSize
       : actions.length * buttonSize + (actions.length - 1) * effectiveGap;
@@ -781,7 +809,15 @@ _ButtonRow _buttonRow(
         alignGroup: asRow ? '$name.buttons' : null,
       ),
   ];
-  return _ButtonRow([container, ...buttons], width, height);
+  return _ButtonRow(
+    [container, ...buttons],
+    width,
+    height,
+    buttonsWidth: buttonsWidth,
+    gap: effectiveGap,
+    x: origin.x,
+    y: origin.y,
+  );
 }
 
 class _BuiltLine {
@@ -1113,12 +1149,13 @@ void _addViewportChrome(
       bottomEdge -= row.height + spacing.space1;
     }
     final edge = bottomEdge;
+    final fontSize = type.of(corner.typeRole);
     regions.add(
       _textRegion(
         'cornerText',
         RegionRole.counter,
         _sampleText[corner.text]!,
-        type.of(corner.typeRole),
+        fontSize,
         halfWidth,
         (w, h) => (x: viewportRight - inset - w, y: edge - h),
         parent: 'viewport',
@@ -1128,11 +1165,38 @@ void _addViewportChrome(
         hierarchyRank: 3,
       ),
     );
+    final progressEdge = edge - (_lineHeight(fontSize) + spacing.space1);
+    final progress = corner.progress;
+    if (progress != null) {
+      regions.add(
+        _textRegion(
+          'cornerProgress',
+          progress.role,
+          _sampleText[progress.name]!,
+          type.of(progress.typeRole),
+          halfWidth,
+          (w, h) => (x: viewportRight - inset - w, y: progressEdge - h),
+          parent: 'viewport',
+          floating: true,
+          align: 'right',
+          alignGroup: 'corner',
+          hierarchyRank: 3,
+        ),
+      );
+    }
   }
 
   var topRightWidth = 0.0;
   final verdict = theme.verdict;
   if (verdict != null) {
+    // The key hint names keyboard keys, so touch input shows none (fdd001b drew
+    // it on the desktop surface only). Its cell holds the separator and padding.
+    final keyHint = context.touch ? null : theme.verdictKeyHint;
+    final keyHintFont = keyHint == null ? 0.0 : type.of(keyHint.typeRole);
+    final keyHintWidth = keyHint == null
+        ? 0.0
+        : _textWidth(_sampleText[keyHint.name]!, keyHintFont) +
+              2 * spacing.space2;
     final row = _buttonRow(
       'verdict',
       verdict,
@@ -1141,9 +1205,30 @@ void _addViewportChrome(
       floating: true,
       role: RegionRole.overlay,
       availableWidth: halfWidth,
+      trailingWidth: keyHint == null ? 0 : context.buttonGap + keyHintWidth,
       place: (w, _) => (x: viewportRight - inset - w, y: viewport.y + inset),
     );
     regions.addAll(row.all);
+    if (keyHint != null) {
+      // A sibling of the buttons: same top edge, same gap after the last one.
+      regions.add(
+        _region(
+          'verdict.keyHint',
+          keyHint.role,
+          row.x + row.buttonsWidth + row.gap,
+          row.y,
+          keyHintWidth,
+          context.buttonSize,
+          parent: 'verdict',
+          floating: true,
+          fontSize: keyHintFont,
+          text: _sampleText[keyHint.name],
+          siblingGroup: 'verdict.buttons',
+          align: 'top',
+          alignGroup: 'verdict.buttons',
+        ),
+      );
+    }
     topRightWidth = row.width;
   }
   final badgeWidth = _widthBadgeBaseWidth * chromeScale;
