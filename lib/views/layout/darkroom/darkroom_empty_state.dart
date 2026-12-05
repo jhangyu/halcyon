@@ -6,6 +6,9 @@ import '../common/adaptive_geometry.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
+/// The Material button label size the welcome button keeps at scale 1.
+const double _buttonLabelFontSize = 14.0;
+
 /// The `darkroom` theme's welcome screen (mockup frame 6, NOTES.md "Frame 6 —
 /// welcome / no folder open"): an empty mount at the photo's own 3:2, kicker /
 /// headline / sentence / hairline / Open Folder button / drop hint all on one
@@ -94,7 +97,10 @@ class DarkroomEmptyState extends StatelessWidget {
               backgroundColor: colors.primary,
               foregroundColor: palette.onAccent,
             ),
-            child: const Text('Open Folder'),
+            child: Text(
+              'Open Folder',
+              style: TextStyle(fontSize: _buttonLabelFontSize * scale),
+            ),
           ),
           SizedBox(height: DarkroomGeometryTokens.welcomeButtonToHintGap * scale),
           Text(
