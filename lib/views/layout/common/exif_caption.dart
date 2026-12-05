@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:halcyon_flutter/models/rename_rule.dart' show ExifMetadata;
 
 import '../gallery/gallery_palette.dart';
+import 'adaptive_geometry.dart' show LayoutRegion;
 
 /// The EXIF corner caption (ruling R4), drawn in the museum-label manner: no
 /// panel, no fill, type only, right-aligned over the photo's bottom-right
@@ -57,6 +58,7 @@ class ExifCaption extends StatelessWidget {
     this.detailGap = 4,
     this.lineGap,
     this.chromeScale,
+    this.captionRegion,
     required this.titleFontSize,
     required this.detailFontSize,
     required this.metaFontSize,
@@ -110,6 +112,11 @@ class ExifCaption extends StatelessWidget {
   /// `layout.sizeClass.chromeScale`: the rule is the layout module's caption
   /// rule width times this. Transitional: becomes required.
   final double? chromeScale;
+
+  /// `layout['caption']`: the museum variant draws its rule at the width of
+  /// the region's `rule` line (the module rounds and caps it). Transitional:
+  /// becomes required and replaces [chromeScale].
+  final LayoutRegion? captionRegion;
 
   @override
   Widget build(BuildContext context) {
