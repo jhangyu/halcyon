@@ -68,7 +68,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
 
     return GutterScaffold(
       axis: layout.strip.axis,
-      columnWidth: layout.columnWidth,
       columnRect: _rectOf(layout['column']),
       viewportRect: _rectOf(layout['viewport']),
       viewport: PhotoPlacement.fromLayout(
