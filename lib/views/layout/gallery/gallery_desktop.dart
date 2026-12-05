@@ -162,14 +162,7 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                   metaFontSize: layout.type.meta,
                 ),
               ),
-              // The status line carries its own margins; it hangs from the
-              // region's top edge and may extend below it.
-              'statusToast': (context, region) => OverflowBox(
-                alignment: Alignment.topCenter,
-                minHeight: 0,
-                maxHeight: double.infinity,
-                child: surface.statusOverlay,
-              ),
+              'statusToast': (context, region) => surface.statusOverlay,
               'widthBadge': (context, region) =>
                   _buildWidthBadge(context, layout, colors),
             },
