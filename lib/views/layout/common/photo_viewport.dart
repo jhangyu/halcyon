@@ -5,7 +5,7 @@ import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../../../providers/app_state.dart';
 import '../../zoom_controller.dart';
-import 'adaptive_geometry.dart' show LayoutRect;
+import 'adaptive_geometry.dart' show LayoutRect, sizeClassFor;
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
 import '../darkroom/darkroom_empty_state.dart';
@@ -480,11 +480,40 @@ class _GalleryEmptyState extends StatelessWidget {
   static const Key buttonKey = Key('galleryEmptyOpenFolder');
   static const Key hintKey = Key('galleryEmptyDropHint');
 
+  // Lengths at chrome scale 1 (the gallery welcome mockup), each drawn
+  // times the layout's chrome scale s (T4, ruling 10).
+  static const double _mountWidth = 432;
+  static const double _mountHeight = 288;
+  static const double _mountInset = 11;
+  static const double _afterMountGap = 38;
+  static const double _kickerFontSize = 9;
+  static const double _kickerGap = 11;
+  static const double _titleFontSize = 19;
+  static const double _titleGap = 8;
+  static const double _bodyMaximumWidth = 392;
+  static const double _bodyFontSize = 12;
+  static const double _ruleGapAbove = 20;
+  static const double _ruleWidth = 44;
+  static const double _ruleGapBelow = 18;
+  static const double _buttonHorizontalPadding = 18;
+  static const double _buttonVerticalPadding = 9;
+  static const double _buttonRadius = 4;
+  static const double _buttonIconSize = 15;
+  static const double _buttonLabelFontSize = 14;
+  static const double _hintGap = 14;
+  static const double _hintFontSize = 10.5;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final palette = GalleryPalette.of(context);
+    final geometry = LayoutGeometryScope.of(context);
+    final scale = sizeClassFor(
+      geometry.logicalWidth,
+      geometry.logicalHeight,
+      geometry.inputKind,
+    ).chromeScale;
 
     return ColoredBox(
       color: palette.mat, // --mat, the mount wall
@@ -496,14 +525,14 @@ class _GalleryEmptyState extends StatelessWidget {
             // An empty mount at the photo's own 3:2, so the shape is a promise.
             Container(
               key: mountKey,
-              width: 432,
-              height: 288,
+              width: _mountWidth * scale,
+              height: _mountHeight * scale,
               decoration: BoxDecoration(
                 color: theme.scaffoldBackgroundColor, // --canvas
                 border: Border.all(color: colors.outline), // --hair-strong
               ),
               child: Padding(
-                padding: const EdgeInsets.all(11),
+                padding: EdgeInsets.all(_mountInset * scale),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     border: Border.all(color: colors.outlineVariant), // --hair
@@ -511,46 +540,50 @@ class _GalleryEmptyState extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 38),
+            SizedBox(height: _afterMountGap * scale),
             Text(
               // `.empty .kicker{text-transform:uppercase}` — the mockup's own
               // casing, applied here rather than to the literal so the word
               // stays readable as the product name in source.
               'Halcyon'.toUpperCase(),
               style: TextStyle(
-                fontSize: 9,
-                letterSpacing: 0.22 * 9,
+                fontSize: _kickerFontSize * scale,
+                letterSpacing: 0.22 * _kickerFontSize * scale,
                 color: palette.textFaint,
               ),
             ),
-            const SizedBox(height: 11),
+            SizedBox(height: _kickerGap * scale),
             Text(
               'No folder open',
               style: TextStyle(
-                fontSize: 19,
+                fontSize: _titleFontSize * scale,
                 fontWeight: FontWeight.w500,
-                letterSpacing: 0.01 * 19,
+                letterSpacing: 0.01 * _titleFontSize * scale,
                 color: colors.onSurface,
               ),
             ),
-            const SizedBox(height: 8),
+            SizedBox(height: _titleGap * scale),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 392),
+              constraints: BoxConstraints(maxWidth: _bodyMaximumWidth * scale),
               child: Text(
                 'Open a folder of RAW or JPEG files to browse it, star the '
                 'keepers, mark the rejects, then copy or move what you kept.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: _bodyFontSize * scale,
                   height: 1.6,
-                  letterSpacing: 0.02 * 12,
+                  letterSpacing: 0.02 * _bodyFontSize * scale,
                   color: colors.onSurfaceVariant,
                 ),
               ),
             ),
-            const SizedBox(height: 20),
-            Container(width: 44, height: 1, color: colors.outline),
-            const SizedBox(height: 18),
+            SizedBox(height: _ruleGapAbove * scale),
+            Container(
+              width: _ruleWidth * scale,
+              height: 1,
+              color: colors.outline,
+            ),
+            SizedBox(height: _ruleGapBelow * scale),
             // Alone on its row, shrink-wrapped: the axis rule above.
             FilledButton.icon(
               key: buttonKey,
@@ -558,15 +591,19 @@ class _GalleryEmptyState extends StatelessWidget {
               style: FilledButton.styleFrom(
                 backgroundColor: colors.primary,
                 foregroundColor: palette.onAccent, // --on-accent, AA on both
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(4),
+                padding: EdgeInsets.symmetric(
+                  horizontal: _buttonHorizontalPadding * scale,
+                  vertical: _buttonVerticalPadding * scale,
                 ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_buttonRadius * scale),
+                ),
+                textStyle: TextStyle(fontSize: _buttonLabelFontSize * scale),
               ),
-              icon: const Icon(Icons.folder_open, size: 15),
+              icon: Icon(Icons.folder_open, size: _buttonIconSize * scale),
               label: const Text('Open Folder'),
             ),
-            const SizedBox(height: 14),
+            SizedBox(height: _hintGap * scale),
             // One centred hint line; the shortcut is separated by colour and a
             // word space only — trailing letter-spacing on the last glyph would
             // shift the whole line off the axis.
@@ -585,8 +622,8 @@ class _GalleryEmptyState extends StatelessWidget {
               ),
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 10.5,
-                letterSpacing: 0.06 * 10.5,
+                fontSize: _hintFontSize * scale,
+                letterSpacing: 0.06 * _hintFontSize * scale,
                 color: palette.textFaint,
               ),
             ),
