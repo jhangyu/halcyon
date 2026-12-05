@@ -10,7 +10,7 @@
 # finish instead of being cancelled — don't "clean up" one into the other.
 #
 # Every `jhangyu/ceyx` checkout below is pinned to a fixed `ref` (the commit of a
-# released ceyx tag, currently v0.1.35 = 6dbe90dc) so unrelated ceyx pushes can't redden Halcyon CI.
+# released ceyx tag, currently v0.1.36 = 9220a856) so unrelated ceyx pushes can't redden Halcyon CI.
 # To bump: update the ref at BOTH ceyx checkouts in ci.yml and the ONE in
 # release.yml — three sites total. Verify by parsing the YAML and checking
 # every step with `repository: jhangyu/ceyx`, not by eyeballing line numbers.
@@ -65,9 +65,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jhangyu/ceyx
-          ref: 6dbe90dc5ef6118ebb5e1dc92aaedabd854c0fa9
+          ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
           path: ceyx
-          # pinned to ceyx v0.1.35 (6dbe90dc); bump all three ref sites together (see ci.yml header)
+          # pinned to ceyx v0.1.36 (9220a856); bump all three ref sites together (see ci.yml header)
 
       - uses: subosito/flutter-action@v2
         with:
@@ -136,9 +136,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jhangyu/ceyx
-          ref: 6dbe90dc5ef6118ebb5e1dc92aaedabd854c0fa9
+          ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
           path: ceyx
-          # pinned to ceyx v0.1.35 (6dbe90dc); bump all three ref sites together (see ci.yml header)
+          # pinned to ceyx v0.1.36 (9220a856); bump all three ref sites together (see ci.yml header)
 
       # architecture: the action's own default is runner.arch, so every leg but
       # windows-arm is unchanged. Flutter publishes no windows-arm64 SDK archive, so

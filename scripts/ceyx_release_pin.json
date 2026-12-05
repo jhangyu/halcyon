@@ -153,22 +153,22 @@
     "stack requirements and the application's declared minimum are not to be",
     "conflated."
   ],
-  "tag": "v0.1.35",
+  "tag": "v0.1.36",
   "lock": {
     "asset": "artifacts.lock",
-    "sha256": "f67e8968b72abd1e5b9c4cdfe4ba318dadbcafb160ed20d1ee64f3f3a7e2136f"
+    "sha256": "78d6f184eebf9418fa40921dff116d97fe4163b69319334559659b577f39a796"
   },
   "assets": {
     "android": {
       "archive": "dng_decoder_native-android-arm64-v8a.tar.gz",
-      "sha256": "6dab816b4f2cd4861bf1459179a0b126e40973a388256ae9a3ac7a73331511c7",
+      "sha256": "26b8547cc27ffc7cddfd0b4c83e8406f9b1e692bfe69b6a2b224ed2d179eda53",
       "placed": false,
       "not_placed_reason": "destination plugin/android/src/main/jniLibs is a committed upstream tree build_apps.py must not overwrite",
       "libraries": [
         {
           "member": "libdng_decoder_native.so",
           "artifact": "libdng_decoder_native.so",
-          "sha256": "b6872a141de0e0ef1ffc5e80820015a2dac7749c73bb25ba35dc5ed9b8225750"
+          "sha256": "37bbe95dba2b38bccea33f8650985f59e340c9b2e8fb8a4d9503f895e7313ccc"
         },
         {
           "member": "libheif.so",
@@ -184,25 +184,25 @@
     },
     "heif-dist-windows": {
       "archive": "heif-dist-windows-x86_64.tar.gz",
-      "sha256": "6eeb089592049071dc34b9025027f8cdc4bde43a4addb8bdb8f3a1b7043a9279",
+      "sha256": "19678c606f932cd45fc709f4c1dc33e4338423645712cd68c74e57c446c4f67a",
       "placed": false,
       "not_placed_reason": "consumed by ceyx's own native build, not a halcyon build; heif's runtime DLLs already travel inside the windows decoder archive above",
       "libraries": [
         {
           "member": "bin/heif.dll",
           "artifact": "heif.dll",
-          "sha256": "574fe1c1ee6a51d28d79191b4bd35db446986e460caf84b6d86f02e030cc91a5"
+          "sha256": "ff798f97057348974fe4559b2460636db7f43ecf029eaf33524fff3572d8f990"
         },
         {
           "member": "bin/libde265.dll",
           "artifact": "libde265.dll",
-          "sha256": "fca3f610cd0fab82d1a8362a9381be5cb845a513f72d28edf16acc3d11908127"
+          "sha256": "fcf83692c3743af30c85ef658b73428379ea79e8320a1464ffc4fc1da8191962"
         }
       ]
     },
     "libjxl-dist-linux": {
       "archive": "libjxl-dist-linux-x86_64.tar.gz",
-      "sha256": "6f8d10808304590454dd27a3f0c82b51b36fbfa20d19ab85da6fcc7071edee28",
+      "sha256": "18a0d98792fe6d4b2da5f639ea81a8258f5174a5539ca10413d10006e7a81faf",
       "placed": false,
       "not_placed_reason": "consumed by ceyx's own native build; libjxl is a STATIC-ONLY dist (.a) linked at ceyx build time, nothing for halcyon to place",
       "libraries": [
@@ -245,83 +245,83 @@
     },
     "libjxl-dist-windows": {
       "archive": "libjxl-dist-windows-x86_64.tar.gz",
-      "sha256": "5156331c11b178fa85a18ce14f12451778a74fa1141fe46f037432fc84f15d53",
+      "sha256": "c8db909a88a1f236350393706d7dcb1ec51608280cd997fc002e480b9244ac53",
       "placed": false,
       "not_placed_reason": "consumed by ceyx's own native build; libjxl is a STATIC-ONLY dist (.lib) linked at ceyx build time, nothing for halcyon to place",
       "libraries": [
         {
           "member": "lib/jxl.lib",
           "artifact": "jxl.lib",
-          "sha256": "bb34a1c3bb0f413d5293623d9ccce4ab669383cd8bc8ea17c4c575dd92d37670"
+          "sha256": "04662d5840f24f47886bcb4c3988e3775d8e03a6a9f1bb917591708f3f77030f"
         },
         {
           "member": "lib/brotlicommon.lib",
           "artifact": "brotlicommon.lib",
-          "sha256": "3512000f21ba81bc99f0510c5189f9f8a08a6a0fdce910822279668dad2b53cf"
+          "sha256": "ca334afd84104d0f617a2b5c2d7d1e75a9d5b1b09af651a286589bb6eb50d3bf"
         },
         {
           "member": "lib/brotlidec.lib",
           "artifact": "brotlidec.lib",
-          "sha256": "39b74ebe720a4ee906cb27062beeba6ff9966c7185c830687b4b7dbc7e0c0618"
+          "sha256": "25b81bf5a648c3ad41c5659167e014fda2ed064507d5cda679cc163682346377"
         },
         {
           "member": "lib/brotlienc.lib",
           "artifact": "brotlienc.lib",
-          "sha256": "f7288531af13ed871b0f81afa71e9b118df08054ea9e7aa06eab52b8b7a21a46"
+          "sha256": "8f4193ead805849cf6227e4285b677f0b81e9a4bf67e70c8afad9777633b75cc"
         },
         {
           "member": "lib/hwy.lib",
           "artifact": "hwy.lib",
-          "sha256": "11ba261194711a6bc46e2959f25d14957ed40dea6ccc1a7e23e242d82265b529"
+          "sha256": "c097b19adc6906cb143ca46b8da90532a7a0f3a098de1b09f1f1d2780ae6aa4f"
         },
         {
           "member": "lib/jxl_cms.lib",
           "artifact": "jxl_cms.lib",
-          "sha256": "e8dbd33422c713706fd261f28cf3d7e662675a156178647154795b4eee65b65b"
+          "sha256": "be9dea92463cf7e4b660599d3572aa3a631e76fc9fa8fd4c0352bfa193b43468"
         },
         {
           "member": "lib/jxl_threads.lib",
           "artifact": "jxl_threads.lib",
-          "sha256": "8a06ff8aa62cbdd2c71ea07dcdd2b5f2391955bb417a00c37505baee82a4997b"
+          "sha256": "6f92190f3287b81cd03f4ee8af7bb67782e20a0d9df5cc2151cf7d4553fe3b39"
         }
       ]
     },
     "libwebp-dist-windows": {
       "archive": "libwebp-dist-windows-x86_64.tar.gz",
-      "sha256": "f97ec0f157fe766a8a6741bd6cbd9a3ba401071e05c4d65999fbc4bda7b6a232",
+      "sha256": "0797e5c4661ae7b393061aa21d89a5188fc08aef53efc305be710302f9f77e5d",
       "placed": false,
       "not_placed_reason": "consumed by ceyx's own native build; libwebp is a STATIC-ONLY dist (.lib) linked at ceyx build time, nothing for halcyon to place",
       "libraries": [
         {
           "member": "lib/libwebp.lib",
           "artifact": "libwebp.lib",
-          "sha256": "eee5ea273d85d24476c44fa407b199af0344ee163af7571cac2af0884aa46743"
+          "sha256": "137b95405c70218bb105ed6125d04d1e1bf5ea646c519a3cc9053ee076a2fbc1"
         },
         {
           "member": "lib/libsharpyuv.lib",
           "artifact": "libsharpyuv.lib",
-          "sha256": "50f47deda13fa665428eb3dd015c6c78a87485d8b81773f81a65bf32f4b43709"
+          "sha256": "a9078b5347f69568fc77e15897ed3628fc1e13c9dc1700753a75fd7d7de36641"
         },
         {
           "member": "lib/libwebpdecoder.lib",
           "artifact": "libwebpdecoder.lib",
-          "sha256": "5cc42b14818bbe7ea8e65c59ebc87493d65f609c0d6d157632e7493049cca15d"
+          "sha256": "e9a7fdf0ddfaea6c0dd70669b632eeaf85929ae3d4e603fb0f853c79ca3fa606"
         },
         {
           "member": "lib/libwebpdemux.lib",
           "artifact": "libwebpdemux.lib",
-          "sha256": "01e28bb9aca249d996e983e72c9273edf8c40b0a6e45c10d031e20204f852cd8"
+          "sha256": "b812a24bb702b6eaa798f2c9b697ed796a9f04a2b276a3d33c84e610087e8a43"
         },
         {
           "member": "lib/libwebpmux.lib",
           "artifact": "libwebpmux.lib",
-          "sha256": "282057048692a9a04577e50b5d736a6f8b63e9d51cfc28a8d5852b0254d1308d"
+          "sha256": "1081855feceb5b21e7edc51689f74a619b6bba75aed47351d3eef0d3d98f7c1d"
         }
       ]
     },
     "linux": {
       "archive": "dng_decoder_native-linux-x86_64.tar.gz",
-      "sha256": "387ead19478b6c8cc187b82e4e10e3255baf5d2514a4067f342f080c4ce0b9dc",
+      "sha256": "a109396f85eaf7da7fa452e0c4981925ace0287b780d98871321cd1df6e005af",
       "placed": true,
       "libraries": [
         {
@@ -343,7 +343,7 @@
     },
     "linux-arm64": {
       "archive": "dng_decoder_native-linux-arm64.tar.gz",
-      "sha256": "a97bc3474ea1e18fe4dcab2c3cd8a0cd1ba1693b982a9ef02645f8f28f1f99a4",
+      "sha256": "125765727b6159304ea7ed6a1fa5f5ad79d5e9d7f1ff107a2b084e5dd3efb7c3",
       "placed": true,
       "libraries": [
         {
@@ -365,14 +365,14 @@
     },
     "macos-arm64": {
       "archive": "dng_decoder_native-macos-arm64.tar.gz",
-      "sha256": "2eada2717d2ab6fd8488784b017f1b2fce3ff8746763cfae792fa09e2c4c27b1",
+      "sha256": "67fb3c80907c4f4bf84051c3243d8287da412c42973ee44b3b5f5589bbcc67f6",
       "placed": true,
       "libraries": [
         {
           "member": "libdng_decoder_native.dylib",
           "artifact": "libdng_decoder_native.dylib",
-          "sha256": "bd0e8a45ef5b363d3b9a44c99af30b477f41468ea29d3f8eb2a50f59e1d803bc",
-          "uuid": "E4A1248D-08A0-3328-81EC-FDE1F8E6832B"
+          "sha256": "0ed1adcd7440de7733bb2d992d6e03779fe23dea5c8d284e5cfde1b48c2accbf",
+          "uuid": "C3474040-DD68-32D7-B11A-A70920D222E0"
         },
         {
           "member": "libjpeg.8.dylib",
@@ -402,14 +402,14 @@
     },
     "macos-x86_64": {
       "archive": "dng_decoder_native-macos-x86_64.tar.gz",
-      "sha256": "a5be974018ea10802cce9104f115056279d65aa1e9c2c63fe5e54f4495b5997a",
+      "sha256": "4b2f3805e4243f5452a408ce91fc0aab68166585bcba5905df0877b120ac4616",
       "placed": true,
       "libraries": [
         {
           "member": "libdng_decoder_native.dylib",
           "artifact": "libdng_decoder_native.dylib",
-          "sha256": "717bee41543495ff85e92157bb6a81fd15898059617e04beab89a41ad6746dfa",
-          "uuid": "395CF120-B12D-3C9D-AA68-B034831C0A2C"
+          "sha256": "5a0e0314f4f04a3b85dd3f7f699e890f86d75dcd75e75a75dcafc674b04e51c3",
+          "uuid": "A9187A32-140D-3B22-839C-AFFD388700EE"
         },
         {
           "member": "libjpeg.8.dylib",
@@ -439,13 +439,13 @@
     },
     "windows": {
       "archive": "dng_decoder_native-windows-x86_64.tar.gz",
-      "sha256": "d405113851467954e4a509e5cff84e296de2eb17c4fd7dbbc6f95c3923509e67",
+      "sha256": "f80f4d87233d7d3226ed382a8cff5c48011f26903e9eecc7dcfba4ae4a7b989e",
       "placed": true,
       "libraries": [
         {
           "member": "dng_decoder_native.dll",
           "artifact": "dng_decoder_native.dll",
-          "sha256": "e263396dfb88b728241b2f768d4d69b9f08d53e70e171ef58837fd4f5a6bdf7c"
+          "sha256": "b770f045f30905aa5f7d3cbe7126f497eee5e18eacdd044616f912afe71e08d3"
         },
         {
           "member": "heif.dll",
@@ -466,13 +466,13 @@
     },
     "windows-arm64": {
       "archive": "dng_decoder_native-windows-arm64.tar.gz",
-      "sha256": "a98837c50fee1592dc02f9df0584de1aa340fb810daa2622e1ce22772e5a8e95",
+      "sha256": "f444a9bcb3afc8a3d7139ce99a572a7014cb4b8ffb8a326f9325362a1490a46e",
       "placed": true,
       "libraries": [
         {
           "member": "dng_decoder_native.dll",
           "artifact": "dng_decoder_native.dll",
-          "sha256": "711ddb4b7aa38eb9f34724cf8c30bb0644b8692511b3c76b45cebac519ca04fd"
+          "sha256": "5e4fa095ad95533495f7bc9ec7c92aa0f9213af7e023f19abcb795643d7bffb5"
         },
         {
           "member": "heif.dll",
