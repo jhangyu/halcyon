@@ -3118,8 +3118,8 @@ def build_flutter(target, layout, mode, args, placed_native):
                 "native RAW decode. Re-run with --native always to build it."
             )
 
-        # M6 F-18: regenerate the file-association .reg from
-        # SupportedPhotoFormats.supportedExtensions so it can't drift from the
+        # Regenerate the Windows file-association .reg from
+        # SupportedPhotoFormats.supportedExtensions so it cannot drift from the
         # app's actual supported set (scripts/gen_windows_associations.dart).
         run_checked(
             "dart",

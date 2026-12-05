@@ -12,7 +12,9 @@
 # Every `jhangyu/ceyx` checkout below is pinned to a fixed `ref` (the commit of a
 # released ceyx tag, currently v0.1.36 = 9220a856) so unrelated ceyx pushes can't redden Halcyon CI.
 # To bump: update the ref at BOTH ceyx checkouts in ci.yml and the ONE in
-# release.yml — three sites total. Verify by parsing the YAML and checking
+# release.yml, then regenerate scripts/ceyx_release_pin.json (its `tag`) with
+# `python3 scripts/build_apps.py --ceyx-release latest` — four pin sites total.
+# Verify by parsing the YAML and checking
 # every step with `repository: jhangyu/ceyx`, not by eyeballing line numbers.
 #
 # Flutter is pinned to framework commit 585c4cfb (flutter-3.50-candidate.0):
@@ -67,7 +69,7 @@ jobs:
           repository: jhangyu/ceyx
           ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
           path: ceyx
-          # pinned to ceyx v0.1.36 (9220a856); bump all three ref sites together (see ci.yml header)
+          # pinned to ceyx v0.1.36 (9220a856); bump all four pin sites together (see ci.yml header)
 
       - uses: subosito/flutter-action@v2
         with:
@@ -138,12 +140,13 @@ jobs:
           repository: jhangyu/ceyx
           ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
           path: ceyx
-          # pinned to ceyx v0.1.36 (9220a856); bump all three ref sites together (see ci.yml header)
+          # pinned to ceyx v0.1.36 (9220a856); bump all four pin sites together (see ci.yml header)
 
       # architecture: the action's own default is runner.arch, so every leg but
       # windows-arm is unchanged. Flutter publishes no windows-arm64 SDK archive, so
-      # that leg installs the x64 SDK and scripts/ci provision swaps in arm64
-      # Dart. linux-arm skips the action (flutter_source: git) and is installed
+      # that leg installs the x64 SDK (matrix flutter_arch: x64) and scripts/ci
+      # provision re-runs Flutter's own bootstrap to fetch the arm64 Dart
+      # (targets.py windows-arm). linux-arm skips the action (flutter_source: git) and is installed
       # by its provision step instead. (action.yaml@v2: input `architecture`,
       # default "${{ runner.arch }}".)
       - uses: subosito/flutter-action@v2
