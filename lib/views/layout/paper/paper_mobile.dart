@@ -1,29 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../../models/photo_item.dart';
 import '../../../providers/app_state.dart';
 import '../../../services/image_pipeline/thumbnail_derivation.dart';
 import '../common/adaptive_geometry.dart';
 import '../common/adaptive_region_stack.dart';
-import '../common/exif_caption.dart';
 import '../common/layout_geometry.dart';
 import '../common/photo_strip_row.dart';
 import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../common/gutter_scaffold.dart';
 import '../main_surface.dart';
-import 'paper_desktop.dart' show PaperStripChip;
+import 'paper_desktop.dart'
+    show
+        PaperCaption,
+        PaperCounter,
+        PaperOpenFolderButton,
+        PaperOverCount,
+        PaperStarButton,
+        PaperStripChip,
+        PaperTrashButton;
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
-
-/// Icon glyph size as a fraction of its button, the Material 24-in-48 ratio.
-const double _iconFractionOfButton = 0.5;
-
-/// Legibility shadow for text drawn directly on the photograph.
-const List<Shadow> _overShadows = <Shadow>[
-  Shadow(color: Color(0x80000000), blurRadius: 4, offset: Offset(0, 1)),
-];
 
 /// The `paper` theme's portrait arrangement: the photo above the persistent
 /// bottom bar (ruling T5). Every rectangle comes from [computeLayout] through
@@ -74,122 +72,65 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
       columnWidth: draggedStripSize,
     );
     final colors = Theme.of(context).colorScheme;
-    final palette = PaperPalette.of(context);
-    final bar = layout['bar'].rect;
-    final handleThickness = layout.spacing.space2;
     Widget structural(BuildContext context, LayoutRegion region) =>
         const IgnorePointer(child: SizedBox.expand());
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
+    return GutterScaffold(
+      axis: layout.strip.axis,
+      columnRect: _rectOf(layout['bar']),
+      viewportRect: _rectOf(layout['viewport']),
+      viewport: PhotoPlacement.fromLayout(
+        viewport: layout['viewport'].rect,
+        photo: layout['photo'].rect,
+        child: ColoredBox(
+          color: colors.surfaceContainer, // --sunk
+          child: surface.viewport,
+        ),
+      ),
+      columnSlotKey: AdaptiveRegionStack.keyFor('bar'),
+      onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+      column: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: const SizedBox.expand(),
+      ),
+      outerHandleHitWidth: layout.spacing.space2,
+      overlaysAboveColumn: [
         AdaptiveRegionStack(
           layout: layout,
           builders: {
-            'viewport': (context, region) => PhotoPlacement.fromLayout(
-              viewport: region.rect,
-              photo: layout['photo'].rect,
-              child: ColoredBox(
-                color: colors.surfaceContainer, // --sunk
-                child: surface.viewport,
-              ),
-            ),
-            'bar': (context, region) => DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
-              ),
-            ),
             'stripRow': structural,
             if (layout.has('controlsRow')) 'controlsRow': structural,
             'columnHeader': structural,
-            'columnHeader.openFolder': (context, region) => IconButton(
-              icon: const Icon(Icons.folder_open),
-              iconSize: layout.buttonSize * _iconFractionOfButton,
-              padding: EdgeInsets.zero,
-              tooltip: 'Open Folder',
-              onPressed: surface.actions.onOpenFolder,
-            ),
+            'columnHeader.openFolder': (context, region) =>
+                PaperOpenFolderButton(layout: layout, actions: surface.actions),
             'columnHeader.menu': (context, region) =>
-                FittedBox(child: surface.actions.menu),
+                Center(child: surface.actions.menu),
             'columnFooter': structural,
-            'columnFooter.star': (context, region) {
-              final starred = identity.status == PhotoStatus.starred;
-              return IconButton(
-                icon: Icon(
-                  starred ? Icons.star : Icons.star_border,
-                  color: starred ? palette.star : null,
-                ),
-                iconSize: layout.buttonSize * _iconFractionOfButton,
-                padding: EdgeInsets.zero,
-                tooltip: 'Star (S)',
-                onPressed: surface.actions.onStar,
-              );
-            },
-            'columnFooter.trash': (context, region) {
-              final trashed = identity.status == PhotoStatus.trashed;
-              return GestureDetector(
-                onSecondaryTap: surface.actions.onToggleRecycleMode,
-                child: IconButton(
-                  icon: Icon(
-                    trashed ? Icons.delete : Icons.delete_outline,
-                    color: trashed ? colors.error : null,
-                  ),
-                  iconSize: layout.buttonSize * _iconFractionOfButton,
-                  padding: EdgeInsets.zero,
-                  tooltip: surface.actions.recycleMode
-                      ? 'Recycle (X)'
-                      : 'Trash (X)',
-                  onPressed: surface.actions.onTrash,
-                ),
-              );
-            },
-            'counter': (context, region) => Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                '${identity.indexInFolder} / ${identity.folderCount}',
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: layout.type.meta,
-                  color: palette.textFaint,
-                ),
-              ),
+            'columnFooter.star': (context, region) => PaperStarButton(
+              layout: layout,
+              identity: identity,
+              actions: surface.actions,
             ),
+            'columnFooter.trash': (context, region) => PaperTrashButton(
+              layout: layout,
+              identity: identity,
+              actions: surface.actions,
+            ),
+            'counter': (context, region) =>
+                PaperCounter(region: region, identity: identity),
             'filmstrip': (context, region) => PhotoStripRow(
               strip: surface.strip,
               geometry: PhotoStripRowGeometry.fromLayout(layout),
               chipBuilder: (context, item, selected) =>
                   PaperStripChip(item: item, strip: surface.strip),
             ),
-            'caption': (context, region) => ExifCaption(
-              fileName: identity.displayName,
-              exif: identity.exif,
-              alignment: CrossAxisAlignment.start,
-              variant: ExifCaptionVariant.joined,
-              titleStyle: const TextStyle(
-                fontFamily: 'serif',
-                color: Colors.white,
-                shadows: _overShadows,
-              ),
-              detailStyle: TextStyle(
-                color: Colors.white.withValues(alpha: 0.85),
-                shadows: _overShadows,
-              ),
-              captionRegion: region,
-            ),
-            'cornerText': (context, region) => Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                '${identity.indexInFolder} / ${identity.folderCount}'
-                ' · ${identity.starredCount} starred',
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: region.fontSize,
-                  color: Colors.white.withValues(alpha: 0.85),
-                  shadows: _overShadows,
-                ),
-              ),
-            ),
+            'caption': (context, region) =>
+                PaperCaption(layout: layout, identity: identity),
+            'cornerText': (context, region) =>
+                PaperOverCount(region: region, identity: identity),
             'statusToast': (context, region) => surface.statusOverlay,
             'widthBadge': (context, region) => IgnorePointer(
               child: !dragActive
@@ -207,26 +148,16 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
             ),
           },
         ),
-        // Resize hit strip just above the bar's top edge, over the photo.
-        Positioned(
-          left: bar.x,
-          top: bar.y - handleThickness,
-          width: bar.width,
-          height: handleThickness,
-          child: Stack(
-            children: [
-              ColumnResizeHandle(
-                axis: layout.strip.axis,
-                hitWidth: handleThickness,
-                behavior: HitTestBehavior.opaque,
-                onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }
+
+  Rect _rectOf(LayoutRegion region) => Rect.fromLTWH(
+    region.rect.x,
+    region.rect.y,
+    region.rect.width,
+    region.rect.height,
+  );
 }
 
 /// The `paper` theme's mobile welcome screen (mockup `.mwelcome`, frame 4).
