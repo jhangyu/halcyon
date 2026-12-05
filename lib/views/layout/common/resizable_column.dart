@@ -67,11 +67,35 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
 
   /// Feed one pointer delta (logical px, may be fractional).
   void onWidthDelta(double dx) {
-    _rawColumnWidth = (_rawColumnWidth + dx)
-        .clamp(_effectiveMinWidth, columnMaxWidth)
-        .toDouble();
-    _markDragActive();
+    _dragStallTimer?.cancel();
+    setState(() {
+      _rawColumnWidth = (_rawColumnWidth + dx)
+          .clamp(_effectiveMinWidth, columnMaxWidth)
+          .toDouble();
+      _dragActive = true;
+    });
+    _dragStallTimer = Timer(kColumnDragStallDelay, () {
+      if (mounted) setState(() => _dragActive = false);
+    });
   }
+
+  @override
+  void dispose() {
+    _dragStallTimer?.cancel();
+    super.dispose();
+  }
+}
+
+/// The layout-driven drag: the surface hands [draggedStripSize] to
+/// `computeLayout(columnWidth: ...)` and feeds deltas through
+/// [onStripSizeDelta]. Replaces [ResizableColumnDrag] (deleted once every
+/// surface mixes this in instead).
+mixin StripSizeDrag<T extends StatefulWidget> on State<T> {
+  /// True from the first delta until [kColumnDragStallDelay] after the last
+  /// one: drives the width badge and `DecodeSizeFreeze`.
+  bool get dragActive => _dragActive;
+  bool _dragActive = false;
+  Timer? _dragStallTimer;
 
   /// The dragged strip size to hand to `computeLayout(columnWidth: ...)`: the
   /// column width in column mode, the strip-row height in bar mode. Null until
