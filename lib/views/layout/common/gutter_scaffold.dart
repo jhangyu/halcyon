@@ -23,37 +23,36 @@ import 'adaptive_region_stack.dart';
 class GutterScaffold extends StatelessWidget {
   const GutterScaffold({
     super.key,
-    required this.columnWidth,
+    required this.axis,
+    required this.columnRect,
+    required this.viewportRect,
     required this.viewport,
     required this.column,
     required this.columnSlotKey,
     required this.onWidthDelta,
-    this.axis = StripAxis.vertical,
+    this.columnWidth,
     this.overlays = const <Widget>[],
     this.overlaysAboveColumn = const <Widget>[],
     this.outerHandleHitWidth,
     this.outerHandleKey,
-    this.columnRect,
-    this.viewportRect,
   });
 
   /// Which side the strip sits on: `layout.strip.axis`.
   final StripAxis axis;
 
   /// The layout's `column` (or `bar`) and `viewport` region rectangles
-  /// (logical px, window coordinates). When set, they place the column slot
-  /// and the viewport; [columnWidth] must equal `columnRect.width`.
-  /// Transitional: the theme surfaces pass them when they move to
-  /// `computeLayout`; null keeps the width-derived placement.
-  final Rect? columnRect;
-  final Rect? viewportRect;
+  /// (logical px, window coordinates): they place the column slot and the
+  /// viewport.
+  final Rect columnRect;
+  final Rect viewportRect;
 
-  final double columnWidth;
+  /// Unused; callers drop it, then it is deleted.
+  final double? columnWidth;
 
-  /// Placed in `Positioned(left: columnWidth, top/right/bottom: 0)`.
+  /// Placed at [viewportRect].
   final Widget viewport;
 
-  /// Placed in `Positioned(left: 0, top/bottom: 0, width: columnWidth)`.
+  /// Placed at [columnRect].
   final Widget column;
   final Key columnSlotKey;
 
@@ -74,40 +73,19 @@ class GutterScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final outerWidth = outerHandleHitWidth;
-    final columnRect = this.columnRect;
     return Stack(
       children: [
-        if (viewportRect != null)
-          Positioned.fromRect(
-            key: AdaptiveRegionStack.keyFor('viewport'),
-            rect: viewportRect!,
-            child: viewport,
-          )
-        else
-          Positioned(
-            key: AdaptiveRegionStack.keyFor('viewport'),
-            left: columnWidth,
-            top: 0,
-            right: 0,
-            bottom: 0,
-            child: viewport,
-          ),
+        Positioned.fromRect(
+          key: AdaptiveRegionStack.keyFor('viewport'),
+          rect: viewportRect,
+          child: viewport,
+        ),
         ...overlays,
-        if (columnRect != null)
-          Positioned.fromRect(
-            key: columnSlotKey,
-            rect: columnRect,
-            child: column,
-          )
-        else
-          Positioned(
-            key: columnSlotKey,
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: columnWidth,
-            child: column,
-          ),
+        Positioned.fromRect(
+          key: columnSlotKey,
+          rect: columnRect,
+          child: column,
+        ),
         ...overlaysAboveColumn,
         if (outerWidth != null)
           // The column clips, so it cannot hit-test past its own edge;
@@ -117,10 +95,9 @@ class GutterScaffold extends StatelessWidget {
           switch (axis) {
             StripAxis.vertical => Positioned(
               key: outerHandleKey,
-              left: columnRect?.right ?? columnWidth,
-              top: columnRect?.top ?? 0,
-              bottom: columnRect == null ? 0 : null,
-              height: columnRect?.height,
+              left: columnRect.right,
+              top: columnRect.top,
+              height: columnRect.height,
               width: outerWidth,
               child: _ColumnResizeHitRegion(
                 axis: axis,
@@ -130,7 +107,7 @@ class GutterScaffold extends StatelessWidget {
             ),
             StripAxis.horizontal => Positioned(
               key: outerHandleKey,
-              left: columnRect!.left,
+              left: columnRect.left,
               top: columnRect.top - outerWidth,
               width: columnRect.width,
               height: outerWidth,
@@ -154,7 +131,7 @@ class ColumnResizeHandle extends StatelessWidget {
     super.key,
     required this.hitWidth,
     required this.onWidthDelta,
-    this.axis = StripAxis.vertical,
+    required this.axis,
     this.behavior = HitTestBehavior.translucent,
     this.child,
   });

@@ -55,20 +55,19 @@ class ExifCaption extends StatelessWidget {
     this.titleStyle,
     this.detailStyle,
     this.detailGap = 4,
-    this.titleFontSize,
-    this.detailFontSize,
-    this.metaFontSize,
+    required this.titleFontSize,
+    required this.detailFontSize,
+    required this.metaFontSize,
   });
 
   final ExifMetadata? exif;
 
-  /// `layout.type.title` / `.detail` / `.meta`. Null keeps the variant's own
-  /// mockup size (transitional: surfaces pass `layout.type` when they move to
-  /// `computeLayout`). Title = file-name line, detail = shooting-parameters
-  /// line, meta = camera line and the compact one-liner.
-  final double? titleFontSize;
-  final double? detailFontSize;
-  final double? metaFontSize;
+  /// `layout.type.title` / `.detail` / `.meta`. Title = file-name line,
+  /// detail = shooting-parameters line, meta = camera line and the compact
+  /// one-liner.
+  final double titleFontSize;
+  final double detailFontSize;
+  final double metaFontSize;
 
   /// The photo's display name, drawn as the label's title line (desktop only).
   /// Null (or empty) draws no title, and the caption reads exactly as it did
@@ -121,7 +120,7 @@ class ExifCaption extends StatelessWidget {
       // included inline, no rule, one faint-dim line. On a photo there is no
       // readable surface background, so the mobile line carries its own base.
       final text = _joinedLine(camera, body)!;
-      final compactSize = metaFontSize ?? 9.5;
+      final compactSize = metaFontSize;
       return Text(
         text,
         style: TextStyle(
@@ -136,12 +135,12 @@ class ExifCaption extends StatelessWidget {
       // Two lines, no rule, camera inline — both theme mockups' shape.
       final line = _joinedLine(camera, body);
       final titleBase = TextStyle(
-        fontSize: titleFontSize ?? 13,
+        fontSize: titleFontSize,
         height: 1,
         color: scheme.onSurface,
       );
       final detailBase = TextStyle(
-        fontSize: detailFontSize ?? 11,
+        fontSize: detailFontSize,
         height: 1,
         color: scheme.onSurfaceVariant,
       );
@@ -172,9 +171,9 @@ class ExifCaption extends StatelessWidget {
     // camera and body — and never when there is nothing on both sides of it.
     final ruleAfterName = name != null && (camera != null || body != null);
     final ruleAfterCamera = name == null && camera != null && body != null;
-    final titleSize = titleFontSize ?? 13;
-    final cameraSize = metaFontSize ?? 9.5;
-    final bodySize = detailFontSize ?? 10.5;
+    final titleSize = titleFontSize;
+    final cameraSize = metaFontSize;
+    final bodySize = detailFontSize;
 
     return Column(
       crossAxisAlignment: alignment,

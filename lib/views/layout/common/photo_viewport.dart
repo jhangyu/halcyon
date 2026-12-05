@@ -338,7 +338,7 @@ class _PhotoViewportState extends State<PhotoViewport>
 /// Where the contained photo sits inside the viewport, from the layout
 /// (`layout['photo']` inside `layout['viewport']`; the photo is centred on
 /// the whole window beside a narrow column, INVARIANTS.md INV-29, D4). Every
-/// surface wraps its viewport in this.
+/// surface wraps its viewport in this; the viewer throws without one.
 ///
 /// It also draws the layout's photo frame: an empty box at `layout['photo']`
 /// keyed `ValueKey('layout.photo')`, the one widget for that region, so the
@@ -364,9 +364,18 @@ class PhotoPlacement extends StatelessWidget {
 
   final Widget child;
 
-  static Alignment alignmentOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_PhotoAlignment>()?.alignment ??
-      Alignment.center;
+  static Alignment alignmentOf(BuildContext context) {
+    final placement = context
+        .dependOnInheritedWidgetOfExactType<_PhotoAlignment>();
+    if (placement == null) {
+      throw FlutterError(
+        'PhotoPlacement.alignmentOf: expected a PhotoPlacement ancestor '
+        '(every surface wraps its viewport in PhotoPlacement.fromLayout), '
+        'found none above ${context.widget.runtimeType}',
+      );
+    }
+    return placement.alignment;
+  }
 
   @override
   Widget build(BuildContext context) {
