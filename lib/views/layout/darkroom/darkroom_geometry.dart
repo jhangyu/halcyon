@@ -29,8 +29,21 @@ const ThemeGeometryParameters darkroomGeometryParameters =
           CaptionLine('exposure', TypeRole.detail),
         ],
       ),
-      corner: CornerSpec(text: 'markedCounter', typeRole: TypeRole.meta),
+      corner: CornerSpec(
+        text: 'markedCounter',
+        typeRole: TypeRole.meta,
+        progress: HeaderText(
+          'progressCounter',
+          RegionRole.counter,
+          TypeRole.detail,
+        ),
+      ),
       verdict: ['star', 'trash'],
+      verdictKeyHint: HeaderText(
+        'verdictKeyHint',
+        RegionRole.overlay,
+        TypeRole.meta,
+      ),
     );
 
 /// Every geometry literal of the `darkroom` theme, in one table. Values are the
@@ -73,6 +86,12 @@ abstract final class DarkroomGeometryTokens {
 
   // --- Desktop verdict cluster.
   static const double verdictRadius = 7.0;
+
+  // --- Progress counter (`37 / 412`) and verdict key hint (`S · X`).
+  static const double progressTracking = 0.04;
+  static const double keyHintTracking = 0.08;
+  static const double keyHintSeparatorThickness = 1.0;
+  static const double keyHintSeparatorHeight = 18.0;
   static const double verdictButtonSize = 34.0;
   static const double verdictIconSize = 17.0;
   static const double verdictButtonRadius = 5.0;

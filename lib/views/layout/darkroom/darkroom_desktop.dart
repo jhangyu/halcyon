@@ -105,9 +105,15 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 DarkroomOptionsButton(size: layout.buttonSize),
             'caption': (context, region) => _caption(layout, palette),
             'cornerText': (context, region) => _marksCounter(region, palette),
+            if (layout.has('cornerProgress'))
+              'cornerProgress': (context, region) =>
+                  _progressCounter(region, palette),
             'verdict': (context, region) => _verdictFrame(context),
             'verdict.star': (context, region) => _starButton(layout, palette),
             'verdict.trash': (context, region) => _trashButton(layout),
+            if (layout.has('verdict.keyHint'))
+              'verdict.keyHint': (context, region) =>
+                  _keyHint(context, layout, region, palette),
             'statusToast': (context, region) =>
                 Center(child: surface.statusOverlay),
             'widthBadge': (context, region) => _widthBadge(context, layout),
@@ -222,6 +228,74 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           ],
         ),
       ),
+    );
+  }
+
+  /// Mockup `.counter`: `<b>37</b> / 412`, right-aligned above the tallies.
+  Widget _progressCounter(LayoutRegion region, DarkroomPalette palette) {
+    final identity = widget.surface.identity;
+    if (identity == null) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${identity.indexInFolder}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            TextSpan(text: ' / ${identity.folderCount}'),
+          ],
+        ),
+        style: TextStyle(
+          fontSize: region.fontSize,
+          letterSpacing: DarkroomGeometryTokens.progressTracking *
+              (region.fontSize ?? 0),
+          color: palette.photoInk,
+          shadows: const <Shadow>[
+            Shadow(
+              color: Color(0xCC000000),
+              blurRadius: 4,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Mockup `.vsep` and `.vkey`: a hairline, then `S · X` in the region's
+  /// remaining width.
+  Widget _keyHint(
+    BuildContext context,
+    AdaptiveLayout layout,
+    LayoutRegion region,
+    DarkroomPalette palette,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final scale = layout.sizeClass.chromeScale;
+    return Row(
+      children: [
+        SizedBox(
+          width: DarkroomGeometryTokens.keyHintSeparatorThickness,
+          height: DarkroomGeometryTokens.keyHintSeparatorHeight * scale,
+          child: ColoredBox(color: colors.outlineVariant),
+        ),
+        Expanded(
+          child: Center(
+            child: Text(
+              'S · X',
+              key: const ValueKey<String>('darkroom-verdict-key-hint'),
+              style: TextStyle(
+                fontSize: region.fontSize,
+                letterSpacing: DarkroomGeometryTokens.keyHintTracking *
+                    (region.fontSize ?? 0),
+                color: palette.textFaint,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
