@@ -188,10 +188,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           exif: identity?.exif,
           alignment: CrossAxisAlignment.start,
           variant: ExifCaptionVariant.joined,
-          titleFontSize: type.title,
-          detailFontSize: type.detail,
-          metaFontSize: type.meta,
-          lineGap: layout.spacing.space1,
           captionRegion: layout['caption'],
           // Mockup `.caption .fn`: letter-spacing .005em.
           titleStyle: TextStyle(
@@ -205,7 +201,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 DarkroomGeometryTokens.captionDetailTracking * type.detail,
             color: palette.photoInkDim,
           ),
-          detailGap: layout.spacing.space1,
         ),
       ),
     );
