@@ -258,7 +258,8 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
           metaFontSize: layout.type.meta,
           titleStyle: TextStyle(color: palette.photoInk),
           detailStyle: TextStyle(color: palette.photoInkDim),
-          detailGap: layout.spacing.space1,
+          lineGap: layout.spacing.space1,
+          chromeScale: layout.sizeClass.chromeScale,
         ),
       ),
     );
