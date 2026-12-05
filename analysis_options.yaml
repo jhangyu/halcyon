@@ -15,6 +15,7 @@ analyzer:
   # (outside scripts/tmp/) is analysed normally.
   exclude:
     - scripts/tmp/**
+    - scratch/**
     - build/**
     - tmp/**
     - android/**
