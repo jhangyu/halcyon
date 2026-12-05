@@ -67,9 +67,11 @@ class _GalleryColumnState extends State<GalleryColumn> {
                 if (!layout.controlsInline)
                   'controlsColumn': (context, region) =>
                       ColoredBox(color: colors.surface),
-                'folderCap': _buildCap,
+                'folderCap': (context, region) =>
+                    GalleryFolderCap(region: region),
                 'filmstrip': _buildFilmstrip,
-                'counter': _buildCounter,
+                'counter': (context, region) =>
+                    GalleryCounter(surface: widget.surface, region: region),
                 'columnFooter': _buildFooter,
                 for (final action in GalleryAction.values)
                   'columnFooter.${action.name}': (context, region) =>
@@ -112,51 +114,6 @@ class _GalleryColumnState extends State<GalleryColumn> {
             height: GalleryGeometryTokens.gripHeight,
             color: colors.outline,
           ),
-        ),
-      ),
-    );
-  }
-
-  // --- Header text: the 'FOLDER' cap, at the layout's meta size. ---
-  Widget _buildCap(BuildContext context, LayoutRegion region) {
-    return Center(
-      child: Text(
-        region.text!,
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.visible,
-        style: TextStyle(
-          fontSize: region.fontSize,
-          letterSpacing:
-              GalleryGeometryTokens.capRestingLetterSpacingEm *
-              region.fontSize!,
-          fontWeight: FontWeight.w500,
-          color: GalleryPalette.of(context).textFaint,
-        ),
-      ),
-    );
-  }
-
-  // --- Footer text: "$index / $total", the one piece of state that has to
-  // survive at the narrowest strip. ---
-  Widget _buildCounter(BuildContext context, LayoutRegion region) {
-    final identity = widget.surface.identity;
-    final index = identity?.indexInFolder ?? 0;
-    final total = identity?.folderCount ?? 0;
-    final showsIndex = index != 0 || total != 0;
-    return Center(
-      child: Text(
-        showsIndex ? '$index / $total' : '',
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.visible,
-        style: TextStyle(
-          fontSize: region.fontSize,
-          letterSpacing:
-              GalleryGeometryTokens.plateRestingLetterSpacingEm *
-              region.fontSize!,
-          fontFeatures: const [FontFeature.tabularFigures()],
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -372,6 +329,76 @@ class GalleryActionButton extends StatelessWidget {
                 : colors.onSurfaceVariant,
           ),
           overlayColor: WidgetStatePropertyAll(colors.surfaceContainer),
+        ),
+      ),
+    );
+  }
+}
+
+/// The 'FOLDER' cap at the layout's meta size: one line, tracked, scaled down
+/// when the region is narrower than the tracked text so it never leaves the
+/// strip.
+class GalleryFolderCap extends StatelessWidget {
+  const GalleryFolderCap({super.key, required this.region});
+
+  final LayoutRegion region;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          region.text!,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: region.fontSize,
+            letterSpacing:
+                GalleryGeometryTokens.capRestingLetterSpacingEm *
+                region.fontSize!,
+            fontWeight: FontWeight.w500,
+            color: GalleryPalette.of(context).textFaint,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "$index / $total", the one piece of state that has to survive at the
+/// narrowest strip: one line, tracked, scaled down to fit its region.
+class GalleryCounter extends StatelessWidget {
+  const GalleryCounter({
+    super.key,
+    required this.surface,
+    required this.region,
+  });
+
+  final MainSurface surface;
+  final LayoutRegion region;
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = surface.identity;
+    final index = identity?.indexInFolder ?? 0;
+    final total = identity?.folderCount ?? 0;
+    final showsIndex = index != 0 || total != 0;
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          showsIndex ? '$index / $total' : '',
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: region.fontSize,
+            letterSpacing:
+                GalleryGeometryTokens.plateRestingLetterSpacingEm *
+                region.fontSize!,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
     );

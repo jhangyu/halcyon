@@ -160,8 +160,9 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                 ),
               ),
               'statusToast': (context, region) => surface.statusOverlay,
-              'widthBadge': (context, region) =>
-                  _buildWidthBadge(context, layout, colors),
+              'widthBadge': (context, region) => dragActive
+                  ? GalleryWidthBadge(layout: layout)
+                  : const SizedBox.shrink(),
             },
           ),
         ),
@@ -173,15 +174,18 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
       ),
     );
   }
+}
 
-  /// Width readout while dragging. It occupies a PERMANENT slot and empties
-  /// itself when idle, so it never lingers over the photo at rest.
-  Widget _buildWidthBadge(
-    BuildContext context,
-    AdaptiveLayout layout,
-    ColorScheme colors,
-  ) {
-    if (!dragActive) return const SizedBox.shrink();
+/// The dragged strip's width readout: `<width> px` in a stadium at the
+/// layout's meta size. Used by the column and by the portrait bar.
+class GalleryWidthBadge extends StatelessWidget {
+  const GalleryWidthBadge({super.key, required this.layout});
+
+  final AdaptiveLayout layout;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return IgnorePointer(
       child: DecoratedBox(
         key: kGalleryWidthBadgeKey,
