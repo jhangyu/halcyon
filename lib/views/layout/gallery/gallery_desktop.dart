@@ -159,6 +159,8 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                   titleFontSize: layout.type.title,
                   detailFontSize: layout.type.detail,
                   metaFontSize: layout.type.meta,
+                  lineGap: layout.spacing.space1,
+                  chromeScale: layout.sizeClass.chromeScale,
                 ),
               ),
               'statusToast': (context, region) => surface.statusOverlay,
