@@ -344,7 +344,11 @@ class PaperCaption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final type = layout.type;
+    final caption = layout['caption'];
+    // The module shrinks a caption line's font where its longest string would
+    // not fit, so the em-relative tracking follows the region line's size.
+    double lineFontSize(String name) =>
+        caption.lines!.firstWhere((line) => line.name == name).fontSize!;
     return Align(
       alignment: Alignment.bottomLeft,
       child: ExifCaption(
@@ -352,15 +356,15 @@ class PaperCaption extends StatelessWidget {
         exif: identity?.exif,
         alignment: CrossAxisAlignment.start,
         variant: ExifCaptionVariant.joined,
-        captionRegion: layout['caption'],
+        captionRegion: caption,
         titleStyle: TextStyle(
           fontFamily: 'serif',
-          letterSpacing: 0.01 * type.title,
+          letterSpacing: 0.01 * lineFontSize('fileName'),
           color: Colors.white,
           shadows: _overShadows,
         ),
         detailStyle: TextStyle(
-          letterSpacing: 0.05 * type.detail,
+          letterSpacing: 0.05 * lineFontSize('exposure'),
           color: Colors.white.withValues(alpha: 0.85),
           shadows: _overShadows,
         ),
