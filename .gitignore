@@ -59,3 +59,6 @@ CLAUDE.md
 
 # Local-only project history (user ruling 2026-11-14).
 /docs/history/
+
+# Task scratch folders (worktrees, one-off probes); removed at task sign-off.
+/scratch/
