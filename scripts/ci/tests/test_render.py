@@ -336,7 +336,11 @@ class ProvisionPlanCwdTestCase(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertEqual(
                     self._provision(target),
-                    [(["flutter", "pub", "get"], None), (["pod", "install"], "macos")],
+                    [
+                        (["flutter", "pub", "get"], None),
+                        (["flutter", "precache", "--macos"], None),
+                        (["pod", "install"], "macos"),
+                    ],
                 )
 
     def test_other_provision_lines_run_from_the_repo_root(self):
@@ -367,7 +371,11 @@ class ProvisionPlanCwdTestCase(unittest.TestCase):
             self.assertEqual(phases.provision(root, "macos"), 0)
         self.assertEqual(
             calls,
-            [(["flutter", "pub", "get"], root), (["pod", "install"], root / "macos")],
+            [
+                (["flutter", "pub", "get"], root),
+                (["flutter", "precache", "--macos"], root),
+                (["pod", "install"], root / "macos"),
+            ],
         )
 
 

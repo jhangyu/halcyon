@@ -51,6 +51,17 @@ product-branded on all targets — the two must not be conflated.
 
 from __future__ import annotations
 
+# Shared by both macOS legs (same Podfile, same gitignored Flutter-Generated.xcconfig
+# that only `pub get` creates). `precache --macos` is required before `pod install`:
+# pub get downloads no engine artifacts and the Podfile's podhelper demands
+# bin/cache/artifacts/engine/darwin-x64/FlutterMacOS.xcframework, which a fresh
+# git-installed Flutter on a CI runner does not have (run 47476615571).
+MACOS_PROVISION_STEPS: list = [
+    {"argv": ["flutter", "pub", "get"], "cwd": None},
+    {"argv": ["flutter", "precache", "--macos"], "cwd": None},
+    {"argv": ["pod", "install"], "cwd": "macos"},
+]
+
 TARGETS: dict = {
     "macos": {
         "build_target": "macos",
@@ -70,18 +81,15 @@ TARGETS: dict = {
         # of macOS 11 is unchanged and is a separate, application-layer
         # concern this migration does not alter).
         "build_flags": ["--fetch-native"],
-        # `flutter pub get` (cwd=<repo_root>) then `pod install` (cwd=<repo_root>/macos,
-        # see phases.provision()). The pub get is NOT optional and NOT a duplicate of the
+        # MACOS_PROVISION_STEPS: `flutter pub get` (cwd=<repo_root>), `flutter precache
+        # --macos`, then `pod install` (cwd=<repo_root>/macos, see phases.provision()). The pub get is NOT optional and NOT a duplicate of the
         # one `flutter build` does implicitly: macos/Podfile (its Flutter-Generated.xcconfig check) raises unless
         # macos/Flutter/ephemeral/Flutter-Generated.xcconfig exists, and that
         # directory is gitignored (macos/.gitignore), so only pub get creates it.
         # The pre-rewrite workflow ran it immediately before pod install
         # (the pre-rewrite ci.yml macOS job); the rewrite dropped it, which is
         # the 2026-08-31 round-1 macOS provision failure.
-        "provision": [
-            {"argv": ["flutter", "pub", "get"], "cwd": None},
-            {"argv": ["pod", "install"], "cwd": "macos"},
-        ],
+        "provision": MACOS_PROVISION_STEPS,
         "artifact_kind": "app_bundle",
         "artifact_path": "build/macos/Build/Products/Release/Halcyon.app",
         # macos/Runner/Configs/AppInfo.xcconfig — PRODUCT_NAME = Halcyon;
@@ -129,12 +137,8 @@ TARGETS: dict = {
         # H-CEYX-SYMBOLS omission in "assertions" below.
         "runs_on": "macos-26",
         "build_flags": ["--macos-arch", "x86_64", "--fetch-native"],
-        # Identical to the arm64 leg: same Podfile, same gitignored
-        # Flutter-Generated.xcconfig that only `pub get` creates.
-        "provision": [
-            {"argv": ["flutter", "pub", "get"], "cwd": None},
-            {"argv": ["pod", "install"], "cwd": "macos"},
-        ],
+        # Identical to the arm64 leg: see MACOS_PROVISION_STEPS.
+        "provision": MACOS_PROVISION_STEPS,
         "artifact_kind": "app_bundle",
         # Same output path as the arm64 build — the two never coexist on one
         # runner, because each CI/release matrix leg builds exactly one of them.
