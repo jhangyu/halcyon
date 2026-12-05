@@ -3,91 +3,82 @@ import 'package:material_ui/material_ui.dart';
 import 'package:halcyon_flutter/models/rename_rule.dart' show ExifMetadata;
 
 import '../gallery/gallery_palette.dart';
-import 'adaptive_geometry.dart' show LayoutRegion;
+import 'adaptive_geometry.dart' show LayoutRegion, TextLine;
 
 /// The EXIF corner caption (ruling R4), drawn in the museum-label manner: no
-/// panel, no fill, type only, right-aligned over the photo's bottom-right
-/// corner.
+/// panel, no fill, type only, over the photo's corner.
 ///
 /// Lives in `common/`, not `gallery/`, because all three themes' mockups carry
 /// a caption; it takes its colours from the ambient theme slots
 /// ([ThemeData.colorScheme].`onSurfaceVariant`, `.`outline` and
 /// [GalleryPalette].`textFaint`), so it needs no theme-specific branch.
 ///
-/// Desktop (`.exif`, `c1-desktop-{light,dark}.html:367-384`): a right-aligned
-/// column reading NAME, rule, camera, exposure — the museum-label order. The
-/// file name (revision 2026-09-02, `.exif .file`) is 13px letterSpacing 0.03em
-/// in `onSurface`, the only full-ink item and the largest type in the block; it
-/// moved here from the 90px sidebar plate, where it truncated on almost every
-/// real name. A 44×1 rule in `outline` follows it, then camera 9.5px uppercase
-/// letterSpacing 0.14em in `textFaint`, then the body line 10.5px letterSpacing
-/// 0.1em in `onSurfaceVariant`.
+/// Every length comes from the layout's caption region ([captionRegion]): each
+/// line's font size and line height are those of the region's line with the
+/// same name (`fileName`, `rule`, `camera`, `exposure`), the gap before a line
+/// is the region's gap before it, and the rule is the region's `rule` line
+/// rectangle. So the drawn block is the region's block.
 ///
-/// The rule is a single separator, drawn once between the block above it and
-/// the block below: with a file name it sits under the name (mockup order
-/// `.file` / `.rule` / `.cam` / `.body`), and with no name it falls back to
-/// separating camera from body, which is where it sat before the revision.
-///
-/// Mobile (`.label .exif`, `c3-mobile-light.html:142`, sample at `:272`): one
-/// 9.5px line, letterSpacing 0.06em, `onSurfaceVariant`, the camera included
-/// inline.
+/// [ExifCaptionVariant.museum] (gallery, `.exif`,
+/// `c1-desktop-{light,dark}.html:367-384`): NAME, rule, camera, exposure. The
+/// file name is letterSpacing 0.03em in `onSurface`, the only full-ink item;
+/// camera letterSpacing 0.14em in `textFaint`; exposure letterSpacing 0.1em in
+/// `onSurfaceVariant`. The rule is a single separator: with a file name it sits
+/// under the name, with no name it separates camera from exposure.
 ///
 /// An unread or unreadable photo renders nothing: `exif == null` or every
 /// present field being null produces [SizedBox.shrink] — no placeholder text,
 /// no dashes, no skeleton.
 /// Which structure the caption draws.
 ///
-/// [museum] is gallery's own mockup shape — title, 44x1 rule, camera on its own
-/// uppercase line, then the exposure line. [joined] is what the darkroom
+/// [museum] is gallery's own mockup shape — title, rule, camera on its own
+/// line, then the exposure line. [joined] is what the darkroom
 /// (`.caption`, `docs/logs/2026-09-01/mockup/darkroom/c2-desktop-dark.html:210-217`)
 /// and paper (`.overcap`,
 /// `docs/logs/2026-09-01/mockup/paper/c1-desktop-dark.html:246-249`) mockups
-/// draw instead: two lines, no rule, the camera folded into the one EXIF line.
+/// draw instead: two lines, no rule, the camera folded into the exposure line.
 enum ExifCaptionVariant { museum, joined }
 
 class ExifCaption extends StatelessWidget {
   const ExifCaption({
     super.key,
     required this.exif,
+    required this.captionRegion,
     this.fileName,
-    this.compact = false,
     this.alignment = CrossAxisAlignment.end,
     this.variant = ExifCaptionVariant.museum,
     this.titleStyle,
     this.detailStyle,
-    this.detailGap = 4,
+    this.titleFontSize,
+    this.detailFontSize,
+    this.metaFontSize,
     this.lineGap,
-    this.chromeScale,
-    this.captionRegion,
-    required this.titleFontSize,
-    required this.detailFontSize,
-    required this.metaFontSize,
+    this.detailGap,
   });
 
   final ExifMetadata? exif;
 
-  /// `layout.type.title` / `.detail` / `.meta`. Title = file-name line,
-  /// detail = shooting-parameters line, meta = camera line and the compact
-  /// one-liner.
-  final double titleFontSize;
-  final double detailFontSize;
-  final double metaFontSize;
+  /// `layout['caption']`: every caption length comes from its lines.
+  final LayoutRegion captionRegion;
 
-  /// The photo's display name, drawn as the label's title line (desktop only).
-  /// Null (or empty) draws no title, and the caption reads exactly as it did
-  /// before the 2026-09-02 revision.
+  /// Unused (the sizes and gaps come from [captionRegion]); callers drop
+  /// them, then they are deleted.
+  final double? titleFontSize;
+  final double? detailFontSize;
+  final double? metaFontSize;
+  final double? lineGap;
+  final double? detailGap;
+
+  /// The photo's display name, drawn as the label's title line. Null (or
+  /// empty) draws no title.
   final String? fileName;
-
-  /// Mobile: one line, no rule, no camera line. Desktop: the [variant] shape.
-  final bool compact;
 
   /// Text-column alignment. Gallery keeps the default right-aligned museum
   /// label (bottom-right corner); paper's mockup places the caption bottom-left
   /// with left-aligned text, so themes may pass [CrossAxisAlignment.start].
   final CrossAxisAlignment alignment;
 
-  /// Which structure to draw. Defaults to [ExifCaptionVariant.museum] so every
-  /// pre-existing caller keeps its exact output.
+  /// Which structure to draw.
   final ExifCaptionVariant variant;
 
   /// Merged ON TOP of the variant's own file-name style, so a theme overrides
@@ -98,35 +89,47 @@ class ExifCaption extends StatelessWidget {
   /// [ExifCaptionVariant.joined] only.
   final TextStyle? detailStyle;
 
-  /// Gap between the file-name line and the EXIF line, in logical pixels
-  /// (darkroom `padding-top:4px`, paper `margin-top:5px`).
-  /// [ExifCaptionVariant.joined] only.
-  final double detailGap;
+  /// The region line named [name]. Throws when the layout's caption has none.
+  TextLine _line(String name) {
+    final lines = captionRegion.lines!;
+    return lines.firstWhere(
+      (line) => line.name == name,
+      orElse: () => throw StateError(
+        'ExifCaption: expected a caption line "$name" in the layout, got '
+        '${lines.map((line) => line.name).toList()}',
+      ),
+    );
+  }
 
-  /// `layout.spacing.space1`: the gap between every two caption lines (the
-  /// rule counts as a line), as the layout module stacks the caption block.
-  /// Transitional: becomes required and replaces [detailGap] once every
-  /// surface passes it.
-  final double? lineGap;
+  /// The region's gap above line [name]: zero for the first line.
+  double _gapBefore(String name) {
+    final lines = captionRegion.lines!;
+    final index = lines.indexOf(_line(name));
+    if (index == 0) return 0;
+    final previous = lines[index - 1].rect;
+    return lines[index].rect.y - (previous.y + previous.height);
+  }
 
-  /// `layout.sizeClass.chromeScale`: the rule is the layout module's caption
-  /// rule width times this. Transitional: becomes required.
-  final double? chromeScale;
-
-  /// `layout['caption']`: the museum variant draws its rule at the width of
-  /// the region's `rule` line (the module rounds and caps it). Transitional:
-  /// becomes required and replaces [chromeScale].
-  final LayoutRegion? captionRegion;
+  /// Font size and line height of the region line [name]; [tracking] is the
+  /// letter spacing in em.
+  TextStyle _metrics(String name, double tracking) {
+    final line = _line(name);
+    final fontSize = line.fontSize!;
+    return TextStyle(
+      fontSize: fontSize,
+      height: line.rect.height / fontSize,
+      letterSpacing: tracking * fontSize,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final exif = this.exif;
-    final name = compact ? null : _blankToNull(fileName);
+    final name = _blankToNull(fileName);
     final camera = exif?.camera;
     final body = exif == null ? null : _bodyLine(exif);
     // Nothing to show at all — not even a name. A photo whose EXIF is unread
-    // or unreadable still gets its title line, which is why this can no longer
-    // return early on `exif == null` alone.
+    // or unreadable still gets its title line.
     if (name == null && camera == null && body == null) {
       return const SizedBox.shrink();
     }
@@ -134,129 +137,108 @@ class ExifCaption extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final faint = GalleryPalette.of(context).textFaint;
 
-    if (compact) {
-      // Mobile: `Nikon Z 8 · 85 mm · ƒ/5.6 · 1/500 · ISO 200` — camera
-      // included inline, no rule, one faint-dim line. On a photo there is no
-      // readable surface background, so the mobile line carries its own base.
-      final text = _joinedLine(camera, body)!;
-      final compactSize = metaFontSize;
-      return Text(
-        text,
-        style: TextStyle(
-          fontSize: compactSize,
-          letterSpacing: 0.06 * compactSize, // 0.06 em
-          color: scheme.onSurfaceVariant,
-        ),
-      );
-    }
-
+    // (region line name, widget) in drawing order.
+    final List<(String, Widget)> lines;
     if (variant == ExifCaptionVariant.joined) {
       // Two lines, no rule, camera inline — both theme mockups' shape.
       final line = _joinedLine(camera, body);
-      final titleBase = TextStyle(
-        fontSize: titleFontSize,
-        height: 1,
-        color: scheme.onSurface,
-      );
-      final detailBase = TextStyle(
-        fontSize: detailFontSize,
-        height: 1,
-        color: scheme.onSurfaceVariant,
-      );
-      return Column(
-        crossAxisAlignment: alignment,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (name != null)
-            Text(
+      lines = [
+        if (name != null)
+          (
+            'fileName',
+            _text(
               name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: titleBase.merge(titleStyle),
+              _metrics(
+                'fileName',
+                0,
+              ).copyWith(color: scheme.onSurface).merge(titleStyle),
             ),
-          if (name != null && line != null)
-            SizedBox(height: lineGap ?? detailGap),
-          if (line != null)
-            Text(
+          ),
+        if (line != null)
+          (
+            'exposure',
+            _text(
               line,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: detailBase.merge(detailStyle),
+              _metrics(
+                'exposure',
+                0,
+              ).copyWith(color: scheme.onSurfaceVariant).merge(detailStyle),
             ),
-        ],
-      );
+          ),
+      ];
+    } else {
+      // One rule, drawn under the title when there is one, otherwise between
+      // camera and exposure — never when nothing is on both sides of it.
+      final ruleAfterName = name != null && (camera != null || body != null);
+      final ruleAfterCamera = name == null && camera != null && body != null;
+      lines = [
+        if (name != null)
+          (
+            'fileName',
+            _text(
+              name,
+              _metrics('fileName', 0.03).copyWith(color: scheme.onSurface),
+            ),
+          ),
+        if (ruleAfterName) ('rule', _rule(scheme)),
+        if (camera != null)
+          (
+            'camera',
+            _text(camera, _metrics('camera', 0.14).copyWith(color: faint)),
+          ),
+        if (ruleAfterCamera) ('rule', _rule(scheme)),
+        if (body != null)
+          (
+            'exposure',
+            _text(
+              body,
+              _metrics(
+                'exposure',
+                0.1,
+              ).copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+      ];
     }
-
-    // One rule, drawn under the title when there is one, otherwise between
-    // camera and body — and never when there is nothing on both sides of it.
-    final ruleAfterName = name != null && (camera != null || body != null);
-    final ruleAfterCamera = name == null && camera != null && body != null;
-    final titleSize = titleFontSize;
-    final cameraSize = metaFontSize;
-    final bodySize = detailFontSize;
-
     return Column(
       crossAxisAlignment: alignment,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (name != null)
-          Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: titleSize,
-              letterSpacing: 0.03 * titleSize, // 0.03 em
-              height: 1,
-              color: scheme.onSurface,
+        for (var index = 0; index < lines.length; index++) ...[
+          if (index > 0) SizedBox(height: _gapBefore(lines[index].$1)),
+          // Each text line is the region line's box: the engine may round a
+          // paragraph's height, the layout's line height is authoritative.
+          if (lines[index].$1 == 'rule')
+            lines[index].$2
+          else
+            SizedBox(
+              height: _line(lines[index].$1).rect.height,
+              child: lines[index].$2,
             ),
-          ),
-        if (ruleAfterName) _rule(scheme),
-        if (camera != null)
-          Text(
-            camera,
-            style: TextStyle(
-              fontSize: cameraSize,
-              letterSpacing: 0.14 * cameraSize, // 0.14 em
-              height: 1,
-              color: faint,
-            ),
-          ),
-        if (ruleAfterCamera) _rule(scheme),
-        if (body != null)
-          Text(
-            body,
-            style: TextStyle(
-              fontSize: bodySize,
-              letterSpacing: 0.1 * bodySize, // 0.1 em
-              height: 1,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
+        ],
       ],
     );
   }
 
-  /// The 44×1 hairline (`.exif .rule`, `margin:4px 0 3px`). Widened from 34 in
-  /// the 2026-09-02 mockup revision.
-  static Widget _rule(ColorScheme scheme) => Container(
-    width: 44,
-    height: 1,
-    margin: const EdgeInsets.only(top: 4, bottom: 3),
-    color: scheme.outline,
-  );
+  static Widget _text(String text, TextStyle style) =>
+      Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+
+  /// The hairline at the region's `rule` line size (`.exif .rule`).
+  Widget _rule(ColorScheme scheme) {
+    final rule = _line('rule').rect;
+    return Container(
+      width: rule.width,
+      height: rule.height,
+      color: scheme.outline,
+    );
+  }
 
   static String? _blankToNull(String? value) =>
       (value == null || value.isEmpty) ? null : value;
 
-  /// `camera · focal · aperture · shutter · ISO`, PRESENT fields only. The one
-  /// place this string is built, so the mobile line and the desktop [joined]
-  /// line can never drift apart.
+  /// `camera · focal · aperture · shutter · ISO`, PRESENT fields only.
   static String? _joinedLine(String? camera, String? body) {
-    final parts = <String>[
-      if (camera != null) camera,
-      if (body != null) body,
-    ];
+    final parts = <String>[if (camera != null) camera, if (body != null) body];
     if (parts.isEmpty) return null;
     return parts.join(' · ');
   }
@@ -282,7 +264,8 @@ class ExifCaption extends StatelessWidget {
   }
 
   /// `5.6` stays `5.6`; `8.0` becomes `8` (the mockup writes `ƒ/5.6`, `ƒ/8`).
-  static String _trimAperture(double aperture) => aperture == aperture.roundToDouble()
+  static String _trimAperture(double aperture) =>
+      aperture == aperture.roundToDouble()
       ? aperture.round().toString()
       : aperture.toString();
 }
