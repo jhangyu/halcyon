@@ -59,3 +59,6 @@ CLAUDE.md
 
 # Local-only project history (user ruling 2026-11-14).
 /docs/history/
+
+# One-off checks and probes (never committed)
+/scratch/

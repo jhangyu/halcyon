@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../common/layout_geometry.dart';
 import '../layout_theme.dart';
 import '../main_surface.dart';
 import 'paper_desktop.dart';
@@ -24,12 +25,18 @@ class PaperLayout extends LayoutTheme {
   ThemeData themeDataFor(Brightness brightness) => paperThemeData(brightness);
 
   @override
-  Widget buildMainSurface(BuildContext context, MainSurface surface) =>
-      PaperDesktopSurface(surface: surface);
+  Widget buildMainSurface(
+    BuildContext context,
+    MainSurface surface,
+    LayoutGeometry geometry,
+  ) => PaperDesktopSurface(surface: surface);
 
   /// Round 3 (task #16): the mobile arrangement (mockup frame 1 + frame 4).
   /// See `paper_mobile.dart` for what is and is not in scope this round.
   @override
-  Widget buildMobileSurface(BuildContext context, MainSurface surface) =>
-      PaperMobileSurface(surface: surface);
+  Widget buildMobileSurface(
+    BuildContext context,
+    MainSurface surface,
+    LayoutGeometry geometry,
+  ) => PaperMobileSurface(surface: surface);
 }

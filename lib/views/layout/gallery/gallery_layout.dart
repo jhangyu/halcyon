@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../common/layout_geometry.dart';
 import '../layout_theme.dart';
 import '../main_surface.dart';
 import 'gallery_desktop.dart';
@@ -17,12 +18,18 @@ class GalleryLayout extends LayoutTheme {
   ThemeData themeDataFor(Brightness brightness) => galleryThemeData(brightness);
 
   @override
-  Widget buildMainSurface(BuildContext context, MainSurface surface) =>
-      GalleryDesktopSurface(surface: surface);
+  Widget buildMainSurface(
+    BuildContext context,
+    MainSurface surface,
+    LayoutGeometry geometry,
+  ) => GalleryDesktopSurface(surface: surface);
 
   /// Round 3: mobile arrangement from
   /// `docs/logs/2026-09-01/mockup/gallery/c3-mobile-{light,dark}.html`.
   @override
-  Widget buildMobileSurface(BuildContext context, MainSurface surface) =>
-      GalleryMobileSurface(surface: surface);
+  Widget buildMobileSurface(
+    BuildContext context,
+    MainSurface surface,
+    LayoutGeometry geometry,
+  ) => GalleryMobileSurface(surface: surface);
 }

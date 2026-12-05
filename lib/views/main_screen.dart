@@ -1,7 +1,4 @@
-import 'dart:io' show Platform;
-
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +7,7 @@ import '../providers/app_state.dart';
 import '../models/photo_item.dart';
 import '../models/shortcut_bindings.dart';
 import 'layout/common/app_actions_menu.dart';
+import 'layout/common/layout_geometry.dart';
 import 'layout/common/photo_viewport.dart';
 import 'layout/layout_registry.dart';
 import 'layout/main_surface.dart';
@@ -87,14 +85,16 @@ class _MainScreenState extends State<MainScreen> {
     final index = item == null
         ? 0
         : state.items.indexWhere((i) => i.id == item.id) + 1;
-    // Mobile layout is a PLATFORM decision, not a window-size one: only
-    // Android/iOS get the mobile surface (three-round contract, round 3).
-    final mobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    // The one geometry input for the theme. Its compact flag is still the
+    // PLATFORM decision (Android/iOS only, three-round contract round 3).
+    final geometry = LayoutGeometry.fromMediaQuery(context);
     // Round 4: the active layout theme is a persisted user setting, not a
     // constant. `state` is already watched above, so changing it in Settings
     // rebuilds this surface.
     final theme = layoutThemeFor(state.layoutThemeId);
-    final build = mobile ? theme.buildMobileSurface : theme.buildMainSurface;
+    final build = geometry.compactSurface
+        ? theme.buildMobileSurface
+        : theme.buildMainSurface;
     return build(
       context,
       MainSurface(
@@ -133,6 +133,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
       ),
+      geometry,
     );
   }
 
