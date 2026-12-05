@@ -57,7 +57,9 @@ const double _toastBaseWidth = 320.0;
 const double statusToastBaseHeight = 32.0;
 const double _widthBadgeBaseWidth = 64.0;
 const double _widthBadgeBaseHeight = 22.0;
-const double _captionRuleBaseWidth = 44.0;
+/// Caption rule width at chrome scale 1.0 (the rule line = round(this × s), at
+/// most the caption width).
+const double captionRuleBaseWidth = 44.0;
 
 /// Sample strings the layout reserves space for (estimates only; widgets size
 /// real text by real layout).
@@ -874,7 +876,7 @@ class _TextBlock {
       final typeRole = line.typeRole;
       if (typeRole == null) {
         final ruleWidth = math.min(
-          _roundHalfUp(_captionRuleBaseWidth * context.chromeScale),
+          _roundHalfUp(captionRuleBaseWidth * context.chromeScale),
           maximumWidth,
         );
         built.add(
