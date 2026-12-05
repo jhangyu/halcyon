@@ -3,29 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/photo_item.dart';
 import '../common/adaptive_geometry.dart';
 import '../common/anchored_scroll.dart';
-import '../common/gutter_scaffold.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../main_surface.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
-/// The `darkroom` column's backdrop and resize handle (round 2 T13).
+/// The `darkroom` column's backdrop (round 2 T13).
 ///
 /// Per the mockup thesis (NOTES.md): "the column carries pictures and nothing
 /// else — no filename, no counter, no labels, no readouts." Its content (rail
 /// buttons and the picture grid) is drawn by the surface from the layout's
-/// regions; this widget only paints the surface behind them and owns the drag
-/// edge.
+/// regions; this widget only paints the surface behind them.
 class DarkroomColumn extends StatelessWidget {
-  const DarkroomColumn({
-    super.key,
-    required this.layout,
-    required this.onWidthDelta,
-  });
+  const DarkroomColumn({super.key, required this.layout});
 
   final AdaptiveLayout layout;
-  final ValueChanged<double> onWidthDelta;
 
   @override
   Widget build(BuildContext context) {
@@ -40,11 +33,6 @@ class DarkroomColumn extends StatelessWidget {
                 ? DarkroomGeometryTokens.columnElevation
                 : 0,
           ),
-        ),
-        ColumnResizeHandle(
-          axis: layout.strip.axis,
-          hitWidth: DarkroomGeometryTokens.handleHitWidth,
-          onWidthDelta: onWidthDelta,
         ),
       ],
     );

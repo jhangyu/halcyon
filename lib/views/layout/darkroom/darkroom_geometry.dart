@@ -55,8 +55,11 @@ abstract final class DarkroomGeometryTokens {
   static const double handleHitWidth = 12.0;
 
   // --- Column: rail.
-  static const double railButtonSize = 32.0;
-  static const double railIconSize = 16.0;
+  /// `.raildiv` hairline between header and strip, and strip and footer:
+  /// thickness, and the inset from both column edges (scaled by s).
+  static const double railDividerThickness = 1.0;
+  static const double railDividerInset = 6.0;
+  static const double railDividerAlpha = 0.55;
 
   /// Glyph size as a fraction of the (layout-sized) rail or cluster button.
   static const double railIconToButtonRatio = 0.5;

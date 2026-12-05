@@ -78,14 +78,15 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
       ),
       columnSlotKey: AdaptiveRegionStack.keyFor('column'),
       onWidthDelta: resize,
-      column: DarkroomColumn(layout: layout, onWidthDelta: resize),
+      column: DarkroomColumn(layout: layout),
       overlaysAboveColumn: [
         AdaptiveRegionStack(
           layout: layout,
           builders: {
             if (layout.has('controlsColumn'))
               'controlsColumn': (context, region) => const SizedBox.expand(),
-            'columnHeader': (context, region) => const SizedBox.expand(),
+            'columnHeader': (context, region) =>
+                _railDivider(context, layout, Alignment.bottomCenter),
             'columnHeader.openFolder': (context, region) => DarkroomRailButton(
               key: const ValueKey<String>('darkroom-rail-open-folder'),
               icon: Icons.folder_open,
@@ -98,7 +99,8 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             'columnHeader.menu': (context, region) => surface.actions.menu,
             'filmstrip': (context, region) =>
                 DarkroomFilmstrip(surface: surface, layout: layout),
-            'columnFooter': (context, region) => const SizedBox.expand(),
+            'columnFooter': (context, region) =>
+                _railDivider(context, layout, Alignment.topCenter),
             'columnFooter.options': (context, region) =>
                 DarkroomOptionsButton(size: layout.buttonSize),
             'caption': (context, region) => _caption(layout, palette),
@@ -111,7 +113,49 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             'widthBadge': (context, region) => _widthBadge(context, layout),
           },
         ),
+        // Above the filmstrip, which spans the column's right edge and would
+        // otherwise swallow the grip.
+        Positioned.fromRect(
+          rect: _rectOf(layout['column']),
+          child: Stack(
+            children: [
+              ColumnResizeHandle(
+                axis: layout.strip.axis,
+                hitWidth: DarkroomGeometryTokens.handleHitWidth,
+                onWidthDelta: resize,
+              ),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  /// `.raildiv`: a hairline inset from both column edges, on the header's
+  /// bottom edge or the footer's top edge.
+  Widget _railDivider(
+    BuildContext context,
+    AdaptiveLayout layout,
+    Alignment edge,
+  ) {
+    return Align(
+      alignment: edge,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal:
+              DarkroomGeometryTokens.railDividerInset *
+              layout.sizeClass.chromeScale,
+        ),
+        child: SizedBox(
+          height: DarkroomGeometryTokens.railDividerThickness,
+          width: double.infinity,
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.outlineVariant.withValues(
+              alpha: DarkroomGeometryTokens.railDividerAlpha,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
