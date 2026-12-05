@@ -94,26 +94,6 @@ abstract final class DarkroomGeometryTokens {
   static const double verdictKeyHintPaddingLeft = 2.0;
   static const double verdictKeyHintPaddingRight = 6.0;
 
-  // --- Mobile surface.
-  static const double mobileCaptionInsetHorizontal = 12.0;
-  static const double mobileCaptionBottom = 8.0;
-  static const double mobileToastInset = 12.0;
-  static const double mobileStripHeight = 150.0;
-  static const double mobileStripPaddingHorizontal = 12.0;
-  static const double mobileStripPaddingTop = 10.0;
-  static const double mobileActionButtonSize = 30.0;
-  static const double mobileActionIconSize = 15.0;
-  static const double mobileActionRowGap = 9.0;
-  static const double mobileTileSelectedWidth = 78.0;
-  static const double mobileTileSelectedHeight = 52.0;
-  static const double mobileTileWidth = 66.0;
-  static const double mobileTileHeight = 44.0;
-  static const double mobileTileRadius = 3.0;
-  static const double mobileTileSelectedBorderWidth = 1.0;
-  static const double mobileTileDecodeEdge = 200.0;
-  static const double mobileTileStatusDotInset = 3.0;
-  static const double mobileTileStatusDotSize = 6.0;
-
   // --- Desktop welcome.
   static const double welcomeMountWidth = 288.0;
   static const double welcomeMountHeight = 192.0;

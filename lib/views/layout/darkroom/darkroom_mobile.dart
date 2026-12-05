@@ -1,205 +1,361 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
+import '../../../services/image_pipeline/thumbnail_derivation.dart';
+import '../common/adaptive_geometry.dart';
+import '../common/adaptive_region_stack.dart';
 import '../common/exif_caption.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
+import '../common/photo_viewport.dart';
+import '../common/resizable_column.dart';
+import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_mobile_empty_state.dart';
+import 'darkroom_options_button.dart';
 import 'darkroom_palette.dart';
 
-/// The `darkroom` theme's mobile (Android/iOS) arrangement (round 3, task
-/// #17), per `docs/logs/2026-09-01/mockup/darkroom/c2-mobile-{light,dark}.html`.
+/// The `darkroom` theme's portrait arrangement: the photo above a persistent
+/// bottom bar (ruling T5). Every rectangle comes from [computeLayout] and is
+/// placed by [AdaptiveRegionStack]; the surface holds no size, inset or gap of
+/// its own.
 ///
-/// Round-3 scope (contract, verbatim): mobile is used ONLY on Android/iOS;
-/// spec is the mobile mockup including the round-1 welcome frame; desktop
-/// behavior (task #13) is unaffected — this file is additive, wired only
-/// through [DarkroomLayout.buildMobileSurface].
-///
-/// Frame 1 (mockup line 334): "photo 390 x 260, persistent picture row, no
-/// gesture cues" — gesture cues (`.gestures`, `.tapring`, `.cue-*`) appear
-/// only once chrome is toggled on by a centre tap, which is explicitly out of
-/// round-3 scope (initial build only); the strip and the EXIF caption are
-/// always visible, matching frame 1 exactly.
-class DarkroomMobileSurface extends StatelessWidget {
+/// The bar is the column turned on its side: a strip row of chips (the picture
+/// row) and a controls row (open folder, menu, options). Star and trash float
+/// over the photo, as in the column mode. The bar is resized by dragging its
+/// top edge.
+class DarkroomMobileSurface extends StatefulWidget {
   const DarkroomMobileSurface({super.key, required this.surface});
 
   final MainSurface surface;
 
   @override
+  State<DarkroomMobileSurface> createState() => _DarkroomMobileSurfaceState();
+}
+
+class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
+    with StripSizeDrag<DarkroomMobileSurface> {
+  @override
   Widget build(BuildContext context) {
-    if (surface.strip.items.isEmpty) {
-      return const DarkroomMobileEmptyState();
-    }
+    final geometry = LayoutGeometryScope.of(context);
+    final layout = computeLayout(
+      darkroomGeometryParameters,
+      logicalWidth: geometry.logicalWidth,
+      logicalHeight: geometry.logicalHeight,
+      devicePixelRatio: geometry.devicePixelRatio,
+      inputKind: geometry.inputKind,
+      thumbnailSourceLongEdge: kSidebarThumbnailLongEdge,
+      columnWidth: draggedStripSize,
+    );
     final palette = DarkroomPalette.of(context);
     final colors = Theme.of(context).colorScheme;
+    return AdaptiveRegionStack(
+      layout: layout,
+      builders: {
+        'viewport': (context, region) => _buildViewport(palette),
+        'photo': _structural,
+        'bar': (context, region) => _buildBar(layout, colors),
+        'stripRow': _structural,
+        'controlsRow': _structural,
+        'filmstrip': (context, region) => _buildFilmstrip(layout, palette),
+        'columnHeader': _structural,
+        'columnHeader.openFolder': (context, region) => _railButton(
+          region,
+          icon: Icons.folder_open,
+          tooltip: 'Open Folder',
+          onPressed: widget.surface.actions.onOpenFolder,
+          palette: palette,
+        ),
+        'columnHeader.menu': (context, region) =>
+            SizedBox.expand(child: widget.surface.actions.menu),
+        'columnFooter': _structural,
+        'columnFooter.options': (context, region) => _railButton(
+          region,
+          icon: Icons.settings_outlined,
+          tooltip: 'Options',
+          onPressed: () => DarkroomOptionsButton.openSettings(context),
+          palette: palette,
+        ),
+        'caption': (context, region) => _buildCaption(layout, palette),
+        'cornerText': (context, region) => _buildCornerText(layout, palette),
+        'verdict': _structural,
+        'verdict.star': (context, region) =>
+            _buildStarButton(region, palette, colors),
+        'verdict.trash': (context, region) =>
+            _buildTrashButton(region, palette, colors),
+        'statusToast': (context, region) =>
+            Align(child: widget.surface.statusOverlay),
+        'widthBadge': (context, region) =>
+            _buildWidthBadge(layout, palette, colors),
+      },
+    );
+  }
 
-    return Column(
+  /// A region whose rectangle is drawn by its children (or by nothing): it
+  /// exists as a keyed widget so the layout and the widget tree match one to
+  /// one.
+  Widget _structural(BuildContext context, LayoutRegion region) =>
+      const SizedBox.expand();
+
+  Widget _buildViewport(DarkroomPalette palette) {
+    final surface = widget.surface;
+    return ColoredBox(
+      color: palette.stage,
+      child: DecodeSizeFreeze(
+        frozen: dragActive,
+        child: surface.strip.items.isEmpty
+            ? const DarkroomMobileEmptyState()
+            : surface.viewport,
+      ),
+    );
+  }
+
+  Widget _buildBar(AdaptiveLayout layout, ColorScheme colors) {
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        // The photo, width-limited on a portrait phone (mockup: 390x260 on a
-        // 390-wide phone, i.e. the full available width at 3:2).
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ColoredBox(color: palette.stage, child: surface.viewport),
-              // EXIF caption, compact path (mockup `.label .exif`): under the
-              // photo in dead space is the mobile placement, but since the
-              // photo fills the Expanded region here, this floats bottom-left
-              // over it, matching desktop's over-the-photo convention with
-              // compact:true collapsing it to one line.
-              Positioned(
-                left: DarkroomGeometryTokens.mobileCaptionInsetHorizontal,
-                bottom: DarkroomGeometryTokens.mobileCaptionBottom,
-                right: DarkroomGeometryTokens.mobileCaptionInsetHorizontal,
-                child: DefaultTextStyle(
-                  style: TextStyle(color: palette.photoInkDim),
-                  child: ExifCaption(
-                    fileName: surface.identity?.displayName,
-                    exif: surface.identity?.exif,
-                    compact: true,
-                  ),
-                ),
-              ),
-              Positioned(
-                left: DarkroomGeometryTokens.mobileToastInset,
-                top: DarkroomGeometryTokens.mobileToastInset,
-                child: surface.statusOverlay,
-              ),
-            ],
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            border: Border(top: BorderSide(color: colors.outlineVariant)),
           ),
         ),
-        // The persistent picture row — "the darkroom identity on mobile"
-        // (mockup comment). 150px, wordless (no filename/counter), a
-        // horizontal strip of chips with star/trash toggles at the top.
-        _buildStrip(context, palette, colors),
+        ColumnResizeHandle(
+          axis: layout.strip.axis,
+          hitWidth: DarkroomGeometryTokens.handleHitWidth,
+          onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+        ),
       ],
     );
   }
 
-  Widget _buildStrip(
-    BuildContext context,
-    DarkroomPalette palette,
-    ColorScheme colors,
-  ) {
-    final strip = surface.strip;
-    final actions = surface.actions;
-    final status = surface.identity?.status;
-    final isStarred = status == PhotoStatus.starred;
-    final isTrashed = status == PhotoStatus.trashed;
+  Widget _buildFilmstrip(AdaptiveLayout layout, DarkroomPalette palette) {
+    final strip = widget.surface.strip;
+    if (strip.items.isEmpty) return const SizedBox.expand();
+    final colors = Theme.of(context).colorScheme;
+    return PhotoStripRow(
+      strip: strip,
+      geometry: PhotoStripRowGeometry.fromLayout(layout),
+      listKey: const ValueKey<String>('darkroom-mobile-tiles'),
+      chipBuilder: (context, item, isSelected) =>
+          _buildChip(item, isSelected, strip, palette, colors),
+    );
+  }
 
-    return Container(
-      key: const ValueKey<String>('darkroom-mobile-strip'),
-      height: DarkroomGeometryTokens.mobileStripHeight,
-      decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border(top: BorderSide(color: colors.outlineVariant)),
-      ),
-      padding: const EdgeInsets.fromLTRB(
-        DarkroomGeometryTokens.mobileStripPaddingHorizontal,
-        DarkroomGeometryTokens.mobileStripPaddingTop,
-        DarkroomGeometryTokens.mobileStripPaddingHorizontal,
-        0,
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              IconButton(
-                icon: Icon(
-                  isStarred ? Icons.star : Icons.star_border,
-                  size: DarkroomGeometryTokens.mobileActionIconSize,
-                  color: isStarred ? palette.star : palette.textFaint,
-                ),
-                onPressed: actions.onStar,
-                tooltip: 'Star',
-                padding: EdgeInsets.zero,
-                style: const ButtonStyle(
-                  fixedSize: WidgetStatePropertyAll(
-                    Size(
-                      DarkroomGeometryTokens.mobileActionButtonSize,
-                      DarkroomGeometryTokens.mobileActionButtonSize,
-                    ),
-                  ),
-                ),
-              ),
-              GestureDetector(
-                key: const ValueKey<String>('darkroom-mobile-trash'),
-                onSecondaryTap: actions.onToggleRecycleMode,
-                onLongPress: actions.onToggleRecycleMode,
-                child: IconButton(
-                  icon: Icon(
-                    isTrashed ? Icons.delete : Icons.delete_outline,
-                    size: DarkroomGeometryTokens.mobileActionIconSize,
-                    color: isTrashed ? colors.error : palette.textFaint,
-                  ),
-                  onPressed: actions.onTrash,
-                  tooltip: 'Trash',
-                  padding: EdgeInsets.zero,
-                  style: const ButtonStyle(
-                    fixedSize: WidgetStatePropertyAll(
-                      Size(
-                        DarkroomGeometryTokens.mobileActionButtonSize,
-                        DarkroomGeometryTokens.mobileActionButtonSize,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              actions.menu,
-            ],
+  /// A rail button (open folder, options) filling its region.
+  Widget _railButton(
+    LayoutRegion region, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    required DarkroomPalette palette,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        icon: Icon(
+          icon,
+          size: _iconSizeFor(region),
+          color: palette.textFaint,
+        ),
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        style: ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          fixedSize: WidgetStatePropertyAll<Size>(
+            Size(region.rect.width, region.rect.height),
           ),
-          const SizedBox(height: DarkroomGeometryTokens.mobileActionRowGap),
-          Expanded(
-            // `reportVisibleRange: false` keeps today's behaviour: this strip
-            // does not report its visible range.
-            child: PhotoStripRow(
-              strip: strip,
-              reportVisibleRange: false,
-              listKey: const ValueKey<String>('darkroom-mobile-tiles'),
-              chipBuilder: (context, item, isSelected) =>
-                  _buildTile(item, isSelected, strip, palette, colors),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildTile(
+  /// The icon size that keeps the column's icon-to-button ratio at any size.
+  double _iconSizeFor(LayoutRegion region) =>
+      region.rect.width *
+      DarkroomGeometryTokens.railIconSize /
+      DarkroomGeometryTokens.railButtonSize;
+
+  Widget _buildStarButton(
+    LayoutRegion region,
+    DarkroomPalette palette,
+    ColorScheme colors,
+  ) {
+    final isStarred = widget.surface.identity?.status == PhotoStatus.starred;
+    return _verdictButton(
+      region,
+      colors: colors,
+      icon: isStarred ? Icons.star : Icons.star_border,
+      iconColor: isStarred ? palette.star : colors.onSurfaceVariant,
+      tooltip: 'Star',
+      onPressed: widget.surface.actions.onStar,
+    );
+  }
+
+  Widget _buildTrashButton(
+    LayoutRegion region,
+    DarkroomPalette palette,
+    ColorScheme colors,
+  ) {
+    final actions = widget.surface.actions;
+    final isTrashed = widget.surface.identity?.status == PhotoStatus.trashed;
+    return GestureDetector(
+      key: const ValueKey<String>('darkroom-mobile-trash'),
+      onSecondaryTap: actions.onToggleRecycleMode,
+      onLongPress: actions.onToggleRecycleMode,
+      child: _verdictButton(
+        region,
+        colors: colors,
+        icon: actions.recycleMode
+            ? (isTrashed
+                  ? Icons.restore_from_trash
+                  : Icons.restore_from_trash_outlined)
+            : (isTrashed ? Icons.delete : Icons.delete_outline),
+        iconColor: isTrashed ? colors.error : colors.onSurfaceVariant,
+        tooltip: actions.recycleMode ? 'Recycle' : 'Trash',
+        onPressed: actions.onTrash,
+      ),
+    );
+  }
+
+  /// A star or trash button over the photo: the column mode's verdict button
+  /// (veil fill, line border), sized to its region.
+  Widget _verdictButton(
+    LayoutRegion region, {
+    required ColorScheme colors,
+    required IconData icon,
+    required Color iconColor,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        icon: Icon(
+          icon,
+          size:
+              region.rect.width *
+              DarkroomGeometryTokens.verdictIconSize /
+              DarkroomGeometryTokens.verdictButtonSize,
+          color: iconColor,
+        ),
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        style: ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          fixedSize: WidgetStatePropertyAll<Size>(
+            Size(region.rect.width, region.rect.height),
+          ),
+          backgroundColor: WidgetStatePropertyAll<Color>(
+            colors.surface.withValues(alpha: 0.72),
+          ),
+          shape: WidgetStatePropertyAll<OutlinedBorder>(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(
+                DarkroomGeometryTokens.verdictButtonRadius,
+              ),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCaption(AdaptiveLayout layout, DarkroomPalette palette) {
+    final surface = widget.surface;
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: DefaultTextStyle(
+        style: TextStyle(color: palette.photoInk),
+        child: ExifCaption(
+          fileName: surface.identity?.displayName,
+          exif: surface.identity?.exif,
+          alignment: CrossAxisAlignment.start,
+          variant: ExifCaptionVariant.joined,
+          titleFontSize: layout.type.title,
+          detailFontSize: layout.type.detail,
+          metaFontSize: layout.type.meta,
+          titleStyle: TextStyle(color: palette.photoInk),
+          detailStyle: TextStyle(color: palette.photoInkDim),
+          detailGap: layout.spacing.space1,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCornerText(AdaptiveLayout layout, DarkroomPalette palette) {
+    final identity = widget.surface.identity;
+    if (identity == null) return const SizedBox.expand();
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Text(
+        '★ ${identity.starredCount} · ✕ ${identity.trashedCount}',
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: layout.type.meta,
+          color: palette.photoInkDim,
+          shadows: const <Shadow>[
+            Shadow(color: Color(0xCC000000), blurRadius: 4, offset: Offset(0, 1)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWidthBadge(
+    AdaptiveLayout layout,
+    DarkroomPalette palette,
+    ColorScheme colors,
+  ) {
+    if (!dragActive) return const SizedBox.expand();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(
+          DarkroomGeometryTokens.verdictRadius,
+        ),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Center(
+        child: Text(
+          '${layout.columnWidth.round()}',
+          style: TextStyle(
+            fontSize: layout.type.meta,
+            color: palette.photoInk,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChip(
     PhotoItem item,
     bool isSelected,
     PhotoStripModel strip,
     DarkroomPalette palette,
     ColorScheme colors,
   ) {
-    final width = isSelected
-        ? DarkroomGeometryTokens.mobileTileSelectedWidth
-        : DarkroomGeometryTokens.mobileTileWidth;
-    final height = isSelected
-        ? DarkroomGeometryTokens.mobileTileSelectedHeight
-        : DarkroomGeometryTokens.mobileTileHeight;
-    return GestureDetector(
-      key: ValueKey<String>('darkroom-mobile-tile-tap-${item.id}'),
-      onTap: () => strip.onSelect(item.id),
-      child: Container(
-        key: ValueKey<String>('darkroom-mobile-tile-${item.id}'),
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(
-            DarkroomGeometryTokens.mobileTileRadius,
-          ),
-          border: isSelected
-              ? Border.all(
-                  color: colors.primary,
-                  width: DarkroomGeometryTokens.mobileTileSelectedBorderWidth,
-                )
-              : null,
+    return DecoratedBox(
+      key: ValueKey<String>('darkroom-mobile-tile-${item.id}'),
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(
+          DarkroomGeometryTokens.chipBorderRadius,
         ),
-        clipBehavior: Clip.antiAlias,
+        border: isSelected
+            ? Border.all(
+                color: colors.primary,
+                width: DarkroomGeometryTokens.chipSelectedBorderWidth,
+              )
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(
+          DarkroomGeometryTokens.chipBorderRadius,
+        ),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -215,9 +371,9 @@ class DarkroomMobileSurface extends StatelessWidget {
                 id: item.id,
                 builder: (context, payload) => PhotoThumbnail(
                   payload: payload,
-                  width: DarkroomGeometryTokens.mobileTileDecodeEdge,
+                  width: DarkroomGeometryTokens.chipDecodeEdge,
                   height:
-                      DarkroomGeometryTokens.mobileTileDecodeEdge /
+                      DarkroomGeometryTokens.chipDecodeEdge /
                       DarkroomGeometryTokens.chipAspect,
                   borderRadius: 0,
                 ),
@@ -225,11 +381,11 @@ class DarkroomMobileSurface extends StatelessWidget {
             ),
             if (item.status != PhotoStatus.unmarked)
               Positioned(
-                right: DarkroomGeometryTokens.mobileTileStatusDotInset,
-                top: DarkroomGeometryTokens.mobileTileStatusDotInset,
+                right: DarkroomGeometryTokens.chipStatusDotInset,
+                top: DarkroomGeometryTokens.chipStatusDotInset,
                 child: Container(
-                  width: DarkroomGeometryTokens.mobileTileStatusDotSize,
-                  height: DarkroomGeometryTokens.mobileTileStatusDotSize,
+                  width: DarkroomGeometryTokens.chipStatusDotSize,
+                  height: DarkroomGeometryTokens.chipStatusDotSize,
                   decoration: BoxDecoration(
                     color: item.status == PhotoStatus.starred
                         ? palette.star
