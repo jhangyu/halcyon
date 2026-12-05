@@ -21,7 +21,17 @@ class GutterScaffold extends StatelessWidget {
     this.overlaysAboveColumn = const <Widget>[],
     this.outerHandleHitWidth,
     this.outerHandleKey,
+    this.columnRect,
+    this.viewportRect,
   });
+
+  /// The layout's `column` and `viewport` region rectangles (logical px,
+  /// window coordinates). When set, they place the column slot and the
+  /// viewport; [columnWidth] must equal `columnRect.width`.
+  /// Transitional: the theme surfaces pass them when they move to
+  /// `computeLayout`; null keeps the width-derived placement.
+  final Rect? columnRect;
+  final Rect? viewportRect;
 
   final double columnWidth;
 
@@ -49,22 +59,32 @@ class GutterScaffold extends StatelessWidget {
     final outerWidth = outerHandleHitWidth;
     return Stack(
       children: [
-        Positioned(
-          left: columnWidth,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          child: viewport,
-        ),
+        if (viewportRect != null)
+          Positioned.fromRect(rect: viewportRect!, child: viewport)
+        else
+          Positioned(
+            left: columnWidth,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: viewport,
+          ),
         ...overlays,
-        Positioned(
-          key: columnSlotKey,
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: columnWidth,
-          child: column,
-        ),
+        if (columnRect != null)
+          Positioned.fromRect(
+            key: columnSlotKey,
+            rect: columnRect!,
+            child: column,
+          )
+        else
+          Positioned(
+            key: columnSlotKey,
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: columnWidth,
+            child: column,
+          ),
         ...overlaysAboveColumn,
         if (outerWidth != null)
           // The column clips, so it cannot hit-test past its right edge;

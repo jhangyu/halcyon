@@ -12,7 +12,7 @@ typedef PhotoStripChipBuilder = Widget Function(
   bool selected,
 );
 
-/// The phone surfaces' horizontal photo strip: one row of chips, 6 px apart,
+/// The phone surfaces' horizontal photo strip: one row of chips, [gap] apart (`layout.strip.gap`),
 /// each centred in the row's height.
 ///
 /// Each chip is wrapped in `Center`: a horizontal `ListView` hands its
@@ -28,14 +28,23 @@ class PhotoStripRow extends StatefulWidget {
     super.key,
     required this.strip,
     required this.chipBuilder,
-    required this.reportVisibleRange,
+    this.reportVisibleRange = true,
     this.listKey,
+    this.gap = defaultChipGap,
   });
+
+  /// The chip spacing used when the caller passes no `layout.strip.gap`.
+  static const double defaultChipGap = 6;
+
+  /// Space between chips: `layout.strip.gap`.
+  final double gap;
 
   final PhotoStripModel strip;
   final PhotoStripChipBuilder chipBuilder;
 
-  /// A per-theme constant: read once, when the row's state is created.
+  /// Read once, when the row's state is created. Every phone strip reports
+  /// (thumbnail preloading); darkroom's former `false` is retired, callers drop
+  /// the argument.
   final bool reportVisibleRange;
 
   /// Key on the inner `ListView`.
@@ -81,7 +90,7 @@ class _PhotoStripRowState extends State<PhotoStripRow>
           if (widget.reportVisibleRange) noteBuiltIndex(index);
           final item = items[index];
           return Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: EdgeInsets.only(right: widget.gap),
             child: Center(
               child: widget.chipBuilder(
                 context,
