@@ -13,13 +13,11 @@ import '../common/resizable_column.dart';
 import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'darkroom_column.dart' show DarkroomRailButton;
+import 'darkroom_desktop.dart' show DarkroomKeyHint, DarkroomProgressCounter;
 import 'darkroom_geometry.dart';
 import 'darkroom_mobile_empty_state.dart';
 import 'darkroom_options_button.dart';
 import 'darkroom_palette.dart';
-
-/// `.vkey` — the keyboard hint drawn beside the verdict marks.
-const String kDarkroomVerdictKeyHint = 'S · X';
 
 /// The `darkroom` theme's portrait arrangement: the photo above a persistent
 /// bottom bar (ruling T5). Every rectangle comes from [computeLayout] and is
@@ -78,21 +76,26 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
         'columnHeader.menu': (context, region) =>
             SizedBox.expand(child: widget.surface.actions.menu),
         'columnFooter': _structural,
-        'columnFooter.options': (context, region) => DarkroomOptionsButton(size: region.rect.width),
+        'columnFooter.options': (context, region) =>
+            DarkroomOptionsButton(size: region.rect.width),
         'caption': (context, region) => _buildCaption(layout, palette),
         'cornerText': (context, region) => _buildCornerText(layout, palette),
         // Present once the theme table enables the progress line.
         if (layout.has('cornerProgress'))
-          'cornerProgress': (context, region) =>
-              _buildCornerProgress(region, palette),
+          'cornerProgress': (context, region) => DarkroomProgressCounter(
+            region: region,
+            identity: widget.surface.identity,
+          ),
         'verdict': _structural,
         'verdict.star': (context, region) =>
             _buildStarButton(region, palette, colors),
         'verdict.trash': (context, region) =>
             _buildTrashButton(region, palette, colors),
         if (layout.has('verdict.keyHint'))
-          'verdict.keyHint': (context, region) =>
-              _buildKeyHint(region, palette),
+          'verdict.keyHint': (context, region) => DarkroomKeyHint(
+            region: region,
+            chromeScale: layout.sizeClass.chromeScale,
+          ),
         'statusToast': (context, region) =>
             Align(child: widget.surface.statusOverlay),
         'widthBadge': (context, region) =>
@@ -260,46 +263,6 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
     );
   }
 
-  /// The progress line ("37 / 412"), right-aligned above the corner text.
-  Widget _buildCornerProgress(LayoutRegion region, DarkroomPalette palette) {
-    final identity = widget.surface.identity;
-    if (identity == null) return const SizedBox.expand();
-    return Align(
-      alignment: Alignment.bottomRight,
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '${identity.indexInFolder}',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            TextSpan(text: ' / ${identity.folderCount}'),
-          ],
-        ),
-        maxLines: 1,
-        style: TextStyle(
-          fontSize: region.fontSize,
-          color: palette.photoInk,
-          shadows: const <Shadow>[
-            Shadow(color: Color(0xCC000000), blurRadius: 4, offset: Offset(0, 1)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// The keyboard hint beside the verdict buttons (pointer input only).
-  Widget _buildKeyHint(LayoutRegion region, DarkroomPalette palette) {
-    return Center(
-      child: Text(
-        kDarkroomVerdictKeyHint,
-        key: const ValueKey<String>('darkroom-verdict-key-hint'),
-        maxLines: 1,
-        style: TextStyle(fontSize: region.fontSize, color: palette.textFaint),
-      ),
-    );
-  }
-
   Widget _buildCornerText(AdaptiveLayout layout, DarkroomPalette palette) {
     final identity = widget.surface.identity;
     if (identity == null) return const SizedBox.expand();
@@ -312,7 +275,11 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
           fontSize: layout.type.meta,
           color: palette.photoInkDim,
           shadows: const <Shadow>[
-            Shadow(color: Color(0xCC000000), blurRadius: 4, offset: Offset(0, 1)),
+            Shadow(
+              color: Color(0xCC000000),
+              blurRadius: 4,
+              offset: Offset(0, 1),
+            ),
           ],
         ),
       ),
@@ -336,10 +303,7 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
       child: Center(
         child: Text(
           '${layout.columnWidth.round()}',
-          style: TextStyle(
-            fontSize: layout.type.meta,
-            color: palette.photoInk,
-          ),
+          style: TextStyle(fontSize: layout.type.meta, color: palette.photoInk),
         ),
       ),
     );
