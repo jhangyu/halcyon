@@ -139,8 +139,11 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             'cornerText': (context, region) =>
                 PaperOverCount(region: region, identity: surface.identity),
             'statusToast': (context, region) => surface.statusOverlay,
-            'widthBadge': (context, region) =>
-                _widthBadge(context, region, layout),
+            'widthBadge': (context, region) => PaperWidthBadge(
+              region: region,
+              layout: layout,
+              dragActive: dragActive,
+            ),
           },
         ),
         // Above the region overlay: the opaque controls column would cover a
@@ -168,13 +171,24 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
     region.rect.width,
     region.rect.height,
   );
+}
 
-  /// Width readout while dragging (mockup `.widthbadge`).
-  Widget _widthBadge(
-    BuildContext context,
-    LayoutRegion region,
-    AdaptiveLayout layout,
-  ) {
+/// Width readout while dragging (mockup `.widthbadge`), drawn in the
+/// `widthBadge` region. Shared by the column and the portrait bar.
+class PaperWidthBadge extends StatelessWidget {
+  const PaperWidthBadge({
+    super.key,
+    required this.region,
+    required this.layout,
+    required this.dragActive,
+  });
+
+  final LayoutRegion region;
+  final AdaptiveLayout layout;
+  final bool dragActive;
+
+  @override
+  Widget build(BuildContext context) {
     if (!dragActive) return const SizedBox.shrink();
     final colors = Theme.of(context).colorScheme;
     return IgnorePointer(
