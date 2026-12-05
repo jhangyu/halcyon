@@ -53,7 +53,8 @@ const double _columnRowSidePadding = 4.0;
 /// Base spacing scale (logical px at chrome scale 1.0).
 const List<double> _spacingBase = [4, 8, 12, 16, 20, 24];
 const double _toastBaseWidth = 320.0;
-const double _toastBaseHeight = 32.0;
+/// Status toast height at chrome scale 1.0 (region `statusToast` = this × s).
+const double statusToastBaseHeight = 32.0;
 const double _widthBadgeBaseWidth = 64.0;
 const double _widthBadgeBaseHeight = 22.0;
 const double _captionRuleBaseWidth = 44.0;
@@ -1262,7 +1263,7 @@ void _addViewportChrome(
         viewport.x + (viewport.width - toastWidth) / 2,
         toastY,
         toastWidth,
-        _toastBaseHeight * chromeScale,
+        statusToastBaseHeight * chromeScale,
         parent: 'viewport',
         floating: true,
         align: 'centerX',
