@@ -136,8 +136,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
                 railDivider(context),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.all(
-                      DarkroomGeometryTokens.gridPadding,
+                    padding: EdgeInsets.all(
+                      darkroomGeometryParameters.stripPadding,
                     ),
                     child: RepaintBoundary(
                       child: GridView.builder(
@@ -146,8 +146,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
                         itemCount: items.length,
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: _columns,
-                          mainAxisSpacing: DarkroomGeometryTokens.gridSpacing,
-                          crossAxisSpacing: DarkroomGeometryTokens.gridSpacing,
+                          mainAxisSpacing: darkroomGeometryParameters.stripGap,
+                          crossAxisSpacing: darkroomGeometryParameters.stripGap,
                           childAspectRatio: DarkroomGeometryTokens.chipAspect,
                         ),
                         itemBuilder: (context, index) {
@@ -245,9 +245,9 @@ class _DarkroomColumnState extends State<DarkroomColumn>
   Widget railDivider(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         vertical: DarkroomGeometryTokens.railDividerVerticalPadding,
-        horizontal: DarkroomGeometryTokens.gridPadding,
+        horizontal: darkroomGeometryParameters.stripPadding,
       ),
       child: SizedBox(
         height: DarkroomGeometryTokens.railDividerThickness,

@@ -1,5 +1,39 @@
 import 'dart:math' as math;
 
+import '../common/adaptive_geometry.dart';
+
+/// The `darkroom` row of the spec §6 table; equals `THEMES.darkroom` in
+/// adaptive-geometry.js. Every adaptive size of the theme derives from it.
+const ThemeGeometryParameters darkroomGeometryParameters =
+    ThemeGeometryParameters(
+      chromeInsetStep: 5,
+      pointerButton: 32,
+      buttonGapStep: 0,
+      titleFont: 13,
+      detailFont: 11,
+      metaFont: 9.5,
+      stripPadding: 6,
+      stripGap: 12,
+      twoColumnWidth: 180,
+      floorChipWidth: 31,
+      columnHeader: ColumnHeader(buttons: ['openFolder', 'menu']),
+      columnFooter: ColumnFooter(
+        order: [FooterPart.buttons],
+        texts: [],
+        buttons: ['options'],
+        rowOnlyAboveRest: false,
+      ),
+      caption: CaptionSpec(
+        corner: CaptionCorner.bottomLeft,
+        lines: [
+          CaptionLine('fileName', TypeRole.title),
+          CaptionLine('exposure', TypeRole.detail),
+        ],
+      ),
+      corner: CornerSpec(text: 'markedCounter', typeRole: TypeRole.meta),
+      verdict: ['star', 'trash'],
+    );
+
 /// Every geometry literal of the `darkroom` theme, in one table. Values are the
 /// ones the surfaces used before this table existed (mockup references stay in
 /// the surfaces). Widgets read from here; no surface holds a size, inset or
@@ -10,15 +44,9 @@ abstract final class DarkroomGeometryTokens {
   static const double columnMinWidth = 90.0;
   static const double columnMaxWidth = 200.0;
 
-  /// Column boundary where a second chip column becomes possible:
-  /// 180 = 6 + 78 + 12 + 78 + 6.
-  static const double twoColumnWidth = 180.0;
-
   static const double chipAspect = 3 / 2;
 
   // --- Column: grid.
-  static const double gridPadding = 6.0;
-  static const double gridSpacing = 12.0;
   static const double railPaddingTop = 10.0;
   static const double railPaddingBottom = 8.0;
   static const double columnElevation = 8.0;
@@ -111,7 +139,7 @@ abstract final class DarkroomGeometryTokens {
 
   /// The chip grid's column count at a given (clamped) column width.
   static int gridColumnsForWidth(double width) {
-    return width < twoColumnWidth ? 1 : 2;
+    return width < darkroomGeometryParameters.twoColumnWidth ? 1 : 2;
   }
 
   /// The pixel height of one grid ROW at a given column width, including the
@@ -119,8 +147,10 @@ abstract final class DarkroomGeometryTokens {
   /// uses, so the anchoring arithmetic cannot drift from the layout.
   static double rowExtentForWidth(double width) {
     final columns = gridColumnsForWidth(width);
-    final cross = width - 2 * gridPadding - gridSpacing * (columns - 1);
+    final padding = darkroomGeometryParameters.stripPadding;
+    final gap = darkroomGeometryParameters.stripGap;
+    final cross = width - 2 * padding - gap * (columns - 1);
     final cell = math.max(1.0, cross) / columns;
-    return cell / chipAspect + gridSpacing;
+    return cell / chipAspect + gap;
   }
 }
