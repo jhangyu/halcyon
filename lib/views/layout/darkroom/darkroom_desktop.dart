@@ -105,24 +105,22 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 DarkroomOptionsButton(size: layout.buttonSize),
             'caption': (context, region) => _caption(layout, palette),
             'cornerText': (context, region) => DarkroomMarksCounter(
-                  region: region,
-                  identity: widget.surface.identity,
-                ),
-            'cornerProgress': (context, region) =>
-                  DarkroomProgressCounter(
-                    region: region,
-                    identity: widget.surface.identity,
-                  ),
+              region: region,
+              identity: widget.surface.identity,
+            ),
+            'cornerProgress': (context, region) => DarkroomProgressCounter(
+              region: region,
+              identity: widget.surface.identity,
+            ),
             'verdict': (context, region) => _verdictFrame(context),
             'verdict.star': (context, region) => _starButton(layout, palette),
             'verdict.trash': (context, region) => _trashButton(layout),
-            'verdict.keyHint': (context, region) =>
-                  DarkroomKeyHint(
-                    region: region,
-                    chromeScale: layout.sizeClass.chromeScale,
-                  ),
-            'statusToast': (context, region) =>
-                Center(child: surface.statusOverlay),
+            if (layout.has('verdict.keyHint'))
+              'verdict.keyHint': (context, region) => DarkroomKeyHint(
+                region: region,
+                chromeScale: layout.sizeClass.chromeScale,
+              ),
+            'statusToast': (context, region) => surface.statusOverlay,
             'widthBadge': (context, region) => _widthBadge(context, layout),
           },
         ),
@@ -163,9 +161,8 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           height: DarkroomGeometryTokens.railDividerThickness,
           width: double.infinity,
           child: ColoredBox(
-            color: Theme.of(context).colorScheme.outlineVariant.withValues(
-              alpha: DarkroomGeometryTokens.railDividerAlpha,
-            ),
+            color: Theme.of(context).colorScheme.outlineVariant
+                .withValues(alpha: DarkroomGeometryTokens.railDividerAlpha),
           ),
         ),
       ),
