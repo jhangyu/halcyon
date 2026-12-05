@@ -49,25 +49,12 @@ class ExifCaption extends StatelessWidget {
     this.variant = ExifCaptionVariant.museum,
     this.titleStyle,
     this.detailStyle,
-    this.titleFontSize,
-    this.detailFontSize,
-    this.metaFontSize,
-    this.lineGap,
-    this.detailGap,
   });
 
   final ExifMetadata? exif;
 
   /// `layout['caption']`: every caption length comes from its lines.
   final LayoutRegion captionRegion;
-
-  /// Unused (the sizes and gaps come from [captionRegion]); callers drop
-  /// them, then they are deleted.
-  final double? titleFontSize;
-  final double? detailFontSize;
-  final double? metaFontSize;
-  final double? lineGap;
-  final double? detailGap;
 
   /// The photo's display name, drawn as the label's title line. Null (or
   /// empty) draws no title.
