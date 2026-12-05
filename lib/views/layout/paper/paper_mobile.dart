@@ -94,7 +94,6 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
                 child: surface.viewport,
               ),
             ),
-            'photo': structural,
             'bar': (context, region) => DecoratedBox(
               decoration: BoxDecoration(
                 color: colors.surface,
