@@ -133,11 +133,13 @@ class _GalleryColumnState extends State<GalleryColumn>
                 'filmstrip': _buildFilmstrip,
                 'counter': _buildCounter,
                 'columnFooter': (context, region) => const SizedBox.shrink(),
-                'columnFooter.star': _buildStar,
-                'columnFooter.trash': _buildTrash,
-                'columnFooter.openFolder': _buildOpenFolder,
-                'columnFooter.menu': (context, region) =>
-                    Center(child: widget.surface.actions.menu),
+                for (final action in GalleryAction.values)
+                  'columnFooter.${action.name}': (context, region) =>
+                      GalleryActionButton(
+                        surface: widget.surface,
+                        action: action,
+                        size: layout.buttonSize,
+                      ),
               },
             ),
           ),
@@ -253,13 +255,7 @@ class _GalleryColumnState extends State<GalleryColumn>
             return Row(
               children: [
                 for (var column = 0; column < columns; column++)
-                  _buildCell(
-                    context,
-                    items,
-                    row,
-                    column,
-                    edgeExtra: edgeExtra,
-                  ),
+                  _buildCell(context, items, row, column, edgeExtra: edgeExtra),
               ],
             );
           },
@@ -288,48 +284,64 @@ class _GalleryColumnState extends State<GalleryColumn>
     );
     final strip = widget.surface.strip;
     return SizedBox(
-        width:
-            layout.strip.chipWidth +
-            (column == 0 ? edgeExtra : halfGap) +
-            (column == columns - 1 ? edgeExtra : halfGap),
-        child: index >= items.length
-            ? null
-            : GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => strip.onSelect(items[index].id),
-                child: Padding(
-                  padding: padding,
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: SizedBox(
-                      key: row < layout.strip.rows
-                          ? ValueKey<String>('layout.chip.$row.$column')
-                          : null,
-                      width: layout.strip.chipWidth,
-                      height: layout.strip.chipHeight,
-                      child: _buildChip(context, items[index], strip),
+      width:
+          layout.strip.chipWidth +
+          (column == 0 ? edgeExtra : halfGap) +
+          (column == columns - 1 ? edgeExtra : halfGap),
+      child: index >= items.length
+          ? null
+          : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => strip.onSelect(items[index].id),
+              child: Padding(
+                padding: padding,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    key: row < layout.strip.rows
+                        ? ValueKey<String>('layout.chip.$row.$column')
+                        : null,
+                    width: layout.strip.chipWidth,
+                    height: layout.strip.chipHeight,
+                    child: GalleryChip(
+                      strip: strip,
+                      item: items[index],
+                      selected: items[index].id == strip.selectedId,
                     ),
                   ),
                 ),
               ),
+            ),
     );
   }
+}
 
-  Widget _buildChip(
-    BuildContext context,
-    PhotoItem item,
-    PhotoStripModel strip,
-  ) {
+/// One filmstrip chip: the thumbnail filling its parent box (cover, constant
+/// bitmap request), the selection border and the status dot. No tap handling;
+/// the caller owns the tap cell.
+class GalleryChip extends StatelessWidget {
+  const GalleryChip({
+    super.key,
+    required this.strip,
+    required this.item,
+    required this.selected,
+  });
+
+  final PhotoStripModel strip;
+  final PhotoItem item;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final isSelected = item.id == strip.selectedId;
     const decodeHeight = kSidebarThumbnailLongEdge / referencePhotoAspect;
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(GalleryGeometryTokens.chipRadius),
         // Selected: 2px primary outline; unselected: 1px outlineVariant.
         border: Border.all(
-          color: isSelected ? colors.primary : colors.outlineVariant,
-          width: isSelected
+          color: selected ? colors.primary : colors.outlineVariant,
+          width: selected
               ? GalleryGeometryTokens.chipSelectedBorderWidth
               : GalleryGeometryTokens.chipBorderWidth,
         ),
@@ -365,14 +377,14 @@ class _GalleryColumnState extends State<GalleryColumn>
             Positioned(
               left: GalleryGeometryTokens.chipDotInset,
               bottom: GalleryGeometryTokens.chipDotInset,
-              child: _statusDot(context, item, colors),
+              child: _statusDot(context, colors),
             ),
         ],
       ),
     );
   }
 
-  Widget _statusDot(BuildContext context, PhotoItem item, ColorScheme colors) {
+  Widget _statusDot(BuildContext context, ColorScheme colors) {
     final color = switch (item.status) {
       PhotoStatus.starred => GalleryPalette.of(context).star,
       PhotoStatus.trashed => colors.error.withValues(alpha: 0.8),
@@ -384,61 +396,76 @@ class _GalleryColumnState extends State<GalleryColumn>
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
+}
 
-  // --- Marks and entry points: one region per action, sized by the layout. ---
+/// The four footer entry points of the gallery chrome.
+enum GalleryAction { star, trash, openFolder, menu }
 
-  /// The glyphs read the SAME `surface.identity?.status` the chip dot reads;
-  /// a null identity (no folder loaded) idles both.
-  PhotoStatus? get _currentStatus => widget.surface.identity?.status;
+/// One round action button of [size] (48 on touch input) with a glyph at half
+/// its size: `onSurfaceVariant` idle, `onSurface` on hover over a
+/// `surfaceContainer` hover fill. The glyphs read the SAME
+/// `surface.identity?.status` the chip dot reads; a null identity idles both.
+/// [GalleryAction.menu] is the surface's own menu widget, centred.
+class GalleryActionButton extends StatelessWidget {
+  const GalleryActionButton({
+    super.key,
+    required this.surface,
+    required this.action,
+    required this.size,
+  });
 
-  Widget _buildStar(BuildContext context, LayoutRegion region) {
-    final isStarred = _currentStatus == PhotoStatus.starred;
-    return _markButton(
-      context: context,
-      icon: isStarred ? Icons.star : Icons.star_border,
-      iconColor: isStarred ? GalleryPalette.of(context).star : null,
-      tooltip: 'Star (S)',
-      onPressed: widget.surface.actions.onStar,
-    );
+  final MainSurface surface;
+  final GalleryAction action;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = surface.identity?.status;
+    final actions = surface.actions;
+    switch (action) {
+      case GalleryAction.star:
+        final isStarred = status == PhotoStatus.starred;
+        return _markButton(
+          context: context,
+          icon: isStarred ? Icons.star : Icons.star_border,
+          iconColor: isStarred ? GalleryPalette.of(context).star : null,
+          tooltip: 'Star (S)',
+          onPressed: actions.onStar,
+        );
+      case GalleryAction.trash:
+        // Right-click toggles recycle mode; left keeps its "mark this photo"
+        // meaning. The four-icon matrix and the two tooltip strings are the
+        // ones of `photo_action_bar.dart`.
+        final isTrashed = status == PhotoStatus.trashed;
+        return GestureDetector(
+          key: const ValueKey<String>('gallery-trash'),
+          onSecondaryTap: actions.onToggleRecycleMode,
+          child: _markButton(
+            context: context,
+            icon: actions.recycleMode
+                ? (isTrashed
+                      ? Icons.restore_from_trash
+                      : Icons.restore_from_trash_outlined)
+                : (isTrashed ? Icons.delete : Icons.delete_outline),
+            iconColor: isTrashed ? Colors.red : null,
+            tooltip: actions.recycleMode
+                ? 'Recycle (X) — right-click or R: switch to direct delete'
+                : 'Trash (X) — right-click or R: switch to recycle mode',
+            onPressed: actions.onTrash,
+          ),
+        );
+      case GalleryAction.openFolder:
+        return _markButton(
+          context: context,
+          icon: Icons.folder_open,
+          tooltip: 'Open Folder',
+          onPressed: actions.onOpenFolder,
+        );
+      case GalleryAction.menu:
+        return Center(child: actions.menu);
+    }
   }
 
-  /// Right-click toggles recycle mode; left keeps its "mark this photo"
-  /// meaning. The four-icon matrix and the two tooltip strings are the ones
-  /// of `photo_action_bar.dart`.
-  Widget _buildTrash(BuildContext context, LayoutRegion region) {
-    final actions = widget.surface.actions;
-    final isTrashed = _currentStatus == PhotoStatus.trashed;
-    return GestureDetector(
-      key: const ValueKey<String>('gallery-trash'),
-      onSecondaryTap: actions.onToggleRecycleMode,
-      child: _markButton(
-        context: context,
-        icon: actions.recycleMode
-            ? (isTrashed
-                  ? Icons.restore_from_trash
-                  : Icons.restore_from_trash_outlined)
-            : (isTrashed ? Icons.delete : Icons.delete_outline),
-        iconColor: isTrashed ? Colors.red : null,
-        tooltip: actions.recycleMode
-            ? 'Recycle (X) — right-click or R: switch to direct delete'
-            : 'Trash (X) — right-click or R: switch to recycle mode',
-        onPressed: actions.onTrash,
-      ),
-    );
-  }
-
-  Widget _buildOpenFolder(BuildContext context, LayoutRegion region) {
-    return _markButton(
-      context: context,
-      icon: Icons.folder_open,
-      tooltip: 'Open Folder',
-      onPressed: widget.surface.actions.onOpenFolder,
-    );
-  }
-
-  /// A round button of `layout.buttonSize` (48 on touch input) with a glyph at
-  /// half its size: `onSurfaceVariant` idle, `onSurface` on hover over a
-  /// `surfaceContainer` hover fill.
   Widget _markButton({
     required BuildContext context,
     required IconData icon,
@@ -447,20 +474,15 @@ class _GalleryColumnState extends State<GalleryColumn>
     Color? iconColor,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final buttonSize = widget.layout.buttonSize;
     return Tooltip(
       message: tooltip,
       child: IconButton(
-        icon: Icon(
-          icon,
-          size: buttonSize * _markIconToButtonRatio,
-          color: iconColor,
-        ),
+        icon: Icon(icon, size: size * _markIconToButtonRatio, color: iconColor),
         tooltip: tooltip,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         style: ButtonStyle(
-          fixedSize: WidgetStatePropertyAll(Size.square(buttonSize)),
+          fixedSize: WidgetStatePropertyAll(Size.square(size)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(
