@@ -2,9 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
 import '../common/adaptive_geometry.dart';
-import '../common/anchored_scroll.dart';
+import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
-import '../common/visible_range_reporter.dart';
 import '../main_surface.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
@@ -96,10 +95,9 @@ class DarkroomRailButton extends StatelessWidget {
   }
 }
 
-/// The scrolling picture grid inside the layout's `filmstrip` region. Chips
-/// have the layout's size and gap; the first visible rows carry the layout's
-/// `layout.chip.<row>.<column>` keys.
-class DarkroomFilmstrip extends StatefulWidget {
+/// The picture grid inside the layout's `filmstrip` region: the shared
+/// [PhotoStripRow], chips drawn by [_chip].
+class DarkroomFilmstrip extends StatelessWidget {
   const DarkroomFilmstrip({
     super.key,
     required this.surface,
@@ -110,116 +108,15 @@ class DarkroomFilmstrip extends StatefulWidget {
   final AdaptiveLayout layout;
 
   @override
-  State<DarkroomFilmstrip> createState() => _DarkroomFilmstripState();
-}
-
-class _DarkroomFilmstripState extends State<DarkroomFilmstrip>
-    with VisibleRangeReporter<DarkroomFilmstrip> {
-  /// Dragging changes chip size and column count, which re-maps every row under
-  /// a fixed offset; the selected row is re-anchored inside the layout pass
-  /// (TC-556).
-  final AnchoredScrollController _scrollController = AnchoredScrollController();
-
-  StripGeometry get _strip => widget.layout.strip;
-
-  /// One row's pixel pitch: the first chip's tap cell height (chip + row gap,
-  /// grown on touch so each cell is at least the touch target).
-  double get _rowPitch => widget.layout['chip.0.0'].tapCell!.height;
-
-  @override
-  ScrollController? get rangeScrollController => _scrollController;
-
-  @override
-  PhotoStripModel get rangeStrip => widget.surface.strip;
-
-  @override
-  int get rangeColumns => _strip.columns;
-
-  @override
-  double? get rangeRowExtent => _rowPitch;
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant DarkroomFilmstrip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final strip = widget.surface.strip;
-    final index = strip.items.indexWhere((item) => item.id == strip.selectedId);
-    if (index == -1) return;
-    final oldColumns = oldWidget.layout.strip.columns;
-    final oldPitch = oldWidget.layout['chip.0.0'].tapCell!.height;
-    if (oldColumns == _strip.columns && oldPitch == _rowPitch) return;
-    _scrollController.anchorRowByPixelOffset(
-      oldRow: index ~/ oldColumns,
-      oldRowExtent: oldPitch,
-      newRow: () => index ~/ _strip.columns,
-      newRowExtent: () => _rowPitch,
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
-    followSelection(); // keeps the keyboard-selected row inside the strip
-    final items = widget.surface.strip.items;
-    final strip = _strip;
-    final rowCount = (items.length + strip.columns - 1) ~/ strip.columns;
+    final strip = layout.strip;
     return RepaintBoundary(
-      child: ListView.builder(
-        key: const ValueKey<String>('darkroom-grid'),
-        controller: _scrollController,
-        padding: EdgeInsets.only(top: strip.padding),
-        itemExtent: _rowPitch,
-        itemCount: rowCount,
-        itemBuilder: (context, row) => Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var column = 0; column < strip.columns; column++) ...[
-              if (column > 0) SizedBox(width: strip.gap),
-              _chipCell(context, items, row, column),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _chipCell(
-    BuildContext context,
-    List<PhotoItem> items,
-    int row,
-    int column,
-  ) {
-    final strip = _strip;
-    final index = row * strip.columns + column;
-    if (index >= items.length) {
-      return SizedBox(width: strip.chipWidth);
-    }
-    noteBuiltIndex(index);
-    final model = widget.surface.strip;
-    final item = items[index];
-    return GestureDetector(
-      key: ValueKey<String>('darkroom-chip-tap-${item.id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => model.onSelect(item.id),
-      child: SizedBox(
-        width: strip.chipWidth,
-        height: _rowPitch,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            key: row < strip.rows
-                ? ValueKey<String>('layout.chip.$row.$column')
-                : null,
-            width: strip.chipWidth,
-            height: strip.chipHeight,
-            child: _chip(context, item, model, strip),
-          ),
-        ),
+      child: PhotoStripRow(
+        strip: surface.strip,
+        geometry: PhotoStripRowGeometry.fromLayout(layout),
+        listKey: const ValueKey<String>('darkroom-grid'),
+        chipBuilder: (context, item, selected) =>
+            _chip(context, item, selected, strip),
       ),
     );
   }
@@ -227,12 +124,11 @@ class _DarkroomFilmstripState extends State<DarkroomFilmstrip>
   Widget _chip(
     BuildContext context,
     PhotoItem item,
-    PhotoStripModel model,
+    bool isSelected,
     StripGeometry strip,
   ) {
     final colors = Theme.of(context).colorScheme;
     final palette = DarkroomPalette.of(context);
-    final isSelected = item.id == model.selectedId;
     // Constant decode request regardless of chip paint size: the sidebar
     // thumbnail source is already capped (AD-011 red line: same bytes/size
     // identity, no scaling re-decode).
@@ -262,7 +158,7 @@ class _DarkroomFilmstripState extends State<DarkroomFilmstrip>
               width: decodeWidth,
               height: decodeHeight,
               child: StripTile(
-                strip: model,
+                strip: surface.strip,
                 id: item.id,
                 builder: (context, payload) => PhotoThumbnail(
                   payload: payload,
