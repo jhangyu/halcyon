@@ -376,8 +376,8 @@ release contains it yet.
 
 - **行為**: `MainScreen` hands every theme one `LayoutGeometry` (window size minus the safe-area insets, device pixel
   ratio, input kind) and calls `LayoutTheme.buildSurface`, which switches on the size class: width ≥ height gives the
-  column surface, width < height the stack (phone band) surface, desktop windows included. No `Platform` or `kIsWeb`
-  test selects the layout. The input kind changes only target sizes: it is `touch` after a pointer-down of kind touch
+  column surface, width < height the stack surface with the persistent bottom bar (INV-32), desktop windows
+  included. No `Platform` or `kIsWeb` test selects the layout. The input kind changes only target sizes: it is `touch` after a pointer-down of kind touch
   and `pointer` after any other pointer-down. **Provisional start rule**: before the first pointer-down, a window whose
   short side is ≤ 600 logical px starts as `touch` (`touchStartShortSideMaximum` in
   `lib/views/layout/common/layout_geometry.dart`, the one place it lives). It is pending a device probe on Android and
@@ -388,7 +388,8 @@ release contains it yet.
   column surface with touch targets of 48 px); scratch parity check of `adaptive_geometry.dart` against the approved
   JS module (`docs/logs/2026-12-05/adaptive-layout/`).
 - **對應測試名**: none (user ruling 2026-12-05 T1: no committed suite test; the checks run once in scratch).
-- **裁決出處**: user ruling 2026-12-05 D1 (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
+- **裁決出處**: user ruling 2026-12-05 D1, portrait arrangement revised by T5 (2026-12-06)
+  (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
 
 ## INV-28 Photo size against the column
 
@@ -410,36 +411,46 @@ release contains it yet.
 - **對應測試名**: none (user ruling 2026-12-05 T1).
 - **裁決出處**: user ruling 2026-12-05 D4.
 
-## INV-30 Controls scale 1.0–1.25 by short edge
+## INV-30 All chrome scales by one factor from the logical short edge (1.0–2.0)
 
-- **行為**: Type, spacing and buttons are multiplied by clamp(short edge / 900, 1, 1.25). The column width and its drag
-  range are never scaled.
+- **行為**: Every piece of chrome — type, spacing, buttons, thumbnails, the column rest width and the column drag
+  range — is multiplied by one factor s = clamp(logical short edge / 1080, 1, 2). It is about 2.0 at 4K with device
+  pixel ratio 1 and never below 1.0. The factor is computed from the logical size, so operating-system scaling is not
+  applied twice. This replaces the earlier 1.0–1.25 rule and its "column width never scaled" clause.
 - **適用平台**: all.
-- **驗證方式**: scratch parity check of `adaptive_geometry.dart` against the approved JS module.
+- **驗證方式**: one-off scratch parity check of `adaptive_geometry.dart` against the approved JS module; widget
+  rectangle dumps per theme at the matrix sizes (4K included).
 - **對應測試名**: none (user ruling 2026-12-05 T1).
-- **裁決出處**: user ruling 2026-12-05 D5.
+- **裁決出處**: user rulings D5 (2026-12-05), replaced by T4 and T5 (2026-12-06), mockups accepted in T7
+  (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
 
-## INV-31 One thumbnail rule, 40–200 px column
+## INV-31 One thumbnail rule, 40–200 px column (base values, scaled by INV-30)
 
 - **行為**: All themes use one chip rule (`chipLaw`) with per-theme parameters. Below 90 px all themes use paper's
-  small-thumbnail form (31 px at 40). The column drag floor is max(40, button size): 48 px on touch input
+  small-thumbnail form (31 px at 40). Widths here are base values; INV-30 multiplies them, and INV-35 caps the
+  thumbnail size. The column drag floor is max(40, button size): 48 px on touch input
   (`ResizableColumnDrag`), and a column resting below it is lifted when the input turns to touch. No column width is
   worse than a narrower one on both frame count and chip size.
 - **適用平台**: all.
 - **驗證方式**: one-off scratch check of the two-axis property for every integer width 40–200 × 3 themes, with one
   synthetic violation that must fail first.
 - **對應測試名**: none (user ruling 2026-12-05 T1).
-- **裁決出處**: user rulings 2026-12-05 D6 and D7.
+- **裁決出處**: user rulings 2026-12-05 D6 and D7; scaled range by T4, thumbnail cap by T6 (2026-12-06)
+  (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
 
-## INV-32 Same phone band in every theme
+## INV-32 Persistent bottom bar in every portrait window
 
-- **行為**: The portrait band has [star, trash, menu] in all themes. Buttons are ≥ 48 px on touch input. The status
-  message never covers the caption or the strip. Every theme is drawn inside the safe area (`MainScreen` wraps the
-  surface in `SafeArea` and removes the same insets from `LayoutGeometry`).
+- **行為**: In every portrait window (width < height; all themes, desktop and phone) the landscape side column moves
+  to the bottom as a persistent bottom bar. It holds the same content as the column: the thumbnail strip, scrolling
+  horizontally, plus the column's counter and controls, so the user can always preview the other photos'
+  thumbnails. Buttons are ≥ 48 px on touch input. The status message never covers the caption or the strip. Every
+  theme is drawn inside the safe area (`MainScreen` wraps the surface in `SafeArea` and removes the same insets from
+  `LayoutGeometry`). This replaces the earlier portrait band.
 - **適用平台**: all, in stack mode (portrait windows).
 - **驗證方式**: `verify-layout.js` overlap checks over the widget rectangles of each theme (one-off scratch check).
 - **對應測試名**: none (user ruling 2026-12-05 T1).
-- **裁決出處**: user ruling 2026-12-05 D8.
+- **裁決出處**: user ruling D8 (2026-12-05), portrait band replaced by T5 (2026-12-06), mockups accepted in T7
+  (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
 
 ## INV-33 Desktop window size and ratio are restored after a restart
 
@@ -472,3 +483,16 @@ release contains it yet.
   Linux per user ruling 2026-12-05 T2 (a successful build plus the one-off unit checks).
 - **對應測試名**: none (user ruling 2026-12-05 T1).
 - **裁決出處**: user rulings 2026-12-05 D10 and T3.
+
+## INV-35 A thumbnail is never displayed larger than its source
+
+- **行為**: The thumbnail size cap is the current maximum thumbnail source resolution (long edge 200 px today).
+  Displayed physical width ≤ source long edge, that is logical width ≤ source long edge / device pixel ratio. The cap
+  is derived from the one source-size constant, not from a separate literal. It applies to the column, the portrait
+  bottom bar and all themes, after the INV-30 scale factor.
+- **適用平台**: all.
+- **驗證方式**: one-off scratch check over the widget rectangles of each theme: every thumbnail's logical width ×
+  device pixel ratio ≤ the source long edge, at the matrix sizes including 4K and device pixel ratio 1 and 2.
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user ruling T6 (2026-12-06), mockups accepted in T7
+  (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
