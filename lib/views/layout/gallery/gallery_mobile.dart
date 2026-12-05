@@ -205,6 +205,9 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
   }
 }
 
+/// The Open Folder label size at scale 1 (the Material button label default).
+const double _welcomeButtonLabelFontSize = 14;
+
 /// The mockup's `.gwel` welcome frame (redrawn task #11), reproduced as its
 /// own widget rather than by reusing [PhotoViewport]'s desktop
 /// `_GalleryEmptyState` — the two are not the same drawing (300x200 mount vs
@@ -342,7 +345,12 @@ class _GalleryMobileWelcome extends StatelessWidget {
                       Icons.folder_open,
                       size: GalleryGeometryTokens.welcomeButtonIconSize * scale,
                     ),
-                    label: const Text('Open Folder'),
+                    label: Text(
+                      'Open Folder',
+                      style: TextStyle(
+                        fontSize: _welcomeButtonLabelFontSize * scale,
+                      ),
+                    ),
                   ),
                 ],
               ),
