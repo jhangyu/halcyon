@@ -5,10 +5,9 @@ import '../../../services/image_pipeline/thumbnail_derivation.dart'
     show kSidebarThumbnailLongEdge;
 import '../common/adaptive_geometry.dart';
 import '../common/adaptive_region_stack.dart';
-import '../common/anchored_scroll.dart';
 import '../common/gutter_scaffold.dart';
+import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
-import '../common/visible_range_reporter.dart';
 import '../gallery/gallery_palette.dart';
 import '../main_surface.dart';
 import 'gallery_geometry.dart';
@@ -16,28 +15,20 @@ import 'gallery_geometry.dart';
 /// Icon size as a fraction of the button it sits in (17 in a 34 button).
 const double _markIconToButtonRatio = 0.5;
 
-/// The two selectors the resize re-anchor asks about: the geometry being left
-/// and the geometry being drawn. The anchor helper only needs them distinct.
-const double _previousGeometrySelector = 0;
-const double _currentGeometrySelector = 1;
+/// Footer top hairline width at chrome scale 1.
+const double _footerHairlineBaseWidth = 1;
 
 /// The `gallery` theme's filmstrip column (column mode).
 ///
 /// Every rectangle comes from [layout] (`computeLayout`): the column is drawn
 /// by one [AdaptiveRegionStack], each region keyed `layout.<regionName>`. The
-/// chips are laid out from `layout.strip` and the first chip's tap cell, in
-/// rows of `layout.strip.columns`, centred in the `filmstrip` region. The
-/// chip never exceeds the thumbnail source (the module's cap), so the bitmap
-/// request stays the constant [kSidebarThumbnailLongEdge].
+/// chips are drawn by the shared [PhotoStripRow] in the `filmstrip` region;
+/// the chip never exceeds the thumbnail source (the module's cap), so the
+/// bitmap request stays the constant [kSidebarThumbnailLongEdge].
 ///
 /// Presentational only: every behaviour arrives as a [MainSurface] with its
 /// behaviours already resolved (the layout-seam contract — this widget never
 /// reads the app-state singleton).
-///
-/// The filmstrip is a `ListView.builder` with a [ScrollController], whose
-/// visible-range reporter computes the range from viewport geometry
-/// (`offset / rowPitch`), not from the built indices, so every path that
-/// resets the thumbnail cache re-reports without its own call site.
 class GalleryColumn extends StatefulWidget {
   const GalleryColumn({
     super.key,
@@ -59,62 +50,9 @@ class GalleryColumn extends StatefulWidget {
   State<GalleryColumn> createState() => _GalleryColumnState();
 }
 
-class _GalleryColumnState extends State<GalleryColumn>
-    with VisibleRangeReporter<GalleryColumn> {
-  final AnchoredScrollController _scrollController = AnchoredScrollController();
-
-  @override
-  ScrollController? get rangeScrollController => _scrollController;
-
-  @override
-  PhotoStripModel get rangeStrip => widget.surface.strip;
-
-  @override
-  int get rangeColumns => widget.layout.strip.columns;
-
-  @override
-  double? get rangeRowExtent => _rowPitchOf(widget.layout);
-
-  /// Distance between two chip rows: the first chip's tap cell height (chip +
-  /// row gap, grown on touch to the touch target). Null when the strip is too
-  /// short to hold a single chip.
-  static double? _rowPitchOf(AdaptiveLayout layout) =>
-      layout.has('chip.0.0') ? layout['chip.0.0'].tapCell!.height : null;
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant GalleryColumn oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // A change of row pitch or column count re-maps every row's pixel
-    // position under a FIXED scroll offset — the "scroll drifts off the
-    // current photo while dragging" bug. Re-anchor on the selected row; the
-    // correction is armed here and applied inside the coming layout pass.
-    final oldPitch = _rowPitchOf(oldWidget.layout);
-    final newPitch = _rowPitchOf(widget.layout);
-    final oldColumns = oldWidget.layout.strip.columns;
-    final newColumns = widget.layout.strip.columns;
-    if (oldPitch == null || newPitch == null) return;
-    if (oldPitch == newPitch && oldColumns == newColumns) return;
-    anchorSelectedRowOnWidthChange(
-      controller: _scrollController,
-      strip: widget.surface.strip,
-      columnsFor: (selector) =>
-          selector == _previousGeometrySelector ? oldColumns : newColumns,
-      rowExtentFor: (selector) =>
-          selector == _previousGeometrySelector ? oldPitch : newPitch,
-      oldWidth: _previousGeometrySelector,
-      newWidth: _currentGeometrySelector,
-    );
-  }
-
+class _GalleryColumnState extends State<GalleryColumn> {
   @override
   Widget build(BuildContext context) {
-    followSelection();
     final layout = widget.layout;
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -132,7 +70,7 @@ class _GalleryColumnState extends State<GalleryColumn>
                 'folderCap': _buildCap,
                 'filmstrip': _buildFilmstrip,
                 'counter': _buildCounter,
-                'columnFooter': (context, region) => const SizedBox.shrink(),
+                'columnFooter': _buildFooter,
                 for (final action in GalleryAction.values)
                   'columnFooter.${action.name}': (context, region) =>
                       GalleryActionButton(
@@ -224,94 +162,32 @@ class _GalleryColumnState extends State<GalleryColumn>
     );
   }
 
-  // --- The filmstrip: rows of chips scrolled inside the filmstrip region. ---
+  // --- The filmstrip: the shared strip, placed in the filmstrip region. ---
   Widget _buildFilmstrip(BuildContext context, LayoutRegion region) {
-    final layout = widget.layout;
-    final background = ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainer,
-    );
-    final rowPitch = _rowPitchOf(layout);
-    if (rowPitch == null) return background;
     final strip = widget.surface.strip;
-    final items = strip.items;
-    final columns = layout.strip.columns;
-    final rowCount = (items.length + columns - 1) ~/ columns;
-    final contentWidth =
-        columns * layout.strip.chipWidth + (columns - 1) * layout.strip.gap;
-    final edgeExtra = (region.rect.width - contentWidth) / 2;
     return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: RepaintBoundary(
-        child: ListView.builder(
-          controller: _scrollController,
-          padding: EdgeInsets.only(top: layout.strip.padding),
-          // Makes the row pitch a fact rather than an approximation: the
-          // visible-range math and followSelection compute row positions
-          // from it.
-          itemExtent: rowPitch,
-          itemCount: rowCount,
-          itemBuilder: (context, row) {
-            noteBuiltIndex(row);
-            return Row(
-              children: [
-                for (var column = 0; column < columns; column++)
-                  _buildCell(context, items, row, column, edgeExtra: edgeExtra),
-              ],
-            );
-          },
+        child: PhotoStripRow(
+          strip: strip,
+          geometry: PhotoStripRowGeometry.fromLayout(widget.layout),
+          chipBuilder: (context, item, selected) =>
+              GalleryChip(strip: strip, item: item, selected: selected),
         ),
       ),
     );
   }
 
-  /// One tap cell: the chip plus half a gap on each inner side, extended to
-  /// the strip edge on the outer sides and down to the next row. The chip sits
-  /// at the cell's top, so row `r` starts at `padding + r * pitch`.
-  Widget _buildCell(
-    BuildContext context,
-    List<PhotoItem> items,
-    int row,
-    int column, {
-    required double edgeExtra,
-  }) {
-    final layout = widget.layout;
-    final columns = layout.strip.columns;
-    final index = row * columns + column;
-    final halfGap = layout.strip.gap / 2;
-    final padding = EdgeInsets.only(
-      left: column == 0 ? edgeExtra : halfGap,
-      right: column == columns - 1 ? edgeExtra : halfGap,
-    );
-    final strip = widget.surface.strip;
-    return SizedBox(
-      width:
-          layout.strip.chipWidth +
-          (column == 0 ? edgeExtra : halfGap) +
-          (column == columns - 1 ? edgeExtra : halfGap),
-      child: index >= items.length
-          ? null
-          : GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => strip.onSelect(items[index].id),
-              child: Padding(
-                padding: padding,
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: SizedBox(
-                    key: row < layout.strip.rows
-                        ? ValueKey<String>('layout.chip.$row.$column')
-                        : null,
-                    width: layout.strip.chipWidth,
-                    height: layout.strip.chipHeight,
-                    child: GalleryChip(
-                      strip: strip,
-                      item: items[index],
-                      selected: items[index].id == strip.selectedId,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+  /// The footer's top hairline, `outlineVariant`, [_footerHairlineBaseWidth]
+  /// scaled by the layout's chrome scale.
+  Widget _buildFooter(BuildContext context, LayoutRegion region) {
+    return Align(
+      alignment: Alignment.topCenter,
+      child: SizedBox(
+        height: _footerHairlineBaseWidth * widget.layout.sizeClass.chromeScale,
+        width: double.infinity,
+        child: ColoredBox(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
     );
   }
 }
