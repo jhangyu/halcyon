@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../../services/image_pipeline/thumbnail_derivation.dart';
 import '../common/adaptive_geometry.dart';
 
 /// The `darkroom` row of the spec §6 table; equals `THEMES.darkroom` in
@@ -52,7 +53,7 @@ abstract final class DarkroomGeometryTokens {
   static const double columnElevation = 8.0;
 
   /// Constant thumbnail decode edge, independent of the chip paint size.
-  static const double chipDecodeEdge = 200.0;
+  static final double chipDecodeEdge = kSidebarThumbnailLongEdge.toDouble();
   static const double chipBorderRadius = 2.0;
   static const double chipSelectedBorderWidth = 2.0;
   static const double chipBorderWidth = 1.0;
