@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import '../common/adaptive_geometry.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
@@ -20,6 +21,13 @@ class DarkroomEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DarkroomPalette.of(context);
     final colors = Theme.of(context).colorScheme;
+    final windowSize = MediaQuery.sizeOf(context);
+    // The chrome scale does not depend on the input kind.
+    final scale = sizeClassFor(
+      windowSize.width,
+      windowSize.height,
+      InputKind.pointer,
+    ).chromeScale;
     return Center(
       child: Column(
         key: const ValueKey<String>('darkroom-welcome'),
@@ -29,52 +37,52 @@ class DarkroomEmptyState extends StatelessWidget {
           // Empty mount at the photo's own 3:2 (432x288 in the mockup).
           Container(
             key: const ValueKey<String>('darkroom-welcome-mount'),
-            width: DarkroomGeometryTokens.welcomeMountWidth,
-            height: DarkroomGeometryTokens.welcomeMountHeight,
+            width: DarkroomGeometryTokens.welcomeMountWidth * scale,
+            height: DarkroomGeometryTokens.welcomeMountHeight * scale,
             decoration: BoxDecoration(
               color: palette.stage,
-              border: Border.all(color: colors.outline, width: 1),
+              border: Border.all(color: colors.outline, width: scale),
             ),
           ),
-          const SizedBox(
-            height: DarkroomGeometryTokens.welcomeMountToKickerGap,
+          SizedBox(
+            height: DarkroomGeometryTokens.welcomeMountToKickerGap * scale,
           ),
           Text(
             'DARKROOM',
             style: TextStyle(
-              fontSize: 11,
-              letterSpacing: 0.14 * 11,
+              fontSize: 11 * scale,
+              letterSpacing: 0.14 * 11 * scale,
               fontWeight: FontWeight.w600,
               color: palette.textFaint,
             ),
           ),
-          const SizedBox(
-            height: DarkroomGeometryTokens.welcomeKickerToHeadlineGap,
+          SizedBox(
+            height: DarkroomGeometryTokens.welcomeKickerToHeadlineGap * scale,
           ),
           Text(
             'Open a folder to begin',
             style: TextStyle(
-              fontSize: 20,
+              fontSize: 20 * scale,
               fontWeight: FontWeight.w600,
               color: colors.onSurface,
             ),
           ),
-          const SizedBox(
-            height: DarkroomGeometryTokens.welcomeHeadlineToSentenceGap,
+          SizedBox(
+            height: DarkroomGeometryTokens.welcomeHeadlineToSentenceGap * scale,
           ),
           Text(
             'Your photos, one at a time, nothing else on screen.',
-            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(
-            height: DarkroomGeometryTokens.welcomeSentenceToDividerGap,
+            style: TextStyle(fontSize: 13 * scale, color: colors.onSurfaceVariant),
           ),
           SizedBox(
-            width: DarkroomGeometryTokens.welcomeDividerWidth,
+            height: DarkroomGeometryTokens.welcomeSentenceToDividerGap * scale,
+          ),
+          SizedBox(
+            width: DarkroomGeometryTokens.welcomeDividerWidth * scale,
             child: Divider(color: colors.outlineVariant),
           ),
-          const SizedBox(
-            height: DarkroomGeometryTokens.welcomeDividerToButtonGap,
+          SizedBox(
+            height: DarkroomGeometryTokens.welcomeDividerToButtonGap * scale,
           ),
           // Single-child row: the button must never share a Row with the
           // shortcut hint (the gallery off-axis defect NOTES.md warns
@@ -88,10 +96,10 @@ class DarkroomEmptyState extends StatelessWidget {
             ),
             child: const Text('Open Folder'),
           ),
-          const SizedBox(height: DarkroomGeometryTokens.welcomeButtonToHintGap),
+          SizedBox(height: DarkroomGeometryTokens.welcomeButtonToHintGap * scale),
           Text(
             'or drop a folder onto the window',
-            style: TextStyle(fontSize: 11, color: palette.textFaint),
+            style: TextStyle(fontSize: 11 * scale, color: palette.textFaint),
           ),
         ],
       ),

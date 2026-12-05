@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import '../common/adaptive_geometry.dart';
 import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
@@ -24,10 +25,17 @@ class DarkroomMobileEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DarkroomPalette.of(context);
     final colors = Theme.of(context).colorScheme;
+    final windowSize = MediaQuery.sizeOf(context);
+    // The chrome scale does not depend on the input kind.
+    final scale = sizeClassFor(
+      windowSize.width,
+      windowSize.height,
+      InputKind.pointer,
+    ).chromeScale;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: DarkroomGeometryTokens.mobileWelcomePaddingHorizontal,
+        padding: EdgeInsets.symmetric(
+          horizontal: DarkroomGeometryTokens.mobileWelcomePaddingHorizontal * scale,
         ),
         child: Column(
           key: const ValueKey<String>('darkroom-mobile-welcome'),
@@ -35,57 +43,57 @@ class DarkroomMobileEmptyState extends StatelessWidget {
           children: [
             Container(
               key: const ValueKey<String>('darkroom-mobile-welcome-mount'),
-              width: DarkroomGeometryTokens.mobileWelcomeMountWidth,
-              height: DarkroomGeometryTokens.mobileWelcomeMountHeight,
+              width: DarkroomGeometryTokens.mobileWelcomeMountWidth * scale,
+              height: DarkroomGeometryTokens.mobileWelcomeMountHeight * scale,
               decoration: BoxDecoration(
                 color: palette.stage,
-                border: Border.all(color: colors.outline, width: 1),
+                border: Border.all(color: colors.outline, width: scale),
               ),
             ),
-            const SizedBox(
-              height: DarkroomGeometryTokens.mobileWelcomeMountToKickerGap,
+            SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeMountToKickerGap * scale,
             ),
             Text(
               'Halcyon',
               style: TextStyle(
-                fontSize: 9,
-                letterSpacing: 0.22 * 9,
+                fontSize: 9 * scale,
+                letterSpacing: 0.22 * 9 * scale,
                 color: palette.textFaint,
               ),
             ),
-            const SizedBox(
-              height: DarkroomGeometryTokens.mobileWelcomeKickerToHeadlineGap,
+            SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeKickerToHeadlineGap * scale,
             ),
             Text(
               'No folder open',
               style: TextStyle(
-                fontSize: 18,
+                fontSize: 18 * scale,
                 fontWeight: FontWeight.w500,
                 color: colors.onSurface,
               ),
             ),
-            const SizedBox(
-              height: DarkroomGeometryTokens.mobileWelcomeHeadlineToSentenceGap,
+            SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeHeadlineToSentenceGap * scale,
             ),
             Text(
               'Open a folder of RAW or JPEG files to browse it, star the '
               'keepers, mark the rejects, then copy or move what you kept.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 12 * scale,
                 height: 1.6,
                 color: colors.onSurfaceVariant,
               ),
             ),
-            const SizedBox(
-              height: DarkroomGeometryTokens.mobileWelcomeSentenceToDividerGap,
+            SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeSentenceToDividerGap * scale,
             ),
             SizedBox(
-              width: DarkroomGeometryTokens.mobileWelcomeDividerWidth,
+              width: DarkroomGeometryTokens.mobileWelcomeDividerWidth * scale,
               child: Divider(color: colors.outlineVariant),
             ),
-            const SizedBox(
-              height: DarkroomGeometryTokens.mobileWelcomeDividerToButtonGap,
+            SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeDividerToButtonGap * scale,
             ),
             // Single-child act row — never shares a row with a shortcut hint.
             ElevatedButton(
@@ -96,20 +104,20 @@ class DarkroomMobileEmptyState extends StatelessWidget {
                 foregroundColor: colors.onSurface,
                 side: BorderSide(color: colors.primary),
                 elevation: 0,
-                minimumSize: const Size(
+                minimumSize: Size(
                   0,
-                  DarkroomGeometryTokens.mobileWelcomeButtonMinimumHeight,
+                  DarkroomGeometryTokens.mobileWelcomeButtonMinimumHeight * scale,
                 ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(
-                    DarkroomGeometryTokens.mobileWelcomeButtonRadius,
+                    DarkroomGeometryTokens.mobileWelcomeButtonRadius * scale,
                   ),
                 ),
               ),
               child: Text(
                 'Open Folder',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 12.5 * scale,
                   fontWeight: FontWeight.w600,
                   color: colors.onSurface,
                 ),

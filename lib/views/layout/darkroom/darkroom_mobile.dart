@@ -12,6 +12,7 @@ import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
+import 'darkroom_column.dart' show DarkroomRailButton;
 import 'darkroom_geometry.dart';
 import 'darkroom_mobile_empty_state.dart';
 import 'darkroom_options_button.dart';
@@ -61,23 +62,16 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
         'controlsRow': _structural,
         'filmstrip': (context, region) => _buildFilmstrip(layout, palette),
         'columnHeader': _structural,
-        'columnHeader.openFolder': (context, region) => _railButton(
-          region,
+        'columnHeader.openFolder': (context, region) => DarkroomRailButton(
           icon: Icons.folder_open,
           tooltip: 'Open Folder',
           onPressed: widget.surface.actions.onOpenFolder,
-          palette: palette,
+          size: region.rect.width,
         ),
         'columnHeader.menu': (context, region) =>
             SizedBox.expand(child: widget.surface.actions.menu),
         'columnFooter': _structural,
-        'columnFooter.options': (context, region) => _railButton(
-          region,
-          icon: Icons.settings_outlined,
-          tooltip: 'Options',
-          onPressed: () => DarkroomOptionsButton.openSettings(context),
-          palette: palette,
-        ),
+        'columnFooter.options': (context, region) => DarkroomOptionsButton(size: region.rect.width),
         'caption': (context, region) => _buildCaption(layout, palette),
         'cornerText': (context, region) => _buildCornerText(layout, palette),
         'verdict': _structural,
@@ -143,40 +137,6 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
           _buildChip(item, isSelected, strip, palette, colors),
     );
   }
-
-  /// A rail button (open folder, options) filling its region.
-  Widget _railButton(
-    LayoutRegion region, {
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onPressed,
-    required DarkroomPalette palette,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: IconButton(
-        icon: Icon(
-          icon,
-          size: _iconSizeFor(region),
-          color: palette.textFaint,
-        ),
-        onPressed: onPressed,
-        padding: EdgeInsets.zero,
-        style: ButtonStyle(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          fixedSize: WidgetStatePropertyAll<Size>(
-            Size(region.rect.width, region.rect.height),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// The icon size that keeps the column's icon-to-button ratio at any size.
-  double _iconSizeFor(LayoutRegion region) =>
-      region.rect.width *
-      DarkroomGeometryTokens.railIconSize /
-      DarkroomGeometryTokens.railButtonSize;
 
   Widget _buildStarButton(
     LayoutRegion region,
