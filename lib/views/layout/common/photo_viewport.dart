@@ -335,38 +335,69 @@ class _PhotoViewportState extends State<PhotoViewport>
   }
 }
 
-/// Where the contained photo sits inside the viewport. A surface whose
-/// layout places the photo off the viewport centre (the photo is centred on
-/// the whole window beside a narrow column, INVARIANTS.md INV-29, D4) wraps
-/// its viewport in this. Without one the photo is centred in the viewport,
-/// which is the layout's own answer whenever the photo rect is centred there.
-class PhotoPlacement extends InheritedWidget {
-  const PhotoPlacement({
+/// Where the contained photo sits inside the viewport, from the layout
+/// (`layout['photo']` inside `layout['viewport']`; the photo is centred on
+/// the whole window beside a narrow column, INVARIANTS.md INV-29, D4). Every
+/// surface wraps its viewport in this.
+///
+/// It also draws the layout's photo frame: an empty box at `layout['photo']`
+/// keyed `ValueKey('layout.photo')`, the one widget for that region, so the
+/// surface checks measure the photo rectangle like every other region. The
+/// frame paints nothing and takes no pointer; the real photo (any aspect) is
+/// contained in the viewport at the same alignment.
+class PhotoPlacement extends StatelessWidget {
+  const PhotoPlacement.fromLayout({
     super.key,
-    required this.alignment,
-    required super.child,
+    required this.viewport,
+    required this.photo,
+    required this.child,
   });
 
-  /// From the layout's rectangles: `layout['viewport']` and `layout['photo']`.
-  PhotoPlacement.fromLayout({
-    Key? key,
-    required LayoutRect viewport,
-    required LayoutRect photo,
-    required Widget child,
-  }) : this(
-         key: key,
-         alignment: photoAlignmentWithin(viewport, photo),
-         child: child,
-       );
+  /// The key of the photo frame: `ValueKey('layout.photo')`.
+  static const ValueKey<String> photoKey = ValueKey<String>('layout.photo');
 
-  final Alignment alignment;
+  /// `layout['viewport'].rect`.
+  final LayoutRect viewport;
+
+  /// `layout['photo'].rect`.
+  final LayoutRect photo;
+
+  final Widget child;
 
   static Alignment alignmentOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<PhotoPlacement>()?.alignment ??
+      context.dependOnInheritedWidgetOfExactType<_PhotoAlignment>()?.alignment ??
       Alignment.center;
 
   @override
-  bool updateShouldNotify(PhotoPlacement oldWidget) =>
+  Widget build(BuildContext context) {
+    return _PhotoAlignment(
+      alignment: photoAlignmentWithin(viewport, photo),
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          child,
+          Positioned(
+            key: photoKey,
+            left: photo.x - viewport.x,
+            top: photo.y - viewport.y,
+            width: photo.width,
+            height: photo.height,
+            child: const SizedBox.expand(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhotoAlignment extends InheritedWidget {
+  const _PhotoAlignment({required this.alignment, required super.child});
+
+  final Alignment alignment;
+
+  @override
+  bool updateShouldNotify(_PhotoAlignment oldWidget) =>
       alignment != oldWidget.alignment;
 }
 
