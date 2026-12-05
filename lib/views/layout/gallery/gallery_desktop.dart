@@ -127,7 +127,11 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
       viewportRect: _rectOf(layout['viewport']),
       // Reflow the layout every frame, but hold the DECODE target steady
       // until the drag stalls (see the class doc's trade-off note).
-      viewport: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
+      viewport: PhotoPlacement.fromLayout(
+        viewport: layout['viewport'].rect,
+        photo: layout['photo'].rect,
+        child: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
+      ),
       columnSlotKey: kGalleryColumnSlotKey,
       onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
       outerHandleHitWidth: GalleryGeometryTokens.handleOverhang,
@@ -166,11 +170,8 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                 maxHeight: double.infinity,
                 child: surface.statusOverlay,
               ),
-              'widthBadge': (context, region) => _buildWidthBadge(
-                context,
-                layout,
-                colors,
-              ),
+              'widthBadge': (context, region) =>
+                  _buildWidthBadge(context, layout, colors),
             },
           ),
         ),
