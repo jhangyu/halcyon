@@ -176,7 +176,7 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
                 shadows: _overShadows,
               ),
               lineGap: layout.spacing.space1,
-              chromeScale: layout.sizeClass.chromeScale,
+              captionRegion: region,
               titleFontSize: layout.type.title,
               detailFontSize: layout.type.detail,
               metaFontSize: layout.type.meta,
