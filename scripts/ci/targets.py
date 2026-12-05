@@ -299,9 +299,9 @@ TARGETS: dict = {
         "artifact_kind": "dir",
         # Flutter's Windows desktop output dir is build/windows/<arch>/runner/
         # <mode>; the arch segment is "arm64" for an arm64 build (the x64 leg's
-        # path above has "x64"). UNVERIFIED on Flutter 3.50.1 until the first CI
-        # run (contract ruling 1a: if Flutter windows-arm64 is unsupported the
-        # leg STOPS and reports).
+        # path above has "x64"). Verified in CI run 47477718960 (Flutter git
+        # install 585c4cfb): the build produced this directory and the
+        # capability checks read dng_decoder_native.dll from it.
         "artifact_path": "build/windows/arm64/runner/Release",
         # windows/CMakeLists.txt:7 — same BINARY_NAME as the x64 leg.
         "app_executable": "halcyon.exe",
