@@ -1,4 +1,4 @@
-import 'package:ceyx/ceyx.dart' show kSupportedDecodeExtensions;
+import 'package:ceyx/supported_formats.dart' show kSupportedDecodeExtensions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/models/supported_photo_formats.dart';
 

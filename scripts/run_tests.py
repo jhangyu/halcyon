@@ -32,6 +32,9 @@ only suite-level test gate. It enforces the test policy mechanically:
     shared group setup, counted once, and exempt from the per-test limit.
   * a sleep-like word or real-time wait anywhere under test/ exits non-zero
     (SLEEP_PATTERNS); the check runs before any group.
+  * a tracked scripts/**/*.dart tool (outside scripts/tmp/) whose import
+    closure reaches dart:ui, package:flutter* or package:sky_engine exits
+    non-zero with the chain; the check runs before any group.
   * the TOTAL line prints the skip count.
 
 USAGE
@@ -68,6 +71,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
+from urllib.request import url2pathname
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, os.fspath(REPO_ROOT / "scripts"))
@@ -298,6 +303,93 @@ def sleep_word_violations(test_dir):
     return sorted(set(hits))
 
 
+# Plain-Dart tools (`dart run scripts/...`) have no Flutter engine: reaching
+# dart:ui or a Flutter package from one fails at run time on that platform.
+FLUTTER_ONLY_PACKAGES = ("flutter", "sky_engine")
+DIRECTIVE_PATTERN = re.compile(
+    r"""^[ \t]*(?:import|export|part)[ \t]+['"]([^'"]+)['"]"""
+    r"""((?:\s*if\s*\([^)]*\)\s*['"][^'"]+['"])*)""", re.MULTILINE)
+CONDITIONAL_URI_PATTERN = re.compile(r"""\)\s*['"]([^'"]+)['"]""")
+LINE_COMMENT_PATTERN = re.compile(r"^[ \t]*//.*$", re.MULTILINE)
+
+
+def _package_roots():
+    config_path = REPO_ROOT / ".dart_tool" / "package_config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    roots = {}
+    for package in config["packages"]:
+        # rootUri is a URI reference (relative or absolute file:), not a path.
+        root_uri = urljoin(config_path.parent.as_uri() + "/", package["rootUri"])
+        root = Path(url2pathname(urlparse(root_uri).path))
+        roots[package["name"]] = (root / package.get("packageUri", "lib/")).resolve()
+    return roots
+
+
+def _is_flutter_only(uri):
+    if uri == "dart:ui":
+        return True
+    if uri.startswith("package:"):
+        name = uri[len("package:"):].split("/", 1)[0]
+        return name.startswith(FLUTTER_ONLY_PACKAGES)
+    return False
+
+
+def flutter_reach_violations(tool_paths, package_roots):
+    """[chain] for each tool whose import closure reaches dart:ui or Flutter.
+
+    A chain is [tool, file, ..., offending URI]; every branch of a
+    conditional directive counts as reachable.
+    """
+    chains = []
+    for tool in tool_paths:
+        parents = {tool: None}
+        queue = [tool]
+        while queue:
+            current = queue.pop(0)
+            text = LINE_COMMENT_PATTERN.sub("", current.read_text(encoding="utf-8", errors="replace"))
+            for match in DIRECTIVE_PATTERN.finditer(text):
+                uris = [match.group(1)] + CONDITIONAL_URI_PATTERN.findall(match.group(2))
+                for uri in uris:
+                    if _is_flutter_only(uri):
+                        chain, node = [uri], current
+                        while node is not None:
+                            chain.append(node)
+                            node = parents[node]
+                        chains.append(list(reversed(chain)))
+                        continue
+                    if uri.startswith("dart:"):
+                        continue
+                    if uri.startswith("package:"):
+                        name, _, rest = uri[len("package:"):].partition("/")
+                        if name not in package_roots:
+                            raise RuntimeError(f"{current}: {uri} names a package missing from package_config.json")
+                        target = package_roots[name] / rest
+                    else:
+                        target = (current.parent / uri).resolve()
+                    if not target.is_file():
+                        raise RuntimeError(f"{current}: directive {uri!r} resolves to missing file {target}")
+                    if target not in parents:
+                        parents[target] = current
+                        queue.append(target)
+    return chains
+
+
+def tool_entry_points():
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--", "scripts/*.dart"],
+        cwd=REPO_ROOT, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if listing.returncode != 0:
+        raise RuntimeError(f"git ls-files scripts failed rc={listing.returncode}: {listing.stderr.strip()}")
+    relatives = sorted(set(listing.stdout.split("\0")) - {""})
+    return [(REPO_ROOT / r).resolve() for r in relatives if not r.startswith("scripts/tmp/")]
+
+
+def describe_chain(chain):
+    return " -> ".join(
+        step.relative_to(REPO_ROOT).as_posix() if isinstance(step, Path) and REPO_ROOT in step.parents
+        else str(step) for step in chain)
+
+
 def test_durations(json_path):
     """[(seconds, name)] of every non-hidden test in a flutter JSON report."""
     started, durations = {}, []
@@ -518,6 +610,14 @@ def main(argv=None):
     if violations:
         print(f"ERROR: {len(violations)} sleep-like word(s) under test/ — "
               "tests wait on state, not on time", file=sys.stderr)
+        return 1
+
+    chains = flutter_reach_violations(tool_entry_points(), _package_roots())
+    for chain in chains:
+        print(f"FLUTTER-REACH {describe_chain(chain)}")
+    if chains:
+        print(f"ERROR: {len(chains)} scripts/ tool(s) reach dart:ui or Flutter — "
+              "plain `dart run` tools must stay Flutter-free", file=sys.stderr)
         return 1
 
     selected = select_groups(expansion, args.group)

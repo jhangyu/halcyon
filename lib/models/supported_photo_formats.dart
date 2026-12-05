@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:ceyx/ceyx.dart' show kSupportedDecodeExtensions;
+import 'package:ceyx/supported_formats.dart' show kSupportedDecodeExtensions;
 import 'package:path/path.dart' as p;
 
 class SupportedPhotoFormats {

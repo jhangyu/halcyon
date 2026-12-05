@@ -325,3 +325,24 @@ release contains it yet.
   `python3 native/tests/run_tests.py --group memory` RC=0 (`docs/logs/2026-12-04/f12-evidence.md` Round 3, ceyx).
 - **對應測試名**: Ceyx `IdleFunnel F9_allocator_trim_returns_free_pages`, `IdleFunnel F12_first_decode_memory_returned_after_idle`.
 - **裁決出處**: user ruling 2026-12-04 G4.
+
+## INV-23 The Windows file-association generator stays and runs on plain Dart
+
+- **行為**: `scripts/gen_windows_associations.dart` and its Windows build step are kept. The tool runs with plain
+  `dart run` (no Flutter engine). It reads the supported extensions from `package:ceyx/supported_formats.dart`
+  (via `lib/models/supported_photo_formats.dart`), never from `package:ceyx/ceyx.dart`, which is Flutter-only.
+- **適用平台**: all (the generated `.reg` is consumed on Windows; the tool runs on every build host).
+- **驗證方式**: `dart run scripts/gen_windows_associations.dart` RC=0 on macOS; the build step "Build windows (release)" in CI.
+- **對應測試名**: the INV-24 guard (no dedicated unit test).
+- **裁決出處**: user ruling 2026-12-05 R2.
+
+## INV-24 No `scripts/**/*.dart` tool reaches dart:ui or Flutter
+
+- **行為**: The import closure of every tracked `scripts/**/*.dart` tool (outside `scripts/tmp/`, all conditional
+  branches followed) contains no `dart:ui`, `package:flutter*` or `package:sky_engine`. `python3 scripts/run_tests.py`
+  fails before any group, printing the import chain, when a tool reaches one.
+- **適用平台**: all (the check runs on every platform).
+- **驗證方式**: `python3 scripts/run_tests.py` pre-group check `flutter_reach_violations`; red on a tree where the
+  closure reaches Flutter, green otherwise.
+- **對應測試名**: `flutter_reach_violations` pre-group check in `scripts/run_tests.py`.
+- **裁決出處**: user ruling 2026-12-05 R4 (Halcyon part).
