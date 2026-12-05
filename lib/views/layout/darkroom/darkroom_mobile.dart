@@ -13,7 +13,8 @@ import '../common/resizable_column.dart';
 import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'darkroom_column.dart' show DarkroomRailButton;
-import 'darkroom_desktop.dart' show DarkroomKeyHint, DarkroomProgressCounter;
+import 'darkroom_desktop.dart'
+    show DarkroomKeyHint, DarkroomMarksCounter, DarkroomProgressCounter;
 import 'darkroom_geometry.dart';
 import 'darkroom_mobile_empty_state.dart';
 import 'darkroom_options_button.dart';
@@ -79,13 +80,14 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
         'columnFooter.options': (context, region) =>
             DarkroomOptionsButton(size: region.rect.width),
         'caption': (context, region) => _buildCaption(layout, palette),
-        'cornerText': (context, region) => _buildCornerText(layout, palette),
-        // Present once the theme table enables the progress line.
-        if (layout.has('cornerProgress'))
-          'cornerProgress': (context, region) => DarkroomProgressCounter(
-            region: region,
-            identity: widget.surface.identity,
-          ),
+        'cornerText': (context, region) => DarkroomMarksCounter(
+          region: region,
+          identity: widget.surface.identity,
+        ),
+        'cornerProgress': (context, region) => DarkroomProgressCounter(
+          region: region,
+          identity: widget.surface.identity,
+        ),
         'verdict': _structural,
         'verdict.star': (context, region) =>
             _buildStarButton(region, palette, colors),
@@ -96,8 +98,7 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
             region: region,
             chromeScale: layout.sizeClass.chromeScale,
           ),
-        'statusToast': (context, region) =>
-            Align(child: widget.surface.statusOverlay),
+        'statusToast': (context, region) => widget.surface.statusOverlay,
         'widthBadge': (context, region) =>
             _buildWidthBadge(layout, palette, colors),
       },
@@ -258,29 +259,6 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
           titleStyle: TextStyle(color: palette.photoInk),
           detailStyle: TextStyle(color: palette.photoInkDim),
           detailGap: layout.spacing.space1,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCornerText(AdaptiveLayout layout, DarkroomPalette palette) {
-    final identity = widget.surface.identity;
-    if (identity == null) return const SizedBox.expand();
-    return Align(
-      alignment: Alignment.bottomRight,
-      child: Text(
-        '★ ${identity.starredCount} · ✕ ${identity.trashedCount}',
-        maxLines: 1,
-        style: TextStyle(
-          fontSize: layout.type.meta,
-          color: palette.photoInkDim,
-          shadows: const <Shadow>[
-            Shadow(
-              color: Color(0xCC000000),
-              blurRadius: 4,
-              offset: Offset(0, 1),
-            ),
-          ],
         ),
       ),
     );
