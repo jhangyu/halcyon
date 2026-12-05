@@ -67,6 +67,8 @@ const Map<String, String> _sampleText = {
   'counter': '24 / 318',
   'markedCounter': '★ 12 · ✕ 3',
   'progressCounter': '37 / 412',
+  // Paper over-photo counter format (paper_desktop.dart `_overCount`).
+  'starredCounter': '24 / 318 · 12 starred',
   'verdictKeyHint': 'S · X',
   'folderCap': 'FOLDER',
 };
@@ -408,7 +410,7 @@ class ThemeGeometryParameters {
   final List<String>? verdict;
 
   /// The key hint (`S · X`) after the verdict buttons, region
-  /// `verdict.keyHint`, on pointer input only.
+  /// `verdict.keyHint`, on every input kind.
   final HeaderText? verdictKeyHint;
 }
 
@@ -772,7 +774,7 @@ _ButtonRow _buttonRow(
   final effectiveGap = gap ?? context.buttonGap;
   final rowWidth =
       actions.length * buttonSize + (actions.length - 1) * effectiveGap;
-  final asRow = rowAllowed && rowWidth + trailingWidth <= availableWidth;
+  final asRow = rowAllowed && rowWidth <= availableWidth;
   final buttonsWidth = asRow ? rowWidth : buttonSize;
   final width = buttonsWidth + trailingWidth;
   final height = asRow
@@ -1187,11 +1189,12 @@ void _addViewportChrome(
   }
 
   var topRightWidth = 0.0;
+  var topRightHeight = 0.0;
   final verdict = theme.verdict;
   if (verdict != null) {
-    // The key hint names keyboard keys, so touch input shows none (fdd001b drew
-    // it on the desktop surface only). Its cell holds the separator and padding.
-    final keyHint = context.touch ? null : theme.verdictKeyHint;
+    // Shown on every input kind (lead ruling). Its cell holds the separator and
+    // padding.
+    final keyHint = theme.verdictKeyHint;
     final keyHintFont = keyHint == null ? 0.0 : type.of(keyHint.typeRole);
     final keyHintWidth = keyHint == null
         ? 0.0
@@ -1230,20 +1233,32 @@ void _addViewportChrome(
       );
     }
     topRightWidth = row.width;
+    topRightHeight = row.height;
   }
   final badgeWidth = _widthBadgeBaseWidth * chromeScale;
+  final badgeHeight = _widthBadgeBaseHeight * chromeScale;
+  final fullToastWidth = _toastBaseWidth * chromeScale;
   final sideReserve = 2 * inset + math.max(badgeWidth, topRightWidth);
-  final toastWidth = math.min(
-    _toastBaseWidth * chromeScale,
-    viewport.width - 2 * sideReserve,
-  );
+  // The toast sits in the top row between the badge and the verdict row when
+  // its full width fits there; otherwise it moves under that row (space1 below
+  // the taller of the two), where only the viewport insets bound it.
+  final toastInTopRow = viewport.width - 2 * sideReserve >= fullToastWidth;
+  final toastWidth = toastInTopRow
+      ? fullToastWidth
+      : math.min(fullToastWidth, viewport.width - 2 * inset);
+  final toastY = toastInTopRow
+      ? viewport.y + inset
+      : viewport.y +
+            inset +
+            math.max(badgeHeight, topRightHeight) +
+            spacing.space1;
   regions
     ..add(
       _region(
         'statusToast',
         RegionRole.overlay,
         viewport.x + (viewport.width - toastWidth) / 2,
-        viewport.y + inset,
+        toastY,
         toastWidth,
         _toastBaseHeight * chromeScale,
         parent: 'viewport',
@@ -1259,7 +1274,7 @@ void _addViewportChrome(
         viewport.x + inset,
         viewport.y + inset,
         badgeWidth,
-        _widthBadgeBaseHeight * chromeScale,
+        badgeHeight,
         parent: 'viewport',
         floating: true,
         transient: true,
