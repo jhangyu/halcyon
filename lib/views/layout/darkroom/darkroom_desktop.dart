@@ -104,9 +104,11 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             'columnFooter.options': (context, region) =>
                 DarkroomOptionsButton(size: layout.buttonSize),
             'caption': (context, region) => _caption(layout, palette),
-            'cornerText': (context, region) => _marksCounter(region, palette),
-            if (layout.has('cornerProgress'))
-              'cornerProgress': (context, region) =>
+            'cornerText': (context, region) => DarkroomMarksCounter(
+                  region: region,
+                  identity: widget.surface.identity,
+                ),
+            'cornerProgress': (context, region) =>
                   DarkroomProgressCounter(
                     region: region,
                     identity: widget.surface.identity,
@@ -114,8 +116,7 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             'verdict': (context, region) => _verdictFrame(context),
             'verdict.star': (context, region) => _starButton(layout, palette),
             'verdict.trash': (context, region) => _trashButton(layout),
-            if (layout.has('verdict.keyHint'))
-              'verdict.keyHint': (context, region) =>
+            'verdict.keyHint': (context, region) =>
                   DarkroomKeyHint(
                     region: region,
                     chromeScale: layout.sizeClass.chromeScale,
@@ -207,31 +208,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             color: palette.photoInkDim,
           ),
           detailGap: layout.spacing.space1,
-        ),
-      ),
-    );
-  }
-
-  /// Mockup `.counter .s`: `★ 61 · ✕ 18`, right-aligned over the photo, with
-  /// the mockup's `text-shadow` so type stays legible on a bright photo.
-  Widget _marksCounter(LayoutRegion region, DarkroomPalette palette) {
-    final identity = widget.surface.identity;
-    if (identity == null) return const SizedBox.shrink();
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Text(
-        '★ ${identity.starredCount} · ✕ ${identity.trashedCount}',
-        key: kDarkroomCounterKey,
-        style: TextStyle(
-          fontSize: region.fontSize,
-          color: palette.photoInkDim,
-          shadows: const <Shadow>[
-            Shadow(
-              color: Color(0xCC000000),
-              blurRadius: 4,
-              offset: Offset(0, 1),
-            ),
-          ],
         ),
       ),
     );
@@ -357,6 +333,44 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
 
 /// The verdict row's key hint text.
 const String kDarkroomVerdictKeyHint = 'S · X';
+
+/// Mockup `.counter .s`: `61 starred · 18 marked`, right-aligned over the
+/// photo in region `cornerText`, with the mockup's `text-shadow`. Shared by
+/// the column and the bar.
+class DarkroomMarksCounter extends StatelessWidget {
+  const DarkroomMarksCounter({
+    super.key,
+    required this.region,
+    required this.identity,
+  });
+
+  final LayoutRegion region;
+  final PhotoIdentity? identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = this.identity;
+    if (identity == null) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Text(
+        '${identity.starredCount} starred · ${identity.trashedCount} marked',
+        key: kDarkroomCounterKey,
+        style: TextStyle(
+          fontSize: region.fontSize,
+          color: DarkroomPalette.of(context).photoInkDim,
+          shadows: const <Shadow>[
+            Shadow(
+              color: Color(0xCC000000),
+              blurRadius: 4,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Mockup `.counter`: `<b>37</b> / 412`, right-aligned in region
 /// `cornerProgress`, above the tallies. Shared by the column and the bar.
