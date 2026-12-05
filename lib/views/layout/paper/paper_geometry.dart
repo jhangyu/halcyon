@@ -28,7 +28,7 @@ const ThemeGeometryParameters paperGeometryParameters = ThemeGeometryParameters(
       CaptionLine('exposure', TypeRole.detail),
     ],
   ),
-  corner: CornerSpec(text: 'counter', typeRole: TypeRole.detail),
+  corner: CornerSpec(text: 'starredCounter', typeRole: TypeRole.detail),
   verdict: null,
 );
 
