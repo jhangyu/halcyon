@@ -9,6 +9,7 @@ import '../common/gutter_scaffold.dart';
 import '../common/layout_geometry.dart';
 import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
+import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
 import 'paper_geometry.dart';
@@ -78,7 +79,11 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
       columnWidth: layout.columnWidth,
       columnRect: _rectOf(layout['column']),
       viewportRect: _rectOf(layout['viewport']),
-      viewport: surface.viewport,
+      viewport: PhotoPlacement.fromLayout(
+        viewport: layout['viewport'].rect,
+        photo: layout['photo'].rect,
+        child: surface.viewport,
+      ),
       columnSlotKey: AdaptiveRegionStack.keyFor('column'),
       onWidthDelta: resize,
       column: ColoredBox(
