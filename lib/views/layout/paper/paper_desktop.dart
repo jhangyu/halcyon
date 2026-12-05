@@ -128,8 +128,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             ),
             'caption': (context, region) => _caption(layout),
             'cornerText': (context, region) => _overCount(region),
-            'statusToast': (context, region) =>
-                Center(child: surface.statusOverlay),
+            'statusToast': (context, region) => surface.statusOverlay,
             'widthBadge': (context, region) =>
                 _widthBadge(context, region, layout),
           },
