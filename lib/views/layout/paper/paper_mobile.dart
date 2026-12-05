@@ -19,7 +19,8 @@ import 'paper_desktop.dart'
         PaperOverCount,
         PaperStarButton,
         PaperStripChip,
-        PaperTrashButton;
+        PaperTrashButton,
+        PaperWidthBadge;
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
 
@@ -132,19 +133,10 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
             'cornerText': (context, region) =>
                 PaperOverCount(region: region, identity: identity),
             'statusToast': (context, region) => surface.statusOverlay,
-            'widthBadge': (context, region) => IgnorePointer(
-              child: !dragActive
-                  ? const SizedBox.shrink()
-                  : Center(
-                      child: Text(
-                        '${layout.columnWidth.round()} px',
-                        style: TextStyle(
-                          fontSize: layout.type.detail,
-                          color: colors.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+            'widthBadge': (context, region) => PaperWidthBadge(
+              region: region,
+              layout: layout,
+              dragActive: dragActive,
             ),
           },
         ),
