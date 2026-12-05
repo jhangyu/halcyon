@@ -9,6 +9,8 @@ import '../../batch_delete_feedback.dart';
 import '../../rename_dialog/rename_dialog.dart';
 import '../../settings_dialog.dart';
 import '../gallery/gallery_palette.dart';
+import '../layout_theme.dart' show LayoutGeometryScope;
+import 'adaptive_geometry.dart' show sizeClassFor;
 
 /// Menu-item value for "Open Folder".
 const String kOpenFolderMenuValue = 'openFolder';
@@ -38,18 +40,13 @@ class AppActionsMenu extends StatelessWidget {
   const AppActionsMenu({
     super.key,
     required this.iconColor,
-    this.iconSize = 17,
     this.offset = Offset.zero,
   });
 
   final Color iconColor;
-  final double iconSize;
 
   /// Shift applied to the panel relative to the `⋮` glyph while it floats
-  /// [PopupMenuPosition.over]. [Offset.zero] preserves the behavior of the
-  /// old sidebar menu; the gallery column (T6) passes `Offset(
-  /// 98 - columnWidth, 0)` so the panel's left edge lands 98px from the
-  /// window edge.
+  /// [PopupMenuPosition.over].
   final Offset offset;
 
   void _onSelected(BuildContext context, String value) async {
@@ -90,10 +87,10 @@ class AppActionsMenu extends StatelessWidget {
   /// The `.mrule` separator: 1px hairline, 5px above/below, inset 8px from
   /// each side (`margin:5px 8px`) — it must not run full-bleed to the panel
   /// edges, which is what a bare [PopupMenuDivider] does.
-  static const PopupMenuDivider _divider = PopupMenuDivider(
-    height: 11,
-    indent: 8,
-    endIndent: 8,
+  static PopupMenuDivider _divider(double scale) => PopupMenuDivider(
+    height: kMenuDividerHeight * scale,
+    indent: kMenuDividerInset * scale,
+    endIndent: kMenuDividerInset * scale,
   );
 
   /// One `.mi` row (mockup `c1-desktop-dark.html:335-356`): fixed 32px height,
@@ -102,6 +99,7 @@ class AppActionsMenu extends StatelessWidget {
   /// (rest / hover / pressed / disabled, plus the danger hue) live in
   /// [_MenuRow]; the values and the routing stay here, untouched.
   PopupMenuItem<String> _row({
+    required double scale,
     required String value,
     required IconData icon,
     required String label,
@@ -112,9 +110,10 @@ class AppActionsMenu extends StatelessWidget {
     return PopupMenuItem<String>(
       value: value,
       enabled: enabled,
-      height: kMenuRowHeight,
+      height: kMenuRowHeight * scale,
       padding: EdgeInsets.zero,
       child: _MenuRow(
+        scale: scale,
         icon: icon,
         label: label,
         enabled: enabled,
@@ -126,6 +125,29 @@ class AppActionsMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final geometry = LayoutGeometryScope.of(context);
+    final scale = sizeClassFor(
+      geometry.logicalWidth,
+      geometry.logicalHeight,
+      geometry.inputKind,
+    ).chromeScale;
+    // The glyph is half its button region, like the sibling buttons. The
+    // caller places the menu in that region and must pass bounded constraints.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final region = constraints.biggest.shortestSide;
+        if (!region.isFinite) {
+          throw FlutterError(
+            'AppActionsMenu: expected bounded constraints (the button '
+            'region), got $constraints.',
+          );
+        }
+        return _buildMenu(context, scale, region * kMenuGlyphFractionOfButton);
+      },
+    );
+  }
+
+  Widget _buildMenu(BuildContext context, double scale, double glyphSize) {
     // [PopupMenuItem] wraps every row in its own [InkWell], whose default
     // splash/highlight paints on TOP of [_MenuRow]'s own hover/press well
     // (`--sunk` / `--accent-wash`), producing a visible double overlay. Row
@@ -138,7 +160,7 @@ class AppActionsMenu extends StatelessWidget {
         highlightColor: Colors.transparent,
       ),
       child: PopupMenuButton<String>(
-        icon: Icon(Icons.more_horiz, size: 20, color: iconColor),
+        icon: Icon(Icons.more_horiz, size: glyphSize, color: iconColor),
         tooltip: 'Actions',
         padding: EdgeInsets.zero,
         // Float over the photo, anchored at the `⋮` glyph (mockup frame 2:
@@ -146,11 +168,13 @@ class AppActionsMenu extends StatelessWidget {
         // shifted by the caller-supplied [offset] (default zero).
         position: PopupMenuPosition.over,
         offset: offset,
-        constraints: const BoxConstraints.tightFor(width: 246),
+        constraints: BoxConstraints.tightFor(width: kMenuPanelWidth * scale),
         elevation: 24,
         color: Theme.of(context).colorScheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        menuPadding: const EdgeInsets.all(6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kMenuPanelRadius * scale),
+        ),
+        menuPadding: EdgeInsets.all(kMenuPanelPadding * scale),
         onSelected: (value) => _onSelected(context, value),
         itemBuilder: (context) {
           final state = context.read<AppState>();
@@ -163,47 +187,54 @@ class AppActionsMenu extends StatelessWidget {
 
           return [
             _row(
+              scale: scale,
               value: kOpenFolderMenuValue,
               icon: Icons.folder_open,
               label: 'Open Folder',
               shortcut: openFolderShortcutLabel(),
             ),
-            _divider,
+            _divider(scale),
             _row(
+              scale: scale,
               value: kCopyMenuValue,
               icon: Icons.copy_outlined,
               label: 'Copy Starred…',
               enabled: hasStarred,
             ),
             _row(
+              scale: scale,
               value: kMoveMenuValue,
               icon: Icons.arrow_forward,
               label: 'Move Starred…',
               enabled: hasStarred,
             ),
             _row(
+              scale: scale,
               value: kThumbnailStarredMenuValue,
               icon: Icons.image_outlined,
               label: 'Thumbnail Starred…',
               enabled: hasStarred,
             ),
-            _divider,
+            _divider(scale),
             _row(
+              scale: scale,
               value: kRenameMenuValue,
               icon: Icons.edit_outlined,
               label: 'Rename by EXIF…',
               enabled: state.items.isNotEmpty,
             ),
-            _divider,
+            _divider(scale),
             _row(
+              scale: scale,
               value: kDeleteMenuValue,
               icon: Icons.delete_outline,
               label: state.recycleMode ? 'Recycle Trashed' : 'Delete Trashed',
               enabled: hasTrashed,
               danger: true,
             ),
-            _divider,
+            _divider(scale),
             _row(
+              scale: scale,
               value: kSettingsMenuValue,
               icon: Icons.settings_outlined,
               label: 'Options…',
@@ -226,6 +257,21 @@ String openFolderShortcutLabel() =>
 /// separators land on a rhythm instead of wherever the label's own line box
 /// left them, so this is a constant, not a minimum.
 const double kMenuRowHeight = 32;
+
+/// Scale-1 lengths of the panel; each is multiplied by the chrome scale.
+const double kMenuPanelWidth = 246;
+const double kMenuPanelRadius = 6;
+const double kMenuPanelPadding = 6;
+const double kMenuDividerHeight = 11;
+const double kMenuDividerInset = 8;
+const double kMenuRowRadius = 4;
+const double kMenuRowPadding = 10;
+const double kMenuRowGap = 11;
+const double kMenuLabelFontSize = 12.5;
+const double kMenuShortcutFontSize = 10.5;
+
+/// The glyph is this fraction of its button region (sibling buttons use 0.5).
+const double kMenuGlyphFractionOfButton = 0.5;
 
 /// Leading glyph size (`.menu .mi svg{width:14px}`).
 const double kMenuIconSize = 14;
@@ -250,9 +296,11 @@ class _MenuRow extends StatefulWidget {
     required this.label,
     required this.enabled,
     required this.danger,
+    required this.scale,
     this.shortcut,
   });
 
+  final double scale;
   final IconData icon;
   final String label;
   final bool enabled;
@@ -313,27 +361,29 @@ class _MenuRowState extends State<_MenuRow> {
         onPointerUp: (_) => setState(() => _pressed = false),
         onPointerCancel: (_) => setState(() => _pressed = false),
         child: Container(
-          height: kMenuRowHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: kMenuRowHeight * widget.scale,
+          padding: EdgeInsets.symmetric(
+            horizontal: kMenuRowPadding * widget.scale,
+          ),
           decoration: BoxDecoration(
             color: background,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(kMenuRowRadius * widget.scale),
           ),
           child: Row(
             children: [
               Icon(
                 widget.icon,
-                size: kMenuIconSize,
+                size: kMenuIconSize * widget.scale,
                 color: labelColor.withValues(alpha: iconOpacity),
               ),
-              const SizedBox(width: 11), // `.mi{gap:11px}`
+              SizedBox(width: kMenuRowGap * widget.scale), // `.mi{gap:11px}`
               Expanded(
                 child: Text(
                   widget.label,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
-                    letterSpacing: 0.01 * 12.5,
+                    fontSize: kMenuLabelFontSize * widget.scale,
+                    letterSpacing: 0.01 * kMenuLabelFontSize * widget.scale,
                     color: labelColor,
                   ),
                 ),
@@ -342,8 +392,8 @@ class _MenuRowState extends State<_MenuRow> {
                 Text(
                   widget.shortcut!,
                   style: TextStyle(
-                    fontSize: 10.5,
-                    letterSpacing: 0.06 * 10.5,
+                    fontSize: kMenuShortcutFontSize * widget.scale,
+                    letterSpacing: 0.06 * kMenuShortcutFontSize * widget.scale,
                     color: palette.textFaint,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
