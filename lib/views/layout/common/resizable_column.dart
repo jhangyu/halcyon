@@ -5,7 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../layout_theme.dart' show LayoutGeometryScope;
-import 'adaptive_geometry.dart' show columnWidthMinimum, touchTarget;
+import 'adaptive_geometry.dart'
+    show AdaptiveLayout, columnWidthMinimum, touchTarget;
 import 'layout_geometry.dart';
 
 /// THE drag-stall delay, identical across the three desktop themes.
@@ -55,9 +56,8 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
   /// in the accumulator.
   /// Clamped on read as well, so a switch to touch input lifts a column
   /// resting below the touch floor without a drag.
-  double get columnWidth => _rawColumnWidth
-      .clamp(_effectiveMinWidth, columnMaxWidth)
-      .roundToDouble();
+  double get columnWidth =>
+      _rawColumnWidth.clamp(_effectiveMinWidth, columnMaxWidth).roundToDouble();
 
   /// True from the first width delta until [kColumnDragStallDelay] after the
   /// last one: drives the width badge and `DecodeSizeFreeze`.
@@ -67,13 +67,34 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
 
   /// Feed one pointer delta (logical px, may be fractional).
   void onWidthDelta(double dx) {
+    _rawColumnWidth = (_rawColumnWidth + dx)
+        .clamp(_effectiveMinWidth, columnMaxWidth)
+        .toDouble();
+    _markDragActive();
+  }
+
+  /// The dragged strip size to hand to `computeLayout(columnWidth: ...)`: the
+  /// column width in column mode, the strip-row height in bar mode. Null until
+  /// the first drag, so the layout keeps its own rest size (90·s, rule (a))
+  /// while the window changes.
+  double? get draggedStripSize => _draggedStripSize;
+  double? _draggedStripSize;
+
+  /// Feed one drag delta (logical px, may be fractional; positive = larger
+  /// strip) against the [layout] built from [draggedStripSize]. The first
+  /// delta starts from the size the layout drew; the range is the layout's
+  /// own `dragMinimum` / `dragMaximum`, so the touch floor lives only in the
+  /// geometry module.
+  void onStripSizeDelta(double delta, AdaptiveLayout layout) {
+    _draggedStripSize = ((_draggedStripSize ?? layout.columnWidth) + delta)
+        .clamp(layout.dragMinimum, layout.dragMaximum)
+        .toDouble();
+    _markDragActive();
+  }
+
+  void _markDragActive() {
     _dragStallTimer?.cancel();
-    setState(() {
-      _rawColumnWidth = (_rawColumnWidth + dx)
-          .clamp(_effectiveMinWidth, columnMaxWidth)
-          .toDouble();
-      _dragActive = true;
-    });
+    setState(() => _dragActive = true);
     _dragStallTimer = Timer(kColumnDragStallDelay, () {
       if (mounted) setState(() => _dragActive = false);
     });

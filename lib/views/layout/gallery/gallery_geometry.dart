@@ -1,3 +1,44 @@
+import '../common/adaptive_geometry.dart';
+
+/// The gallery row of the adaptive-layout parameter table (`THEMES.gallery`
+/// in `adaptive-geometry.js` ae4feae3). Lengths are the scale-1.0 values;
+/// `computeLayout` scales them.
+const ThemeGeometryParameters galleryGeometryParameters =
+    ThemeGeometryParameters(
+      chromeInsetStep: 4,
+      pointerButton: 34,
+      buttonGapStep: 0,
+      titleFont: 13,
+      detailFont: 10.5,
+      metaFont: 9.5,
+      stripPadding: 8,
+      stripGap: 6,
+      twoColumnWidth: double.infinity,
+      floorChipWidth: 31,
+      columnHeader: ColumnHeader(
+        texts: [
+          HeaderText('folderCap', RegionRole.gutterChrome, TypeRole.meta),
+        ],
+      ),
+      columnFooter: ColumnFooter(
+        order: [FooterPart.texts, FooterPart.buttons],
+        texts: [HeaderText('counter', RegionRole.counter, TypeRole.meta)],
+        buttons: ['star', 'trash', 'openFolder', 'menu'],
+        rowOnlyAboveRest: true,
+      ),
+      caption: CaptionSpec(
+        corner: CaptionCorner.bottomRight,
+        lines: [
+          CaptionLine('fileName', TypeRole.title),
+          CaptionLine('rule', null),
+          CaptionLine('camera', TypeRole.detail),
+          CaptionLine('exposure', TypeRole.detail),
+        ],
+      ),
+      corner: null,
+      verdict: null,
+    );
+
 /// Every geometry literal of the `gallery` theme, in one table.
 ///
 /// Values are the ones the surfaces used before they were hoisted here; the
