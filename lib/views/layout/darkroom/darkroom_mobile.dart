@@ -59,7 +59,8 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
         'photo': _structural,
         'bar': (context, region) => _buildBar(layout, colors),
         'stripRow': _structural,
-        'controlsRow': _structural,
+        // Absent when the controls sit inline in the strip row (wide portrait).
+        if (layout.has('controlsRow')) 'controlsRow': _structural,
         'filmstrip': (context, region) => _buildFilmstrip(layout, palette),
         'columnHeader': _structural,
         'columnHeader.openFolder': (context, region) => DarkroomRailButton(
