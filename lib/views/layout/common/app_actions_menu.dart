@@ -37,17 +37,9 @@ const String kSettingsMenuValue = 'settings';
 /// under the glyph. The fixed 246px width is part of the gallery contract
 /// (mockup frame 2: `.menu {width:246px}`).
 class AppActionsMenu extends StatelessWidget {
-  const AppActionsMenu({
-    super.key,
-    required this.iconColor,
-    this.offset = Offset.zero,
-  });
+  const AppActionsMenu({super.key, required this.iconColor});
 
   final Color iconColor;
-
-  /// Shift applied to the panel relative to the `⋮` glyph while it floats
-  /// [PopupMenuPosition.over].
-  final Offset offset;
 
   void _onSelected(BuildContext context, String value) async {
     final state = context.read<AppState>();
@@ -164,10 +156,8 @@ class AppActionsMenu extends StatelessWidget {
         tooltip: 'Actions',
         padding: EdgeInsets.zero,
         // Float over the photo, anchored at the `⋮` glyph (mockup frame 2:
-        // `.menu {position:absolute;left:98px;bottom:14px;width:246px}`),
-        // shifted by the caller-supplied [offset] (default zero).
+        // `.menu {position:absolute;left:98px;bottom:14px;width:246px}`).
         position: PopupMenuPosition.over,
-        offset: offset,
         constraints: BoxConstraints.tightFor(width: kMenuPanelWidth * scale),
         elevation: 24,
         color: Theme.of(context).colorScheme.surface,
