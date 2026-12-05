@@ -4,13 +4,12 @@ import '../../../models/photo_item.dart';
 import '../../../services/image_pipeline/thumbnail_derivation.dart';
 import '../common/adaptive_geometry.dart';
 import '../common/adaptive_region_stack.dart';
-import '../common/anchored_scroll.dart';
 import '../common/exif_caption.dart';
 import '../common/gutter_scaffold.dart';
 import '../common/layout_geometry.dart';
+import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/resizable_column.dart';
-import '../common/visible_range_reporter.dart';
 import '../main_surface.dart';
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
@@ -116,8 +115,12 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             'columnFooter.star': (context, region) => _starButton(layout),
             'columnFooter.trash': (context, region) => _trashButton(layout),
             'counter': (context, region) => _counterText(context, region),
-            'filmstrip': (context, region) =>
-                _PaperFilmstrip(surface: surface, layout: layout),
+            'filmstrip': (context, region) => PhotoStripRow(
+              strip: surface.strip,
+              geometry: PhotoStripRowGeometry.fromLayout(layout),
+              chipBuilder: (context, item, selected) =>
+                  PaperStripChip(item: item, strip: surface.strip),
+            ),
             'caption': (context, region) => _caption(layout),
             'cornerText': (context, region) => _overCount(region),
             'statusToast': (context, region) =>
@@ -300,125 +303,6 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             fontSize: layout.type.detail,
             color: colors.primary,
             fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The scrolling chip grid inside the layout's `filmstrip` region. Chips are
-/// the layout's size and gap; the first visible rows carry the layout's
-/// `layout.chip.<row>.<column>` keys.
-class _PaperFilmstrip extends StatefulWidget {
-  const _PaperFilmstrip({required this.surface, required this.layout});
-
-  final MainSurface surface;
-  final AdaptiveLayout layout;
-
-  @override
-  State<_PaperFilmstrip> createState() => _PaperFilmstripState();
-}
-
-class _PaperFilmstripState extends State<_PaperFilmstrip>
-    with VisibleRangeReporter<_PaperFilmstrip> {
-  /// Dragging changes chip size and column count, which re-maps every row under
-  /// a fixed offset; the selected row is re-anchored inside the layout pass
-  /// (TC-556).
-  final AnchoredScrollController _scrollController = AnchoredScrollController();
-
-  StripGeometry get _strip => widget.layout.strip;
-
-  /// One row's pixel pitch: the first chip's tap cell height (chip + row gap,
-  /// grown on touch so each cell is at least the touch target).
-  double get _rowPitch => widget.layout['chip.0.0'].tapCell!.height;
-
-  @override
-  ScrollController? get rangeScrollController => _scrollController;
-
-  @override
-  PhotoStripModel get rangeStrip => widget.surface.strip;
-
-  @override
-  int get rangeColumns => _strip.columns;
-
-  @override
-  double? get rangeRowExtent => _rowPitch;
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant _PaperFilmstrip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final strip = widget.surface.strip;
-    final index = strip.items.indexWhere((item) => item.id == strip.selectedId);
-    if (index == -1) return;
-    final oldColumns = oldWidget.layout.strip.columns;
-    final oldPitch = oldWidget.layout['chip.0.0'].tapCell!.height;
-    if (oldColumns == _strip.columns && oldPitch == _rowPitch) return;
-    _scrollController.anchorRowByPixelOffset(
-      oldRow: index ~/ oldColumns,
-      oldRowExtent: oldPitch,
-      newRow: () => index ~/ _strip.columns,
-      newRowExtent: () => _rowPitch,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    followSelection(); // keeps the keyboard-selected row inside the strip
-    final items = widget.surface.strip.items;
-    final strip = _strip;
-    final rowCount = (items.length + strip.columns - 1) ~/ strip.columns;
-    return RepaintBoundary(
-      child: ListView.builder(
-        key: const ValueKey<String>('paper-grid'),
-        controller: _scrollController,
-        padding: EdgeInsets.only(top: strip.padding),
-        itemExtent: _rowPitch,
-        itemCount: rowCount,
-        itemBuilder: (context, row) => Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var column = 0; column < strip.columns; column++) ...[
-              if (column > 0) SizedBox(width: strip.gap),
-              _chipCell(items, row, column),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _chipCell(List<PhotoItem> items, int row, int column) {
-    final strip = _strip;
-    final index = row * strip.columns + column;
-    if (index >= items.length) {
-      return SizedBox(width: strip.chipWidth);
-    }
-    noteBuiltIndex(index);
-    final model = widget.surface.strip;
-    return GestureDetector(
-      key: ValueKey<String>('paper-chip-tap-${items[index].id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => model.onSelect(items[index].id),
-      child: SizedBox(
-        width: strip.chipWidth,
-        height: _rowPitch,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            key: row < strip.rows
-                ? ValueKey<String>('layout.chip.$row.$column')
-                : null,
-            width: strip.chipWidth,
-            height: strip.chipHeight,
-            child: PaperStripChip(item: items[index], strip: model),
           ),
         ),
       ),
