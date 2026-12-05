@@ -13,7 +13,7 @@
 # released ceyx tag, currently v0.1.36 = 9220a856) so unrelated ceyx pushes can't redden Halcyon CI.
 # To bump: update the ref at BOTH ceyx checkouts in ci.yml and the ONE in
 # release.yml, then regenerate scripts/ceyx_release_pin.json (its `tag`) with
-# `python3 scripts/build_apps.py --ceyx-release latest` — four pin sites total.
+# `python3 scripts/build_apps.py --ceyx-release <tag>` (explicit release tag, per CI-CONVENTIONS.md section 6) — four pin sites total.
 # Verify by parsing the YAML and checking
 # every step with `repository: jhangyu/ceyx`, not by eyeballing line numbers.
 #

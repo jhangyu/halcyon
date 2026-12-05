@@ -1300,7 +1300,8 @@ The current pin is Ceyx v0.1.36 (commit `9220a856`). It lives in four places: th
 checkouts in `.github/workflows/ci.yml`, the one in `.github/workflows/release.yml`, and
 `scripts/ceyx_release_pin.json`. To move the pin to a newer Ceyx release, update the
 checkout `ref` in the workflows, then run
-`python3 scripts/build_apps.py --ceyx-release <tag>` (or `latest`): it rewrites the pin
+`python3 scripts/build_apps.py --ceyx-release <tag>` (an explicit tag, per
+CI-CONVENTIONS.md section 6): it rewrites the pin
 file's tag and digests, then stops without building, so the diff can be reviewed before
 committing.
 
