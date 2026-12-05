@@ -496,3 +496,15 @@ release contains it yet.
 - **對應測試名**: none (user ruling 2026-12-05 T1).
 - **裁決出處**: user ruling T6 (2026-12-06), mockups accepted in T7
   (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
+
+## INV-36 At rest at least 3 thumbnails are visible
+
+- **行為**: At rest at least 3 thumbnails are visible. Portrait: when fewer than 3 fit beside the controls in the
+  bottom bar, the controls move to a second row under the strip, and the strip row lowers its rest height just
+  enough, never below the touch minimum. Landscape: when fewer than 3 fit in the column at rest (short touch phones),
+  the controls move to a second column beside the strip, and the photo yields that width.
+- **適用平台**: all (both orientations, all themes).
+- **驗證方式**: one-off scratch check over the widget rectangles of each theme at the matrix sizes, at rest: count
+  the thumbnails fully inside the strip (≥ 3), and check that the strip height is ≥ the touch minimum on touch input.
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user ruling T7a (2026-12-06, accepted with T7) (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
