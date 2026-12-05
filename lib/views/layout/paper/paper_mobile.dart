@@ -98,6 +98,7 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
         child: const SizedBox.expand(),
       ),
       outerHandleHitWidth: layout.spacing.space2,
+      innerHandleHitWidth: layout.spacing.space1,
       overlaysAboveColumn: [
         AdaptiveRegionStack(
           layout: layout,
