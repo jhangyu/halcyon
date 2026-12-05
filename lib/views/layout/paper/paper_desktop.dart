@@ -240,6 +240,8 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
         titleFontSize: type.title,
         detailFontSize: type.detail,
         metaFontSize: type.meta,
+        lineGap: layout.spacing.space1,
+        chromeScale: layout.sizeClass.chromeScale,
         titleStyle: TextStyle(
           fontFamily: 'serif',
           fontSize: type.title,
