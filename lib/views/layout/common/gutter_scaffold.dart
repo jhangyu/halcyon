@@ -30,7 +30,6 @@ class GutterScaffold extends StatelessWidget {
     required this.column,
     required this.columnSlotKey,
     required this.onWidthDelta,
-    this.columnWidth,
     this.overlays = const <Widget>[],
     this.overlaysAboveColumn = const <Widget>[],
     this.outerHandleHitWidth,
@@ -45,9 +44,6 @@ class GutterScaffold extends StatelessWidget {
   /// viewport.
   final Rect columnRect;
   final Rect viewportRect;
-
-  /// Unused; callers drop it, then it is deleted.
-  final double? columnWidth;
 
   /// Placed at [viewportRect].
   final Widget viewport;
