@@ -125,7 +125,7 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
                 detailFontSize: layout.type.detail,
                 metaFontSize: layout.type.meta,
                 lineGap: layout.spacing.space1,
-                chromeScale: layout.sizeClass.chromeScale,
+                captionRegion: region,
               ),
             ),
             'statusToast': (context, region) => surface.statusOverlay,
