@@ -1,34 +1,19 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
+import '../../../services/image_pipeline/thumbnail_derivation.dart';
+import '../common/adaptive_geometry.dart';
+import '../common/adaptive_region_stack.dart';
 import '../common/anchored_scroll.dart';
 import '../common/exif_caption.dart';
 import '../common/gutter_scaffold.dart';
+import '../common/layout_geometry.dart';
 import '../common/photo_thumbnail.dart';
+import '../common/resizable_column.dart';
 import '../common/visible_range_reporter.dart';
+import '../main_surface.dart';
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
-import '../common/resizable_column.dart';
-import '../main_surface.dart';
-
-/// Drag range for the `paper` gutter (R9): 40 floor, 90 default/rest, 200
-/// ceiling — `docs/logs/2026-09-01/mockup/paper/NOTES.md` "The drag range is
-/// 40-200, default 90".
-
-/// The chip size at the 90px RESTING width. USER RULING R-1
-/// (`docs/logs/2026-09-03/theme-parity-contract.md`) OVERRIDES the paper
-/// mockup's "From 90 upward the chip is pinned at 74x49. It never grows with
-/// the strip." (`docs/logs/2026-09-01/mockup/paper/NOTES.md:183-184`): 74 is
-/// the chip size AT 90, not a ceiling. Above 90 the chip grows with the
-/// column, the way `darkroom` already does. Do not "restore" the pin.
-
-/// The chip size at the R9 floor (mockup frame 3: "chip scales down to
-/// 31x21").
-
-/// The width at which a second column appears (NOTES.md sweep table:
-/// "Column count changes exactly once, at w=171").
 
 /// Test key on the width-readout badge shown while a drag is in flight
 /// (mockup `.widthbadge`).
@@ -36,16 +21,15 @@ const ValueKey<String> kPaperWidthBadgeKey = ValueKey<String>(
   'paper.width.badge',
 );
 
-/// Key on the gutter's `Positioned` slot, mirroring the gallery theme's
-/// slot-stability fix (unkeyed `Positioned` siblings can be reconciled
-/// against each other and silently destroy the live pan recognizer).
-const ValueKey<String> kPaperColumnSlotKey = ValueKey<String>(
-  'paper.column.slot',
-);
-
 /// The `.overcount` readout (progress + starred) drawn bottom-right over the
 /// photo. Declared here so tests can locate it by key.
 const ValueKey<String> kPaperOverCountKey = ValueKey<String>('paper.overcount');
+
+/// Icon glyph size as a fraction of the button's square.
+const double _iconSizeFraction = 0.5;
+
+/// Width badge corner radius as a fraction of the badge height.
+const double _badgeRadiusFraction = 0.36;
 
 /// Mockup `text-shadow:0 1px 4px rgba(0,0,0,.5)` — carried by both the caption
 /// and the over-count, which float directly on the photograph.
@@ -53,287 +37,290 @@ const List<Shadow> _overShadows = <Shadow>[
   Shadow(color: Color(0x80000000), blurRadius: 4, offset: Offset(0, 1)),
 ];
 
-/// Vertical gap between filmstrip rows, in both the in-gutter strip and the
-/// floating overlay strip (mockup `.stripbody` / `.floatstrip`).
-
-/// Outer padding of the chip grid on all four sides at and above the resting
-/// width. Chosen so the derived ONE-column cell width is exactly
-/// [kPaperChipRestWidth] at [kPaperColumnRestWidth] (90 - 2*8 = 74) and
-/// exactly [kPaperChipRestWidth] again on entering the two-column band
-/// ((171 - 2*8 - 7) / 2 = 74): the scaling curve is therefore continuous at 90
-/// and never shrinks a chip below its resting size when the second column
-/// appears.
-
-/// Rendered chip width at a given gutter width — a CONTINUOUS function of the
-/// live drag width across the whole 40-200 range (R-1).
+/// The desktop (column mode) arrangement of the `paper` theme. Every region is
+/// placed by `computeLayout`; this surface holds no hand-written offsets.
 ///
-/// Three regimes, continuous at the 90 seam:
-///  * two columns (>= [kPaperTwoColumnWidth]): the grid cell width,
-///    `(w - 2*pad - gap) / 2`;
-///  * one column at/above rest: the grid cell width, `w - 2*pad`;
-///  * below rest: linear from [kPaperChipFloorWidth] at
-///    [kPaperColumnMinWidth] to [kPaperChipRestWidth] at
-///    [kPaperColumnRestWidth] (the two drawn mockup frames).
-///
-/// The single step down, at [kPaperTwoColumnWidth], is where the second column
-/// appears — the same shape `darkroom` has at its own
-/// `kDarkroomTwoColumnWidth` (see
-/// `lib/views/layout/darkroom/darkroom_column.dart:52-58`, which derives the
-/// same arithmetic for its grid; that file is deliberately NOT refactored into
-/// a shared helper here, see docs/logs/2026-09-03/plan-paper.md Task 1).
-double paperChipWidthFor(double width) {
-  if (width >= PaperGeometryTokens.twoColumnWidth) {
-    return (width -
-            2 * PaperGeometryTokens.gridPadding -
-            PaperGeometryTokens.stripGap) /
-        2;
-  }
-  if (width >= PaperGeometryTokens.columnRestWidth) {
-    return width - 2 * PaperGeometryTokens.gridPadding;
-  }
-  final t =
-      ((width - PaperGeometryTokens.columnMinWidth) /
-              (PaperGeometryTokens.columnRestWidth -
-                  PaperGeometryTokens.columnMinWidth))
-          .clamp(0.0, 1.0);
-  return PaperGeometryTokens.chipFloorWidth +
-      t *
-          (PaperGeometryTokens.chipRestWidth -
-              PaperGeometryTokens.chipFloorWidth);
-}
-
-/// Rendered chip height. At and above rest it is derived from the width at the
-/// resting aspect; below rest it interpolates to the drawn 21px floor, which
-/// makes the aspect drift slightly (31/21 vs 74/49) — hence
-/// [paperChipAspectFor] rather than one constant fed to the grid delegate.
-double paperChipHeightFor(double width) {
-  if (width >= PaperGeometryTokens.columnRestWidth) {
-    return paperChipWidthFor(width) / PaperGeometryTokens.chipAspect;
-  }
-  final t =
-      ((width - PaperGeometryTokens.columnMinWidth) /
-              (PaperGeometryTokens.columnRestWidth -
-                  PaperGeometryTokens.columnMinWidth))
-          .clamp(0.0, 1.0);
-  const restHeight =
-      PaperGeometryTokens.chipRestWidth / PaperGeometryTokens.chipAspect;
-  return PaperGeometryTokens.chipFloorHeight +
-      t * (restHeight - PaperGeometryTokens.chipFloorHeight);
-}
-
-/// The `childAspectRatio` for the chip grid at a given gutter width.
-double paperChipAspectFor(double width) =>
-    paperChipWidthFor(width) / paperChipHeightFor(width);
-
-/// The grid's `EdgeInsets.all` value, derived FROM the chip width so the
-/// delegate's computed cell width is exactly [paperChipWidthFor]. Returns
-/// exactly 8.0 for every width at or above [kPaperColumnRestWidth]; below it,
-/// it narrows (4.5 at the 40px floor) so the interpolated floor chip still
-/// fits its column.
-double paperGridPaddingFor(double width) {
-  final columns = paperColumnsFor(width);
-  final content =
-      columns * paperChipWidthFor(width) +
-      PaperGeometryTokens.stripGap * (columns - 1);
-  return math.max(0.0, (width - content) / 2);
-}
-
-/// One grid ROW's pixel height including the spacing that follows it. Derived
-/// from exactly the numbers the grid delegate is built with, so the anchoring
-/// arithmetic in [_PaperColumnState.didUpdateWidget] cannot drift from the
-/// layout it anchors.
-double paperRowExtentFor(double width) =>
-    paperChipHeightFor(width) + PaperGeometryTokens.stripGap;
-
-/// One column at or below [kPaperTwoColumnWidth], two above it — the strip
-/// never grows past two (mockup NOTES.md sweep).
-int paperColumnsFor(double width) =>
-    width >= PaperGeometryTokens.twoColumnWidth ? 2 : 1;
-
-/// The desktop arrangement of the `paper` theme (round 2).
-///
-/// Layout invariant carried from the mockup (`NOTES.md` "Geometry — measured,
-/// not asserted"): the photo is 1350x900 at x=90 at REST. Unlike `gallery`
-/// (which pushes the photo as the gutter widens, per the 2026-09-02 reflow
-/// ruling), `paper`'s own contract keeps the photo fixed and floats every
-/// width above 90 as an overlay (R5a: "At 90 the strip lays out beside the
-/// photo; above 90 it floats over it and never pushes it" — unlike gallery,
-/// this ruling was NOT superseded for paper). The viewport's left inset is
-/// therefore the constant resting gutter width, not the live drag width.
+/// USER RULING R-2 (docs/logs/2026-09-03/theme-parity-contract.md): the gutter
+/// and the preview each own their own width, so widening the gutter shrinks the
+/// preview. The layout's `viewport` region already starts where the column ends.
 class PaperDesktopSurface extends StatefulWidget {
-  const PaperDesktopSurface({super.key, required this.surface});
+  const PaperDesktopSurface({
+    super.key,
+    required this.surface,
+    required this.geometry,
+  });
 
   final MainSurface surface;
+  final LayoutGeometry geometry;
 
   @override
   State<PaperDesktopSurface> createState() => _PaperDesktopSurfaceState();
 }
 
 class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
-    with ResizableColumnDrag<PaperDesktopSurface> {
-  @override
-  double get columnMinWidth => PaperGeometryTokens.columnMinWidth;
-
-  @override
-  double get columnMaxWidth => PaperGeometryTokens.columnMaxWidth;
-
-  @override
-  double get initialColumnWidth => PaperGeometryTokens.columnRestWidth;
-
+    with StripSizeDrag<PaperDesktopSurface> {
   @override
   Widget build(BuildContext context) {
     final surface = widget.surface;
-    final colors = Theme.of(context).colorScheme;
-    // USER RULING R-2 (docs/logs/2026-09-03/theme-parity-contract.md): the
-    // gutter and the preview each own their own width. Widening the gutter
-    // SHRINKS the preview, so the photo starts where the gutter ends and they
-    // never overlap. This overrides the mockup's R5a ("above 90 it floats over
-    // it and never pushes it") for the Flutter port. Every `viewportLeft + N`
-    // offset below — the viewport, the EXIF caption, the status toast —
-    // re-bases on the live drag width with no edit of its own.
-    final double viewportLeft = columnWidth;
+    final geometry = widget.geometry;
+    final layout = computeLayout(
+      paperGeometryParameters,
+      logicalWidth: geometry.logicalWidth,
+      logicalHeight: geometry.logicalHeight,
+      devicePixelRatio: geometry.devicePixelRatio,
+      inputKind: geometry.inputKind,
+      thumbnailSourceLongEdge: kSidebarThumbnailLongEdge,
+      columnWidth: draggedStripSize,
+    );
+    void resize(double delta) => onStripSizeDelta(delta, layout);
 
     return GutterScaffold(
-      columnWidth: columnWidth,
+      axis: layout.strip.axis,
+      columnWidth: layout.columnWidth,
+      columnRect: _rectOf(layout['column']),
+      viewportRect: _rectOf(layout['viewport']),
       viewport: surface.viewport,
-      columnSlotKey: kPaperColumnSlotKey,
-      onWidthDelta: onWidthDelta,
-      outerHandleHitWidth: PaperGeometryTokens.outerHandleWidth,
-      column: _PaperColumn(
-        surface: surface,
-        width: columnWidth,
-        narrow: columnWidth < PaperGeometryTokens.narrowColumnWidth,
-        onWidthDelta: onWidthDelta,
+      columnSlotKey: AdaptiveRegionStack.keyFor('column'),
+      onWidthDelta: resize,
+      column: Stack(
+        children: [
+          ColoredBox(
+            color: Theme.of(context).colorScheme.surface,
+            child: const SizedBox.expand(),
+          ),
+          ColumnResizeHandle(
+            axis: layout.strip.axis,
+            hitWidth: layout.spacing.space1,
+            behavior: HitTestBehavior.opaque,
+            onWidthDelta: resize,
+          ),
+        ],
       ),
-      overlays: [
-        // R4 EXIF caption, bottom-LEFT over a legibility scrim (mockup
-        // `.overcap`, left:26 bottom:20) — unlike gallery's bottom-right.
-        Positioned(
-          left: viewportLeft + PaperGeometryTokens.captionLeftInset,
-          bottom: PaperGeometryTokens.captionBottomInset,
-          child: ExifCaption(
-            fileName: surface.identity?.displayName,
-            exif: surface.identity?.exif,
-            alignment: CrossAxisAlignment.start,
-            variant: ExifCaptionVariant.joined,
-            // Mockup `.overcap .t`: var(--serif), 15px, letter-spacing .01em.
-            titleStyle: const TextStyle(
-              fontFamily: 'serif',
-              fontSize: PaperGeometryTokens.captionTitleFontSize,
-              letterSpacing: 0.01 * PaperGeometryTokens.captionTitleFontSize,
-              color: Colors.white,
-              shadows: _overShadows,
+      outerHandleHitWidth: layout.spacing.space1,
+      overlaysAboveColumn: [
+        AdaptiveRegionStack(
+          layout: layout,
+          builders: {
+            if (layout.has('controlsColumn'))
+              'controlsColumn': (context, region) => ColoredBox(
+                color: Theme.of(context).colorScheme.surface,
+                child: const SizedBox.expand(),
+              ),
+            'columnHeader': (context, region) => const SizedBox.expand(),
+            'columnHeader.openFolder': (context, region) =>
+                _openFolderButton(layout),
+            'columnHeader.menu': (context, region) =>
+                Center(child: surface.actions.menu),
+            'columnFooter': (context, region) => const SizedBox.expand(),
+            'columnFooter.star': (context, region) => _starButton(layout),
+            'columnFooter.trash': (context, region) => _trashButton(layout),
+            'counter': (context, region) => _counterText(context, region),
+            'filmstrip': (context, region) => _PaperFilmstrip(
+              surface: surface,
+              layout: layout,
             ),
-            // Mockup `.overcap .exif`: 11px, letter-spacing .05em, opacity .85.
-            detailStyle: TextStyle(
-              fontSize: PaperGeometryTokens.captionDetailFontSize,
-              letterSpacing: 0.05 * PaperGeometryTokens.captionDetailFontSize,
-              color: Colors.white.withValues(alpha: 0.85),
-              shadows: _overShadows,
-            ),
-            detailGap:
-                PaperGeometryTokens.captionDetailGap, // mockup margin-top:5px
-          ),
-        ),
-        // Frame counter, bottom-right of the photo (mockup `.overcount`).
-        Positioned(
-          right: PaperGeometryTokens.overCountRightInset,
-          bottom: PaperGeometryTokens.overCountBottomInset,
-          child: _buildOverCount(context, surface),
-        ),
-        // Transient status toast (mockup `.toast`, centred near the top).
-        Positioned(
-          left: viewportLeft + PaperGeometryTokens.toastLeftInset,
-          bottom: PaperGeometryTokens.toastBottomInset,
-          child: surface.statusOverlay,
-        ),
-        // Width readout while dragging (mockup `.widthbadge`).
-        Positioned(
-          top: PaperGeometryTokens.widthBadgeTopInset,
-          left: viewportLeft + PaperGeometryTokens.widthBadgeLeftInset,
-          child: IgnorePointer(
-            child: !dragActive
-                ? const SizedBox.shrink()
-                : Container(
-                    key: kPaperWidthBadgeKey,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal:
-                          PaperGeometryTokens.widthBadgeHorizontalPadding,
-                      vertical: PaperGeometryTokens.widthBadgeVerticalPadding,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(
-                        PaperGeometryTokens.widthBadgeCornerRadius,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(color: Color(0x33000000), blurRadius: 16),
-                      ],
-                    ),
-                    child: Text(
-                      '${columnWidth.round()} px',
-                      style: TextStyle(
-                        fontSize: PaperGeometryTokens.widthBadgeFontSize,
-                        color: colors.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-          ),
+            'caption': (context, region) => _caption(layout),
+            'cornerText': (context, region) => _overCount(region),
+            'statusToast': (context, region) =>
+                Center(child: surface.statusOverlay),
+            'widthBadge': (context, region) =>
+                _widthBadge(context, region, layout),
+          },
         ),
       ],
     );
   }
 
-  /// Mockup `.overcount` (`c1-desktop-dark.html:250-251`, markup `:443`):
-  /// `34 / 212 · 18 starred`, one serif line bottom-right over the photo. The
-  /// starred segment is drawn unconditionally, including at 0, as the mockup
-  /// draws it.
-  Widget _buildOverCount(BuildContext context, MainSurface surface) {
-    final identity = surface.identity;
+  Rect _rectOf(LayoutRegion region) => Rect.fromLTWH(
+    region.rect.x,
+    region.rect.y,
+    region.rect.width,
+    region.rect.height,
+  );
+
+  Widget _iconButton(
+    AdaptiveLayout layout, {
+    required IconData icon,
+    required VoidCallback onPressed,
+    required String tooltip,
+    Color? color,
+  }) {
+    return IconButton(
+      icon: Icon(icon, color: color),
+      iconSize: layout.buttonSize * _iconSizeFraction,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tight(
+        Size.square(layout.buttonSize),
+      ),
+      onPressed: onPressed,
+      tooltip: tooltip,
+    );
+  }
+
+  Widget _openFolderButton(AdaptiveLayout layout) => _iconButton(
+    layout,
+    icon: Icons.folder_open,
+    onPressed: widget.surface.actions.onOpenFolder,
+    tooltip: 'Open Folder',
+  );
+
+  Widget _starButton(AdaptiveLayout layout) {
+    final starred = widget.surface.identity?.status == PhotoStatus.starred;
+    return _iconButton(
+      layout,
+      icon: starred ? Icons.star : Icons.star_border,
+      color: starred ? PaperPalette.of(context).star : null,
+      onPressed: widget.surface.actions.onStar,
+      tooltip: 'Star (S)',
+    );
+  }
+
+  Widget _trashButton(AdaptiveLayout layout) {
+    final actions = widget.surface.actions;
+    final trashed = widget.surface.identity?.status == PhotoStatus.trashed;
+    return GestureDetector(
+      onSecondaryTap: actions.onToggleRecycleMode,
+      child: _iconButton(
+        layout,
+        icon: trashed ? Icons.delete : Icons.delete_outline,
+        color: trashed ? Theme.of(context).colorScheme.error : null,
+        onPressed: actions.onTrash,
+        tooltip: actions.recycleMode
+            ? 'Recycle (X) — right-click or R: switch to direct delete'
+            : 'Trash (X) — right-click or R: switch to recycle mode',
+      ),
+    );
+  }
+
+  Widget _counterText(BuildContext context, LayoutRegion region) {
+    final identity = widget.surface.identity;
+    return Center(
+      child: Text(
+        identity == null
+            ? ''
+            : '${identity.indexInFolder} / ${identity.folderCount}',
+        style: TextStyle(
+          fontFamily: 'serif',
+          fontSize: region.fontSize,
+          color: PaperPalette.of(context).textFaint,
+        ),
+      ),
+    );
+  }
+
+  /// R4 EXIF caption, bottom-LEFT over the photo (mockup `.overcap`).
+  Widget _caption(AdaptiveLayout layout) {
+    final identity = widget.surface.identity;
+    final type = layout.type;
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: ExifCaption(
+        fileName: identity?.displayName,
+        exif: identity?.exif,
+        alignment: CrossAxisAlignment.start,
+        variant: ExifCaptionVariant.joined,
+        titleFontSize: type.title,
+        detailFontSize: type.detail,
+        metaFontSize: type.meta,
+        titleStyle: TextStyle(
+          fontFamily: 'serif',
+          fontSize: type.title,
+          letterSpacing: 0.01 * type.title,
+          color: Colors.white,
+          shadows: _overShadows,
+        ),
+        detailStyle: TextStyle(
+          fontSize: type.detail,
+          letterSpacing: 0.05 * type.detail,
+          color: Colors.white.withValues(alpha: 0.85),
+          shadows: _overShadows,
+        ),
+        detailGap: layout.spacing.space1,
+      ),
+    );
+  }
+
+  /// Mockup `.overcount`: `34 / 212 · 18 starred`, one serif line bottom-right
+  /// over the photo. The starred segment is drawn at 0 too, as the mockup does.
+  Widget _overCount(LayoutRegion region) {
+    final identity = widget.surface.identity;
     if (identity == null) return const SizedBox.shrink();
-    return Text(
-      '${identity.indexInFolder} / ${identity.folderCount}'
-      ' · ${identity.starredCount} starred',
-      key: kPaperOverCountKey,
-      style: TextStyle(
-        fontFamily: 'serif',
-        fontSize: PaperGeometryTokens.overCountFontSize,
-        color: Colors.white.withValues(alpha: 0.85),
-        shadows: _overShadows,
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Text(
+        '${identity.indexInFolder} / ${identity.folderCount}'
+        ' · ${identity.starredCount} starred',
+        key: kPaperOverCountKey,
+        style: TextStyle(
+          fontFamily: 'serif',
+          fontSize: region.fontSize,
+          color: Colors.white.withValues(alpha: 0.85),
+          shadows: _overShadows,
+        ),
+      ),
+    );
+  }
+
+  /// Width readout while dragging (mockup `.widthbadge`).
+  Widget _widthBadge(
+    BuildContext context,
+    LayoutRegion region,
+    AdaptiveLayout layout,
+  ) {
+    if (!dragActive) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: Container(
+        key: kPaperWidthBadgeKey,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(
+            region.rect.height * _badgeRadiusFraction,
+          ),
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16)],
+        ),
+        child: Text(
+          '${layout.columnWidth.round()} px',
+          style: TextStyle(
+            fontSize: layout.type.detail,
+            color: colors.primary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }
 }
 
-/// The in-gutter strip (widths 40-90, sits BESIDE the photo, mockup
-/// `.stripbody`).
-class _PaperColumn extends StatefulWidget {
-  const _PaperColumn({
+/// The scrolling chip grid inside the layout's `filmstrip` region. Chips are
+/// the layout's size and gap; the first visible rows carry the layout's
+/// `layout.chip.<row>.<column>` keys.
+class _PaperFilmstrip extends StatefulWidget {
+  const _PaperFilmstrip({
     required this.surface,
-    required this.width,
-    required this.narrow,
-    required this.onWidthDelta,
+    required this.layout,
   });
 
   final MainSurface surface;
-  final double width;
-  final bool narrow;
-  final void Function(double dx) onWidthDelta;
+  final AdaptiveLayout layout;
 
   @override
-  State<_PaperColumn> createState() => _PaperColumnState();
+  State<_PaperFilmstrip> createState() => _PaperFilmstripState();
 }
 
-class _PaperColumnState extends State<_PaperColumn>
-    with VisibleRangeReporter<_PaperColumn> {
-  /// Round 4: the paper strip now uses the same in-layout re-anchoring the
-  /// gallery strip got for TC-556. Dragging 40->90 scales the chip (and so
-  /// the row extent) continuously, which re-maps every row's pixel position
-  /// under a fixed offset — the same stale-offset flicker, previously
-  /// carried as a known limitation ("paper strip 未套 TC-556 錨定捲動").
+class _PaperFilmstripState extends State<_PaperFilmstrip>
+    with VisibleRangeReporter<_PaperFilmstrip> {
+  /// Dragging changes chip size and column count, which re-maps every row under
+  /// a fixed offset; the selected row is re-anchored inside the layout pass
+  /// (TC-556).
   final AnchoredScrollController _scrollController = AnchoredScrollController();
-  String? _lastSelectedId;
+
+  StripGeometry get _strip => widget.layout.strip;
+
+  /// One row's pixel pitch: the first chip's tap cell height (chip + row gap,
+  /// grown on touch so each cell is at least the touch target).
+  double get _rowPitch => widget.layout['chip.0.0'].tapCell!.height;
 
   @override
   ScrollController? get rangeScrollController => _scrollController;
@@ -342,17 +329,10 @@ class _PaperColumnState extends State<_PaperColumn>
   PhotoStripModel get rangeStrip => widget.surface.strip;
 
   @override
-  double? get rangeRowExtent =>
-      paperChipHeightFor(widget.width) + PaperGeometryTokens.stripGap;
+  int get rangeColumns => _strip.columns;
 
   @override
-  void initState() {
-    super.initState();
-    _lastSelectedId = widget.surface.strip.selectedId;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _ensureSelectedVisible();
-    });
-  }
+  double? get rangeRowExtent => _rowPitch;
 
   @override
   void dispose() {
@@ -361,189 +341,84 @@ class _PaperColumnState extends State<_PaperColumn>
   }
 
   @override
-  void didUpdateWidget(covariant _PaperColumn oldWidget) {
+  void didUpdateWidget(covariant _PaperFilmstrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.width != widget.width) {
-      anchorSelectedRowOnWidthChange(
-        controller: _scrollController,
-        strip: widget.surface.strip,
-        // Both width-driven geometry changes live in THIS widget: the chip
-        // scales continuously (row extent moves) and the column count steps at
-        // PaperGeometryTokens.twoColumnWidth (the selected item's row index moves).
-        columnsFor: paperColumnsFor,
-        rowExtentFor: paperRowExtentFor,
-        oldWidth: oldWidget.width,
-        newWidth: widget.width,
-      );
-    }
-  }
-
-  // Keyboard navigation (or any other selection change) at a FIXED width
-  // never goes through `didUpdateWidget`'s width branch above, so it needs
-  // its own follow-scroll — this is the AC1 fix (see
-  // `common/visible_range_reporter.dart`'s `ensureSelectedRowVisible`).
-  void _ensureSelectedVisible() {
-    ensureSelectedRowVisible(
-      controller: _scrollController,
-      strip: widget.surface.strip,
-      columns: paperColumnsFor(widget.width),
-      rowExtent: paperRowExtentFor(widget.width),
+    final strip = widget.surface.strip;
+    final index = strip.items.indexWhere((item) => item.id == strip.selectedId);
+    if (index == -1) return;
+    final oldColumns = oldWidget.layout.strip.columns;
+    final oldPitch = oldWidget.layout['chip.0.0'].tapCell!.height;
+    if (oldColumns == _strip.columns && oldPitch == _rowPitch) return;
+    _scrollController.anchorRowByPixelOffset(
+      oldRow: index ~/ oldColumns,
+      oldRowExtent: oldPitch,
+      newRow: () => index ~/ _strip.columns,
+      newRowExtent: () => _rowPitch,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final strip = widget.surface.strip;
-    if (strip.selectedId != _lastSelectedId) {
-      _lastSelectedId = strip.selectedId;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _ensureSelectedVisible();
-      });
-    }
-
-    return Container(
-      color: Theme.of(context).colorScheme.surface,
-      child: Stack(
-        children: [
-          Column(
-            children: [
-              _buildHead(context),
-              Expanded(child: _buildFilmstrip(context, strip)),
-              _buildTools(context, colors),
-            ],
-          ),
-          ColumnResizeHandle(
-            hitWidth: PaperGeometryTokens.innerHandleWidth,
-            behavior: HitTestBehavior.opaque,
-            onWidthDelta: widget.onWidthDelta,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHead(BuildContext context) {
-    final actions = widget.surface.actions;
-    return SizedBox(
-      height: PaperGeometryTokens.columnHeadHeight,
-      child: Row(
-        mainAxisAlignment: widget.narrow
-            ? MainAxisAlignment.center
-            : MainAxisAlignment.spaceBetween,
-        children: [
-          if (!widget.narrow)
-            Padding(
-              padding: const EdgeInsets.only(
-                left: PaperGeometryTokens.columnHeadFolderLeftInset,
-              ),
-              child: IconButton(
-                icon: const Icon(Icons.folder_open, size: 18),
-                tooltip: 'Open Folder',
-                onPressed: actions.onOpenFolder,
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(
-              right: PaperGeometryTokens.columnHeadMenuRightInset,
-            ),
-            child: actions.menu,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilmstrip(BuildContext context, PhotoStripModel strip) {
-    final items = strip.items;
+    followSelection(); // keeps the keyboard-selected row inside the strip
+    final items = widget.surface.strip.items;
+    final strip = _strip;
+    final rowCount = (items.length + strip.columns - 1) ~/ strip.columns;
     return RepaintBoundary(
-      child: GridView.builder(
+      child: ListView.builder(
         key: const ValueKey<String>('paper-grid'),
         controller: _scrollController,
-        padding: EdgeInsets.all(paperGridPaddingFor(widget.width)),
-        itemCount: items.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: paperColumnsFor(widget.width),
-          mainAxisSpacing: PaperGeometryTokens.stripGap,
-          crossAxisSpacing: PaperGeometryTokens.stripGap,
-          childAspectRatio: paperChipAspectFor(widget.width),
+        padding: EdgeInsets.only(top: strip.padding),
+        itemExtent: _rowPitch,
+        itemCount: rowCount,
+        itemBuilder: (context, row) => Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var column = 0; column < strip.columns; column++) ...[
+              if (column > 0) SizedBox(width: strip.gap),
+              _chipCell(items, row, column),
+            ],
+          ],
         ),
-        itemBuilder: (context, index) {
-          // itemBuilder-driven visibility (AD-011/AD-014 red line): the
-          // visible range is reported from what was actually built, never
-          // from a scroll listener or offset arithmetic.
-          noteBuiltIndex(index);
-          return _PaperChip(item: items[index], strip: strip);
-        },
       ),
     );
   }
 
-  Widget _buildTools(BuildContext context, ColorScheme colors) {
-    final actions = widget.surface.actions;
-    final identity = widget.surface.identity;
-    final palette = PaperPalette.of(context);
-    final isStarred = identity?.status == PhotoStatus.starred;
-    final isTrashed = identity?.status == PhotoStatus.trashed;
-
-    return Container(
-      padding: const EdgeInsets.only(
-        top: PaperGeometryTokens.columnToolsTopPadding,
-        bottom: PaperGeometryTokens.columnToolsBottomPadding,
-        left: PaperGeometryTokens.columnToolsSidePadding,
-        right: PaperGeometryTokens.columnToolsSidePadding,
-      ),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.outlineVariant)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: Icon(
-              isStarred ? Icons.star : Icons.star_border,
-              color: isStarred ? palette.star : null,
-            ),
-            onPressed: actions.onStar,
-            tooltip: 'Star (S)',
+  Widget _chipCell(List<PhotoItem> items, int row, int column) {
+    final strip = _strip;
+    final index = row * strip.columns + column;
+    if (index >= items.length) {
+      return SizedBox(width: strip.chipWidth);
+    }
+    noteBuiltIndex(index);
+    final model = widget.surface.strip;
+    return GestureDetector(
+      key: ValueKey<String>('paper-chip-tap-${items[index].id}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => model.onSelect(items[index].id),
+      child: SizedBox(
+        width: strip.chipWidth,
+        height: _rowPitch,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            key: row < strip.rows
+                ? ValueKey<String>('layout.chip.$row.$column')
+                : null,
+            width: strip.chipWidth,
+            height: strip.chipHeight,
+            child: PaperStripChip(item: items[index], strip: model),
           ),
-          GestureDetector(
-            onSecondaryTap: actions.onToggleRecycleMode,
-            child: IconButton(
-              icon: Icon(
-                isTrashed ? Icons.delete : Icons.delete_outline,
-                color: isTrashed ? Theme.of(context).colorScheme.error : null,
-              ),
-              onPressed: actions.onTrash,
-              tooltip: actions.recycleMode
-                  ? 'Recycle (X) — right-click or R: switch to direct delete'
-                  : 'Trash (X) — right-click or R: switch to recycle mode',
-            ),
-          ),
-          if (!widget.narrow)
-            Padding(
-              padding: const EdgeInsets.only(
-                top: PaperGeometryTokens.columnCounterTopPadding,
-              ),
-              child: Text(
-                identity == null
-                    ? ''
-                    : '${identity.indexInFolder} / ${identity.folderCount}',
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: PaperGeometryTokens.columnCounterFontSize,
-                  color: palette.textFaint,
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _PaperChip extends StatelessWidget {
-  const _PaperChip({required this.item, required this.strip});
+/// One paper filmstrip chip, filling the box it is given. Shared by the column
+/// strip and the portrait bar strip.
+class PaperStripChip extends StatelessWidget {
+  const PaperStripChip({super.key, required this.item, required this.strip});
 
   final PhotoItem item;
   final PhotoStripModel strip;
@@ -552,18 +427,14 @@ class _PaperChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final palette = PaperPalette.of(context);
-    final isSelected = item.id == strip.selectedId;
-    return GestureDetector(
-      key: ValueKey<String>('paper-chip-tap-${item.id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => strip.onSelect(item.id),
-      child: Container(
+    return LayoutBuilder(
+      builder: (context, constraints) => Container(
         key: ValueKey<String>('paper-chip-${item.id}'),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(
             PaperGeometryTokens.chipCornerRadius,
           ),
-          border: isSelected
+          border: item.id == strip.selectedId
               ? Border.all(
                   color: colors.primary,
                   width: PaperGeometryTokens.chipSelectedBorderWidth,
@@ -581,29 +452,14 @@ class _PaperChip extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              // A constant 200px source request scaled to fill the chip, so
-              // dragging re-lays-out but never re-decodes (AD-011 identity
-              // rule, ported verbatim from gallery_column.dart).
-              child: FittedBox(
-                fit: BoxFit.cover,
-                clipBehavior: Clip.hardEdge,
-                child: SizedBox(
-                  width: PaperGeometryTokens.chipSourceWidth,
-                  height:
-                      PaperGeometryTokens.chipSourceWidth /
-                      PaperGeometryTokens.chipAspect,
-                  child: StripTile(
-                    strip: strip,
-                    id: item.id,
-                    builder: (context, payload) => PhotoThumbnail(
-                      payload: payload,
-                      width: PaperGeometryTokens.chipSourceWidth,
-                      height:
-                          PaperGeometryTokens.chipSourceWidth /
-                          PaperGeometryTokens.chipAspect,
-                      borderRadius: 0,
-                    ),
-                  ),
+              child: StripTile(
+                strip: strip,
+                id: item.id,
+                builder: (context, payload) => PhotoThumbnail(
+                  payload: payload,
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  borderRadius: 0,
                 ),
               ),
             ),
