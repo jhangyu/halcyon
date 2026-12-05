@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../settings_dialog.dart';
-import 'darkroom_column.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
 /// The mockup's column-footer gear (`c2-desktop-dark.html:443-445`).
@@ -18,10 +18,7 @@ class DarkroomOptionsButton extends StatelessWidget {
   final VoidCallback? onPressed;
 
   static void openSettings(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => SettingsDialog(),
-    );
+    showDialog<void>(context: context, builder: (ctx) => SettingsDialog());
   }
 
   @override
@@ -34,7 +31,7 @@ class DarkroomOptionsButton extends StatelessWidget {
         key: const ValueKey<String>('darkroom-rail-options'),
         icon: Icon(
           Icons.settings_outlined,
-          size: kDarkroomRailIconSize,
+          size: DarkroomGeometryTokens.railIconSize,
           color: palette.textFaint,
         ),
         onPressed: onPressed ?? () => openSettings(context),
@@ -44,11 +41,16 @@ class DarkroomOptionsButton extends StatelessWidget {
         style: ButtonStyle(
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           fixedSize: const WidgetStatePropertyAll<Size>(
-            Size(kDarkroomRailButtonSize, kDarkroomRailButtonSize),
+            Size(
+              DarkroomGeometryTokens.railButtonSize,
+              DarkroomGeometryTokens.railButtonSize,
+            ),
           ),
           shape: WidgetStatePropertyAll<OutlinedBorder>(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(kDarkroomRailButtonRadius),
+              borderRadius: BorderRadius.circular(
+                DarkroomGeometryTokens.railButtonRadius,
+              ),
             ),
           ),
           overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {

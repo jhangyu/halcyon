@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
 /// The `darkroom` theme's mobile welcome frame (`.mwel`), the
@@ -25,21 +26,25 @@ class DarkroomMobileEmptyState extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
+        padding: const EdgeInsets.symmetric(
+          horizontal: DarkroomGeometryTokens.mobileWelcomePaddingHorizontal,
+        ),
         child: Column(
           key: const ValueKey<String>('darkroom-mobile-welcome'),
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
               key: const ValueKey<String>('darkroom-mobile-welcome-mount'),
-              width: 300,
-              height: 200,
+              width: DarkroomGeometryTokens.mobileWelcomeMountWidth,
+              height: DarkroomGeometryTokens.mobileWelcomeMountHeight,
               decoration: BoxDecoration(
                 color: palette.stage,
                 border: Border.all(color: colors.outline, width: 1),
               ),
             ),
-            const SizedBox(height: 30),
+            const SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeMountToKickerGap,
+            ),
             Text(
               'Halcyon',
               style: TextStyle(
@@ -48,7 +53,9 @@ class DarkroomMobileEmptyState extends StatelessWidget {
                 color: palette.textFaint,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeKickerToHeadlineGap,
+            ),
             Text(
               'No folder open',
               style: TextStyle(
@@ -57,7 +64,9 @@ class DarkroomMobileEmptyState extends StatelessWidget {
                 color: colors.onSurface,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeHeadlineToSentenceGap,
+            ),
             Text(
               'Open a folder of RAW or JPEG files to browse it, star the '
               'keepers, mark the rejects, then copy or move what you kept.',
@@ -68,9 +77,16 @@ class DarkroomMobileEmptyState extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 18),
-            SizedBox(width: 40, child: Divider(color: colors.outlineVariant)),
-            const SizedBox(height: 18),
+            const SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeSentenceToDividerGap,
+            ),
+            SizedBox(
+              width: DarkroomGeometryTokens.mobileWelcomeDividerWidth,
+              child: Divider(color: colors.outlineVariant),
+            ),
+            const SizedBox(
+              height: DarkroomGeometryTokens.mobileWelcomeDividerToButtonGap,
+            ),
             // Single-child act row — never shares a row with a shortcut hint.
             ElevatedButton(
               key: const ValueKey<String>('darkroom-mobile-welcome-open'),
@@ -80,9 +96,14 @@ class DarkroomMobileEmptyState extends StatelessWidget {
                 foregroundColor: colors.onSurface,
                 side: BorderSide(color: colors.primary),
                 elevation: 0,
-                minimumSize: const Size(0, 44),
+                minimumSize: const Size(
+                  0,
+                  DarkroomGeometryTokens.mobileWelcomeButtonMinimumHeight,
+                ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(
+                    DarkroomGeometryTokens.mobileWelcomeButtonRadius,
+                  ),
                 ),
               ),
               child: Text(

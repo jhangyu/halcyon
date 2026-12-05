@@ -4,6 +4,7 @@ import '../../../models/photo_item.dart';
 import '../common/exif_caption.dart';
 import '../common/photo_thumbnail.dart';
 import '../main_surface.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_mobile_empty_state.dart';
 import 'darkroom_palette.dart';
 
@@ -48,9 +49,9 @@ class DarkroomMobileSurface extends StatelessWidget {
               // over it, matching desktop's over-the-photo convention with
               // compact:true collapsing it to one line.
               Positioned(
-                left: 12,
-                bottom: 8,
-                right: 12,
+                left: DarkroomGeometryTokens.mobileCaptionInsetHorizontal,
+                bottom: DarkroomGeometryTokens.mobileCaptionBottom,
+                right: DarkroomGeometryTokens.mobileCaptionInsetHorizontal,
                 child: DefaultTextStyle(
                   style: TextStyle(color: palette.photoInkDim),
                   child: ExifCaption(
@@ -60,7 +61,11 @@ class DarkroomMobileSurface extends StatelessWidget {
                   ),
                 ),
               ),
-              Positioned(left: 12, top: 12, child: surface.statusOverlay),
+              Positioned(
+                left: DarkroomGeometryTokens.mobileToastInset,
+                top: DarkroomGeometryTokens.mobileToastInset,
+                child: surface.statusOverlay,
+              ),
             ],
           ),
         ),
@@ -85,12 +90,17 @@ class DarkroomMobileSurface extends StatelessWidget {
 
     return Container(
       key: const ValueKey<String>('darkroom-mobile-strip'),
-      height: 150,
+      height: DarkroomGeometryTokens.mobileStripHeight,
       decoration: BoxDecoration(
         color: colors.surface,
         border: Border(top: BorderSide(color: colors.outlineVariant)),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.fromLTRB(
+        DarkroomGeometryTokens.mobileStripPaddingHorizontal,
+        DarkroomGeometryTokens.mobileStripPaddingTop,
+        DarkroomGeometryTokens.mobileStripPaddingHorizontal,
+        0,
+      ),
       child: Column(
         children: [
           Row(
@@ -98,14 +108,19 @@ class DarkroomMobileSurface extends StatelessWidget {
               IconButton(
                 icon: Icon(
                   isStarred ? Icons.star : Icons.star_border,
-                  size: 15,
+                  size: DarkroomGeometryTokens.mobileActionIconSize,
                   color: isStarred ? palette.star : palette.textFaint,
                 ),
                 onPressed: actions.onStar,
                 tooltip: 'Star',
                 padding: EdgeInsets.zero,
                 style: const ButtonStyle(
-                  fixedSize: WidgetStatePropertyAll(Size(30, 30)),
+                  fixedSize: WidgetStatePropertyAll(
+                    Size(
+                      DarkroomGeometryTokens.mobileActionButtonSize,
+                      DarkroomGeometryTokens.mobileActionButtonSize,
+                    ),
+                  ),
                 ),
               ),
               GestureDetector(
@@ -115,14 +130,19 @@ class DarkroomMobileSurface extends StatelessWidget {
                 child: IconButton(
                   icon: Icon(
                     isTrashed ? Icons.delete : Icons.delete_outline,
-                    size: 15,
+                    size: DarkroomGeometryTokens.mobileActionIconSize,
                     color: isTrashed ? colors.error : palette.textFaint,
                   ),
                   onPressed: actions.onTrash,
                   tooltip: 'Trash',
                   padding: EdgeInsets.zero,
                   style: const ButtonStyle(
-                    fixedSize: WidgetStatePropertyAll(Size(30, 30)),
+                    fixedSize: WidgetStatePropertyAll(
+                      Size(
+                        DarkroomGeometryTokens.mobileActionButtonSize,
+                        DarkroomGeometryTokens.mobileActionButtonSize,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -130,7 +150,7 @@ class DarkroomMobileSurface extends StatelessWidget {
               actions.menu,
             ],
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: DarkroomGeometryTokens.mobileActionRowGap),
           Expanded(
             child: RepaintBoundary(
               child: ListView.builder(
@@ -138,81 +158,101 @@ class DarkroomMobileSurface extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 itemCount: strip.items.length,
                 itemBuilder: (context, index) {
-              final item = strip.items[index];
-              final isSelected = item.id == strip.selectedId;
-              final width = isSelected ? 78.0 : 66.0;
-              final height = isSelected ? 52.0 : 44.0;
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                // A horizontal ListView tightens its cross-axis (height)
-                // constraint to the viewport's full cross extent — so the
-                // tile's explicit height would silently be overridden to
-                // fill the strip instead of drawing at 44/52px. `Align`
-                // is what lets a child size itself BELOW a tight incoming
-                // constraint (it centers its child at the child's own
-                // requested size rather than forcing the child to fill).
-                child: Align(
-                  alignment: Alignment.center,
-                  child: GestureDetector(
-                    key: ValueKey<String>(
-                      'darkroom-mobile-tile-tap-${item.id}',
+                  final item = strip.items[index];
+                  final isSelected = item.id == strip.selectedId;
+                  final width = isSelected
+                      ? DarkroomGeometryTokens.mobileTileSelectedWidth
+                      : DarkroomGeometryTokens.mobileTileWidth;
+                  final height = isSelected
+                      ? DarkroomGeometryTokens.mobileTileSelectedHeight
+                      : DarkroomGeometryTokens.mobileTileHeight;
+                  return Padding(
+                    padding: const EdgeInsets.only(
+                      right: DarkroomGeometryTokens.mobileTileSpacing,
                     ),
-                    onTap: () => strip.onSelect(item.id),
-                    child: Container(
-                      key: ValueKey<String>(
-                        'darkroom-mobile-tile-${item.id}',
-                      ),
-                      width: width,
-                      height: height,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(3),
-                        border: isSelected
-                            ? Border.all(color: colors.primary, width: 1)
-                            : null,
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColorFiltered(
-                            colorFilter: isSelected
-                                ? const ColorFilter.mode(
-                                    Colors.transparent,
-                                    BlendMode.multiply,
-                                  )
-                                : ColorFilter.matrix(_desaturateDim),
-                            child: StripTile(
-                              strip: strip,
-                              id: item.id,
-                              builder: (context, payload) => PhotoThumbnail(
-                                payload: payload,
-                                width: 200,
-                                height: 200 / (3 / 2),
-                                borderRadius: 0,
-                              ),
-                            ),
+                    // A horizontal ListView tightens its cross-axis (height)
+                    // constraint to the viewport's full cross extent — so the
+                    // tile's explicit height would silently be overridden to
+                    // fill the strip instead of drawing at 44/52px. `Align`
+                    // is what lets a child size itself BELOW a tight incoming
+                    // constraint (it centers its child at the child's own
+                    // requested size rather than forcing the child to fill).
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: GestureDetector(
+                        key: ValueKey<String>(
+                          'darkroom-mobile-tile-tap-${item.id}',
+                        ),
+                        onTap: () => strip.onSelect(item.id),
+                        child: Container(
+                          key: ValueKey<String>(
+                            'darkroom-mobile-tile-${item.id}',
                           ),
-                          if (item.status != PhotoStatus.unmarked)
-                            Positioned(
-                              right: 3,
-                              top: 3,
-                              child: Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  color: item.status == PhotoStatus.starred
-                                      ? palette.star
-                                      : colors.error,
-                                  shape: BoxShape.circle,
+                          width: width,
+                          height: height,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              DarkroomGeometryTokens.mobileTileRadius,
+                            ),
+                            border: isSelected
+                                ? Border.all(
+                                    color: colors.primary,
+                                    width: DarkroomGeometryTokens
+                                        .mobileTileSelectedBorderWidth,
+                                  )
+                                : null,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ColorFiltered(
+                                colorFilter: isSelected
+                                    ? const ColorFilter.mode(
+                                        Colors.transparent,
+                                        BlendMode.multiply,
+                                      )
+                                    : ColorFilter.matrix(_desaturateDim),
+                                child: StripTile(
+                                  strip: strip,
+                                  id: item.id,
+                                  builder: (context, payload) => PhotoThumbnail(
+                                    payload: payload,
+                                    width: DarkroomGeometryTokens
+                                        .mobileTileDecodeEdge,
+                                    height:
+                                        DarkroomGeometryTokens
+                                            .mobileTileDecodeEdge /
+                                        DarkroomGeometryTokens.chipAspect,
+                                    borderRadius: 0,
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
+                              if (item.status != PhotoStatus.unmarked)
+                                Positioned(
+                                  right: DarkroomGeometryTokens
+                                      .mobileTileStatusDotInset,
+                                  top: DarkroomGeometryTokens
+                                      .mobileTileStatusDotInset,
+                                  child: Container(
+                                    width: DarkroomGeometryTokens
+                                        .mobileTileStatusDotSize,
+                                    height: DarkroomGeometryTokens
+                                        .mobileTileStatusDotSize,
+                                    decoration: BoxDecoration(
+                                      color: item.status == PhotoStatus.starred
+                                          ? palette.star
+                                          : colors.error,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              );
+                  );
                 },
               ),
             ),

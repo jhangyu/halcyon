@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
@@ -7,72 +5,9 @@ import '../common/anchored_scroll.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../main_surface.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_options_button.dart';
 import 'darkroom_palette.dart';
-
-/// Drag range, ruled R9 in `docs/logs/2026-09-01/mockup/darkroom/NOTES.md`:
-/// range 40-200, default/resting 90. The 40px form is specified in words only
-/// (NOTES.md "R9") and is NOT drawn in the mockup — reproducing its exact
-/// below-90 chip scaling would be invention, not reproduction, so this build
-/// clamps the practical floor at 90 (the drawn range) and flags the 40-89
-/// band as a known gap in the round report rather than guessing its shape.
-const double kDarkroomColumnMinWidth = 90.0;
-const double kDarkroomColumnMaxWidth = 200.0;
-
-/// The column boundary where a second chip column becomes possible (NOTES.md
-/// "Swept across every width in the range" table): 180 = 6 + 78 + 12 + 78 + 6.
-const double kDarkroomTwoColumnWidth = 180.0;
-
-/// The width at which the chip steps from 78x52 to 84x56 without losing a row
-/// (NOTES.md: "84 is the boundary of the safe region"): 192 = 6+84+12+84+6.
-const double kDarkroomChipStepWidth = 192.0;
-
-const double kDarkroomChipAspect = 3 / 2;
-const double kDarkroomFloorChipWidth = 78.0;
-const double kDarkroomCeilingChipWidth = 84.0;
-
-/// The chip width at a given (clamped) column width, per the derived table in
-/// NOTES.md ("Swept across every width in the range").
-double darkroomChipWidthForColumnWidth(double width) {
-  if (width < kDarkroomChipStepWidth) return kDarkroomFloorChipWidth;
-  return kDarkroomCeilingChipWidth;
-}
-
-/// The chip grid's column count at a given (clamped) column width.
-int darkroomGridColumnsForWidth(double width) {
-  return width < kDarkroomTwoColumnWidth ? 1 : 2;
-}
-
-/// The grid's outer padding (all four sides) and the spacing between cells.
-const double kDarkroomGridPadding = 6.0;
-const double kDarkroomGridSpacing = 12.0;
-
-/// The pixel height of one grid ROW at a given column width, including the
-/// spacing that follows it. Derived from exactly the numbers the
-/// `SliverGridDelegateWithFixedCrossAxisCount` below is built with, so the
-/// anchoring arithmetic cannot drift from the layout it is anchoring.
-double darkroomRowExtentForWidth(double width) {
-  final columns = darkroomGridColumnsForWidth(width);
-  final cross =
-      width - 2 * kDarkroomGridPadding - kDarkroomGridSpacing * (columns - 1);
-  final cell = math.max(1.0, cross) / columns;
-  return cell / kDarkroomChipAspect + kDarkroomGridSpacing;
-}
-
-/// Hit width of the resize handle at the column's right edge (mockup: a 5px
-/// painted grip; the hit region is widened here, mirroring gallery's
-/// AD-established 12px target, to keep the handle reliably grabbable).
-const double kDarkroomHandleHitWidth = 12;
-
-/// `.railbtn` geometry, mockup `c2-desktop-dark.html:145-148`: a 32x32 hit box,
-/// 5px radius, a 16px glyph. `.railtop{gap:4px}` (line 149) sets the gap.
-const double kDarkroomRailButtonSize = 32.0;
-const double kDarkroomRailIconSize = 16.0;
-const double kDarkroomRailButtonRadius = 5.0;
-const double kDarkroomRailTopGap = 4.0;
-
-/// `.raildiv` (line 150): a 1px hairline with 1px of air above and below.
-const double kDarkroomRailDividerThickness = 1.0;
 
 /// The `darkroom` theme's wordless picture column (round 2 T13).
 ///
@@ -109,7 +44,7 @@ class _DarkroomColumnState extends State<DarkroomColumn>
   /// stale-offset flicker.
   final AnchoredScrollController _scrollController = AnchoredScrollController();
 
-  int get _columns => darkroomGridColumnsForWidth(widget.width);
+  int get _columns => DarkroomGeometryTokens.gridColumnsForWidth(widget.width);
 
   @override
   ScrollController? get rangeScrollController => _scrollController;
@@ -121,7 +56,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
   int get rangeColumns => _columns;
 
   @override
-  double? get rangeRowExtent => darkroomRowExtentForWidth(widget.width);
+  double? get rangeRowExtent =>
+      DarkroomGeometryTokens.rowExtentForWidth(widget.width);
 
   @override
   void dispose() {
@@ -136,8 +72,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
       anchorSelectedRowOnWidthChange(
         controller: _scrollController,
         strip: widget.surface.strip,
-        columnsFor: darkroomGridColumnsForWidth,
-        rowExtentFor: darkroomRowExtentForWidth,
+        columnsFor: DarkroomGeometryTokens.gridColumnsForWidth,
+        rowExtentFor: DarkroomGeometryTokens.rowExtentForWidth,
         oldWidth: oldWidget.width,
         newWidth: widget.width,
       );
@@ -156,11 +92,16 @@ class _DarkroomColumnState extends State<DarkroomColumn>
       children: [
         Material(
           color: Theme.of(context).colorScheme.surface,
-          elevation: widget.width > kDarkroomColumnMinWidth ? 8 : 0,
+          elevation: widget.width > DarkroomGeometryTokens.columnMinWidth
+              ? DarkroomGeometryTokens.columnElevation
+              : 0,
           child: Padding(
             // `.rail{padding:10px 0 8px}` — vertical only; the grid keeps its
             // own 6px inset so the rail row can span the full width.
-            padding: const EdgeInsets.only(top: 10, bottom: 8),
+            padding: const EdgeInsets.only(
+              top: DarkroomGeometryTokens.railPaddingTop,
+              bottom: DarkroomGeometryTokens.railPaddingBottom,
+            ),
             child: Column(
               children: [
                 Row(
@@ -176,7 +117,7 @@ class _DarkroomColumnState extends State<DarkroomColumn>
                       tooltip: 'Open Folder',
                       onPressed: widget.surface.actions.onOpenFolder,
                     ),
-                    const SizedBox(width: kDarkroomRailTopGap),
+                    const SizedBox(width: DarkroomGeometryTokens.railTopGap),
                     // `actions.menu` is a common-owned widget (AppActionsMenu
                     // in production) whose own PopupMenuButton/IconButton
                     // enforces Material's 48x48 minimum tap target — larger
@@ -185,8 +126,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
                     // matches the other rail buttons without touching
                     // common-owned files.
                     SizedBox(
-                      width: kDarkroomRailButtonSize,
-                      height: kDarkroomRailButtonSize,
+                      width: DarkroomGeometryTokens.railButtonSize,
+                      height: DarkroomGeometryTokens.railButtonSize,
                       child: widget.surface.actions.menu,
                     ),
                   ],
@@ -194,18 +135,19 @@ class _DarkroomColumnState extends State<DarkroomColumn>
                 railDivider(context),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.all(kDarkroomGridPadding),
+                    padding: const EdgeInsets.all(
+                      DarkroomGeometryTokens.gridPadding,
+                    ),
                     child: RepaintBoundary(
                       child: GridView.builder(
                         key: const ValueKey<String>('darkroom-grid'),
                         controller: _scrollController,
                         itemCount: items.length,
-                        gridDelegate:
-                            SliverGridDelegateWithFixedCrossAxisCount(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: _columns,
-                          mainAxisSpacing: kDarkroomGridSpacing,
-                          crossAxisSpacing: kDarkroomGridSpacing,
-                          childAspectRatio: kDarkroomChipAspect,
+                          mainAxisSpacing: DarkroomGeometryTokens.gridSpacing,
+                          crossAxisSpacing: DarkroomGeometryTokens.gridSpacing,
+                          childAspectRatio: DarkroomGeometryTokens.chipAspect,
                         ),
                         itemBuilder: (context, index) {
                           noteBuiltIndex(index);
@@ -231,22 +173,20 @@ class _DarkroomColumnState extends State<DarkroomColumn>
           right: 0,
           top: 0,
           bottom: 0,
-          width: kDarkroomHandleHitWidth,
+          width: DarkroomGeometryTokens.handleHitWidth,
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanUpdate: (details) =>
-                  widget.onWidthDelta(details.delta.dx),
+              onPanUpdate: (details) => widget.onWidthDelta(details.delta.dx),
               child: Align(
                 alignment: Alignment.centerRight,
                 child: Container(
                   key: const ValueKey<String>('darkroom-grip'),
-                  width: 5,
+                  width: DarkroomGeometryTokens.handleGripWidth,
                   height: double.infinity,
-                  color: Theme.of(context).colorScheme.outline.withValues(
-                    alpha: 0.0,
-                  ),
+                  color: Theme.of(context).colorScheme.outline
+                      .withValues(alpha: 0.0),
                 ),
               ),
             ),
@@ -273,7 +213,7 @@ class _DarkroomColumnState extends State<DarkroomColumn>
         key: buttonKey,
         icon: Icon(
           icon,
-          size: kDarkroomRailIconSize,
+          size: DarkroomGeometryTokens.railIconSize,
           color: palette.textFaint, // --faint
         ),
         onPressed: onPressed,
@@ -284,11 +224,16 @@ class _DarkroomColumnState extends State<DarkroomColumn>
         style: ButtonStyle(
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           fixedSize: const WidgetStatePropertyAll<Size>(
-            Size(kDarkroomRailButtonSize, kDarkroomRailButtonSize),
+            Size(
+              DarkroomGeometryTokens.railButtonSize,
+              DarkroomGeometryTokens.railButtonSize,
+            ),
           ),
           shape: WidgetStatePropertyAll<OutlinedBorder>(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(kDarkroomRailButtonRadius),
+              borderRadius: BorderRadius.circular(
+                DarkroomGeometryTokens.railButtonRadius,
+              ),
             ),
           ),
           // `.railbtn:hover{color:var(--text);background:var(--surface)}`
@@ -309,11 +254,11 @@ class _DarkroomColumnState extends State<DarkroomColumn>
     final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(
-        vertical: 1,
-        horizontal: kDarkroomGridPadding,
+        vertical: DarkroomGeometryTokens.railDividerVerticalPadding,
+        horizontal: DarkroomGeometryTokens.gridPadding,
       ),
       child: SizedBox(
-        height: kDarkroomRailDividerThickness,
+        height: DarkroomGeometryTokens.railDividerThickness,
         width: double.infinity,
         child: ColoredBox(
           // --line-soft: the hairline at reduced weight.
@@ -338,10 +283,14 @@ class _DarkroomColumnState extends State<DarkroomColumn>
       child: Container(
         key: ValueKey<String>('darkroom-chip-${item.id}'),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(2),
+          borderRadius: BorderRadius.circular(
+            DarkroomGeometryTokens.chipBorderRadius,
+          ),
           border: Border.all(
             color: isSelected ? colors.primary : colors.outlineVariant,
-            width: isSelected ? 2 : 1,
+            width: isSelected
+                ? DarkroomGeometryTokens.chipSelectedBorderWidth
+                : DarkroomGeometryTokens.chipBorderWidth,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -356,15 +305,19 @@ class _DarkroomColumnState extends State<DarkroomColumn>
               fit: BoxFit.cover,
               clipBehavior: Clip.hardEdge,
               child: SizedBox(
-                width: 200,
-                height: 200 / kDarkroomChipAspect,
+                width: DarkroomGeometryTokens.chipDecodeEdge,
+                height:
+                    DarkroomGeometryTokens.chipDecodeEdge /
+                    DarkroomGeometryTokens.chipAspect,
                 child: StripTile(
                   strip: strip,
                   id: item.id,
                   builder: (context, payload) => PhotoThumbnail(
                     payload: payload,
-                    width: 200,
-                    height: 200 / kDarkroomChipAspect,
+                    width: DarkroomGeometryTokens.chipDecodeEdge,
+                    height:
+                        DarkroomGeometryTokens.chipDecodeEdge /
+                        DarkroomGeometryTokens.chipAspect,
                     borderRadius: 0,
                   ),
                 ),
@@ -372,8 +325,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
             ),
             if (item.status != PhotoStatus.unmarked)
               Positioned(
-                right: 4,
-                top: 4,
+                right: DarkroomGeometryTokens.chipStatusDotInset,
+                top: DarkroomGeometryTokens.chipStatusDotInset,
                 child: _statusDot(item, colors, palette),
               ),
           ],
@@ -393,8 +346,8 @@ class _DarkroomColumnState extends State<DarkroomColumn>
       PhotoStatus.unmarked => colors.outlineVariant,
     };
     return Container(
-      width: 8,
-      height: 8,
+      width: DarkroomGeometryTokens.chipStatusDotSize,
+      height: DarkroomGeometryTokens.chipStatusDotSize,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }

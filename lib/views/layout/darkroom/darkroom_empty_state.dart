@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
 /// The `darkroom` theme's welcome screen (mockup frame 6, NOTES.md "Frame 6 —
@@ -28,14 +29,16 @@ class DarkroomEmptyState extends StatelessWidget {
           // Empty mount at the photo's own 3:2 (432x288 in the mockup).
           Container(
             key: const ValueKey<String>('darkroom-welcome-mount'),
-            width: 288,
-            height: 192,
+            width: DarkroomGeometryTokens.welcomeMountWidth,
+            height: DarkroomGeometryTokens.welcomeMountHeight,
             decoration: BoxDecoration(
               color: palette.stage,
               border: Border.all(color: colors.outline, width: 1),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(
+            height: DarkroomGeometryTokens.welcomeMountToKickerGap,
+          ),
           Text(
             'DARKROOM',
             style: TextStyle(
@@ -45,7 +48,9 @@ class DarkroomEmptyState extends StatelessWidget {
               color: palette.textFaint,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(
+            height: DarkroomGeometryTokens.welcomeKickerToHeadlineGap,
+          ),
           Text(
             'Open a folder to begin',
             style: TextStyle(
@@ -54,14 +59,23 @@ class DarkroomEmptyState extends StatelessWidget {
               color: colors.onSurface,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(
+            height: DarkroomGeometryTokens.welcomeHeadlineToSentenceGap,
+          ),
           Text(
             'Your photos, one at a time, nothing else on screen.',
             style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
           ),
-          const SizedBox(height: 18),
-          SizedBox(width: 44, child: Divider(color: colors.outlineVariant)),
-          const SizedBox(height: 18),
+          const SizedBox(
+            height: DarkroomGeometryTokens.welcomeSentenceToDividerGap,
+          ),
+          SizedBox(
+            width: DarkroomGeometryTokens.welcomeDividerWidth,
+            child: Divider(color: colors.outlineVariant),
+          ),
+          const SizedBox(
+            height: DarkroomGeometryTokens.welcomeDividerToButtonGap,
+          ),
           // Single-child row: the button must never share a Row with the
           // shortcut hint (the gallery off-axis defect NOTES.md warns
           // against — "centring a row centres the ROW").
@@ -74,7 +88,7 @@ class DarkroomEmptyState extends StatelessWidget {
             ),
             child: const Text('Open Folder'),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: DarkroomGeometryTokens.welcomeButtonToHintGap),
           Text(
             'or drop a folder onto the window',
             style: TextStyle(fontSize: 11, color: palette.textFaint),

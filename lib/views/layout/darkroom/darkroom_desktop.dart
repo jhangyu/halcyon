@@ -6,6 +6,7 @@ import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
 import 'darkroom_column.dart';
+import 'darkroom_geometry.dart';
 import 'darkroom_palette.dart';
 
 /// Key for the starred/trashed counter `Positioned(right: 24, bottom: 20)`
@@ -16,9 +17,6 @@ import 'darkroom_palette.dart';
 const ValueKey<String> kDarkroomCounterKey = ValueKey<String>(
   'darkroom.counter',
 );
-
-/// `.verdict{right:24px;top:24px}` — mockup `c2-desktop-dark.html:226-230`.
-const double kDarkroomVerdictInset = 24.0;
 
 /// `.vkey` — the keyboard hint drawn beside the marks (markup line 465).
 const String kDarkroomVerdictKeyHint = 'S · X';
@@ -44,17 +42,16 @@ class DarkroomDesktopSurface extends StatefulWidget {
   final MainSurface surface;
 
   @override
-  State<DarkroomDesktopSurface> createState() =>
-      _DarkroomDesktopSurfaceState();
+  State<DarkroomDesktopSurface> createState() => _DarkroomDesktopSurfaceState();
 }
 
 class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
     with ResizableColumnDrag<DarkroomDesktopSurface> {
   @override
-  double get columnMinWidth => kDarkroomColumnMinWidth;
+  double get columnMinWidth => DarkroomGeometryTokens.columnMinWidth;
 
   @override
-  double get columnMaxWidth => kDarkroomColumnMaxWidth;
+  double get columnMaxWidth => DarkroomGeometryTokens.columnMaxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -70,15 +67,12 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           top: 0,
           right: 0,
           bottom: 0,
-          child: DecodeSizeFreeze(
-            frozen: dragActive,
-            child: surface.viewport,
-          ),
+          child: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
         ),
         // R4 EXIF caption, floating over the photo — desktop: bottom-left.
         Positioned(
-          left: viewportLeft + 22,
-          bottom: 20,
+          left: viewportLeft + DarkroomGeometryTokens.captionInsetLeft,
+          bottom: DarkroomGeometryTokens.captionBottom,
           child: DefaultTextStyle(
             style: TextStyle(color: palette.photoInk),
             child: ExifCaption(
@@ -98,20 +92,21 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 letterSpacing: 0.01 * 11,
                 color: palette.photoInkDim,
               ),
-              detailGap: 4, // mockup padding-top:4px
+              detailGap: DarkroomGeometryTokens
+                  .captionDetailGap, // mockup padding-top:4px
             ),
           ),
         ),
         // Mockup `.counter`: right:24 bottom:20, progress over the tallies.
         Positioned(
-          right: 24,
-          bottom: 20,
+          right: DarkroomGeometryTokens.counterRight,
+          bottom: DarkroomGeometryTokens.counterBottom,
           child: _buildCounter(surface, palette),
         ),
         // Transient status toast, floats over the photo.
         Positioned(
-          left: viewportLeft + 16,
-          top: 20,
+          left: viewportLeft + DarkroomGeometryTokens.toastInsetLeft,
+          top: DarkroomGeometryTokens.toastTop,
           child: surface.statusOverlay,
         ),
         // The wordless picture column. It owns [0, columnWidth]; the photo
@@ -131,8 +126,8 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
         // Star/trash verdict cluster — floating over the photo, right-anchored,
         // so it is unaffected by the column width.
         Positioned(
-          right: kDarkroomVerdictInset,
-          top: kDarkroomVerdictInset,
+          right: DarkroomGeometryTokens.verdictInset,
+          top: DarkroomGeometryTokens.verdictInset,
           child: _buildActionsCluster(context, surface, palette),
         ),
       ],
@@ -170,7 +165,9 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             shadows: shadows,
           ),
         ),
-        const SizedBox(height: 3), // mockup padding-top:3px
+        const SizedBox(
+          height: DarkroomGeometryTokens.counterLineGap,
+        ), // mockup padding-top:3px
         Text(
           '${identity.starredCount} starred · ${identity.trashedCount} marked',
           style: TextStyle(
@@ -198,14 +195,16 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
       decoration: BoxDecoration(
         // --veil
         color: colors.surface.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(
+          DarkroomGeometryTokens.verdictRadius,
+        ),
         border: Border.all(color: colors.outlineVariant), // --line
       ),
       child: Padding(
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.all(DarkroomGeometryTokens.verdictPadding),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          spacing: 4,
+          spacing: DarkroomGeometryTokens.verdictSpacing,
           children: [
             _clusterButton(
               context,
@@ -237,16 +236,22 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
             ),
             // `.vsep{width:1px;height:18px;margin:0 3px}`
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.symmetric(
+                horizontal:
+                    DarkroomGeometryTokens.verdictSeparatorHorizontalPadding,
+              ),
               child: SizedBox(
-                width: 1,
-                height: 18,
+                width: DarkroomGeometryTokens.verdictSeparatorWidth,
+                height: DarkroomGeometryTokens.verdictSeparatorHeight,
                 child: ColoredBox(color: colors.outlineVariant),
               ),
             ),
             // `.vkey` — 9.5px, .08em tracking, --faint, padding 0 6px 0 2px.
             Padding(
-              padding: const EdgeInsets.only(left: 2, right: 6),
+              padding: const EdgeInsets.only(
+                left: DarkroomGeometryTokens.verdictKeyHintPaddingLeft,
+                right: DarkroomGeometryTokens.verdictKeyHintPaddingRight,
+              ),
               child: Text(
                 kDarkroomVerdictKeyHint,
                 key: const ValueKey<String>('darkroom-verdict-key-hint'),
@@ -276,16 +281,29 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
     return Tooltip(
       message: tooltip,
       child: IconButton(
-        icon: Icon(icon, size: 17, color: iconColor ?? colors.onSurfaceVariant),
+        icon: Icon(
+          icon,
+          size: DarkroomGeometryTokens.verdictIconSize,
+          color: iconColor ?? colors.onSurfaceVariant,
+        ),
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         style: ButtonStyle(
-          fixedSize: const WidgetStatePropertyAll<Size>(Size(34, 34)),
+          fixedSize: const WidgetStatePropertyAll<Size>(
+            Size(
+              DarkroomGeometryTokens.verdictButtonSize,
+              DarkroomGeometryTokens.verdictButtonSize,
+            ),
+          ),
           backgroundColor: background == null
               ? null
               : WidgetStatePropertyAll<Color>(background),
           shape: WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(
+                DarkroomGeometryTokens.verdictButtonRadius,
+              ),
+            ),
           ),
         ),
       ),
