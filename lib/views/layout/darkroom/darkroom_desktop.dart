@@ -329,7 +329,10 @@ class DarkroomCaption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DarkroomPalette.of(context);
-    final type = layout.type;
+    // The module may shrink a line's font to fit; tracking follows the line.
+    final captionLines = layout['caption'].lines!;
+    double fontOf(String name) =>
+        captionLines.firstWhere((line) => line.name == name).fontSize!;
     return Align(
       alignment: Alignment.bottomLeft,
       child: DefaultTextStyle(
@@ -343,13 +346,15 @@ class DarkroomCaption extends StatelessWidget {
           // Mockup `.caption .fn`: letter-spacing .005em.
           titleStyle: TextStyle(
             letterSpacing:
-                DarkroomGeometryTokens.captionTitleTracking * type.title,
+                DarkroomGeometryTokens.captionTitleTracking *
+                fontOf('fileName'),
             color: palette.photoInk,
           ),
           // Mockup `.exifcap`: letter-spacing .01em, --photo-ink-dim.
           detailStyle: TextStyle(
             letterSpacing:
-                DarkroomGeometryTokens.captionDetailTracking * type.detail,
+                DarkroomGeometryTokens.captionDetailTracking *
+                fontOf('exposure'),
             color: palette.photoInkDim,
           ),
         ),
