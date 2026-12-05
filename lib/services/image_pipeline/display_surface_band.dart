@@ -223,11 +223,16 @@ class DisplaySurfaceBand extends ChangeNotifier {
     final path = entry.item.bestFileToLoad!.path;
     try {
       final surface = entry.surface ??= await _createSurface();
-      await surface.decodeFile(
-        path,
-        exifOrientation: await _orientationFor(entry.item),
-      );
-      entry.state = _EntryState.ready;
+      final exifOrientation = await _orientationFor(entry.item);
+      // The slot left the band while the surface was being made: no decode
+      // (it would allocate a full-size texture only to release it), and the
+      // stale check below releases the surface.
+      if (entry.evicted || generation != _generation || _disposed) {
+        entry.state = _EntryState.failed;
+      } else {
+        await surface.decodeFile(path, exifOrientation: exifOrientation);
+        entry.state = _EntryState.ready;
+      }
     } catch (error) {
       // The viewer keeps the interim (thumbnail) display for this file, the
       // same outcome as a failed tier-2 upgrade; the failure is reported, and
