@@ -76,7 +76,6 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
 
     return GutterScaffold(
       axis: layout.strip.axis,
-      columnWidth: layout.columnWidth,
       columnRect: _rectOf(layout['column']),
       viewportRect: _rectOf(layout['viewport']),
       viewport: PhotoPlacement.fromLayout(
