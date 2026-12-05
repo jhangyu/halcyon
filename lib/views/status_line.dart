@@ -7,7 +7,9 @@ import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 import '../models/status_message.dart';
 
-/// Bottom-of-window transient status line, replacing SnackBar.
+/// The transient status toast, replacing SnackBar. It fills the layout's
+/// `statusToast` region (top centre of the viewport): the surface places it
+/// in that rectangle and the toast keeps no margins of its own.
 ///
 /// SnackBar was swapped out for two reasons: its fade-out is hardcoded to
 /// 250ms (the design calls for 500ms), and its default M3 colours sat too
@@ -40,6 +42,19 @@ class StatusLine extends StatefulWidget {
   /// file name plus an OS error such as `No such file or directory (errno 2)`.
   static const failureVisibleDuration = Duration(seconds: 5);
   static const fadeDuration = Duration(milliseconds: 500);
+
+  /// The `statusToast` region height at chrome scale 1 (the layout module's
+  /// toast height). The toast reads its scale as region height / this.
+  static const double barBaseHeight = 32;
+
+  /// Lengths at chrome scale 1, multiplied by the scale.
+  static const double textBaseSize = 13;
+  static const double horizontalPaddingBase = 16;
+  static const double gapBase = 12;
+  static const double buttonPaddingBase = 8;
+  static const double cornerRadiusBase = 8;
+  static const double shadowBlurBase = 20;
+  static const double shadowOffsetBase = 6;
 
   @override
   State<StatusLine> createState() => _StatusLineState();
@@ -100,80 +115,111 @@ class _StatusLineState extends State<StatusLine> {
         ? const Color(0xFFA85D00) // amber dark enough to read on a light bar
         : const Color(0xFFFFD34D);
 
-    return IgnorePointer(
-      ignoring: !_visible,
-      child: AnimatedOpacity(
-        opacity: _visible ? 1 : 0,
-        duration: StatusLine.fadeDuration,
-        // Drop the widget once faded out so it can't swallow hit tests.
-        onEnd: () {
-          if (!_visible && mounted) setState(() => _message = null);
-        },
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 16, left: 24, right: 24),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: barColor,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x4D000000),
-                blurRadius: 20,
-                offset: Offset(0, 6),
-              ),
-            ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final barWidth = constraints.maxWidth;
+        final barHeight = constraints.maxHeight;
+        assert(
+          barWidth.isFinite && barHeight.isFinite,
+          'StatusLine: expected the statusToast region rectangle, got '
+          'unbounded constraints $constraints',
+        );
+        // Every length is its s = 1 value times the layout's chrome scale,
+        // which is the region height over its s = 1 height.
+        final scale = barHeight / StatusLine.barBaseHeight;
+        final fontSize = StatusLine.textBaseSize * scale;
+        final gap = StatusLine.gapBase * scale;
+        final buttonStyle = TextButton.styleFrom(
+          foregroundColor: accentColor,
+          textStyle: TextStyle(fontSize: fontSize),
+          padding: EdgeInsets.symmetric(
+            horizontal: StatusLine.buttonPaddingBase * scale,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text.rich(
-                  TextSpan(
-                    children: emphasisSpans(message.text, accentColor),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        );
+        // The bar is the region: its width, at least its height. A message
+        // that wraps grows the bar downward instead of being cut, so a
+        // failure reason stays readable.
+        return OverflowBox(
+          alignment: Alignment.topCenter,
+          minWidth: barWidth,
+          maxWidth: barWidth,
+          minHeight: barHeight,
+          maxHeight: double.infinity,
+          child: IgnorePointer(
+            ignoring: !_visible,
+            child: AnimatedOpacity(
+              opacity: _visible ? 1 : 0,
+              duration: StatusLine.fadeDuration,
+              // Drop the widget once faded out so it can't swallow hit tests.
+              onEnd: () {
+                if (!_visible && mounted) setState(() => _message = null);
+              },
+              child: Container(
+                // No vertical padding: the bar's minimum height is the
+                // region's, and the row is centred in it.
+                padding: EdgeInsets.symmetric(
+                  horizontal: StatusLine.horizontalPaddingBase * scale,
+                ),
+                decoration: BoxDecoration(
+                  color: barColor,
+                  borderRadius: BorderRadius.circular(
+                    StatusLine.cornerRadiusBase * scale,
                   ),
-                  style: TextStyle(color: textColor, fontSize: 13),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0x4D000000),
+                      blurRadius: StatusLine.shadowBlurBase * scale,
+                      offset: Offset(0, StatusLine.shadowOffsetBase * scale),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          children: emphasisSpans(message.text, accentColor),
+                        ),
+                        style: TextStyle(color: textColor, fontSize: fontSize),
+                      ),
+                    ),
+                    if (message.revealPath != null) ...[
+                      SizedBox(width: gap),
+                      TextButton(
+                        onPressed: () async {
+                          final reveal =
+                              widget.revealInFinder ?? revealInFileManager;
+                          final path = message.revealPath!;
+                          final capturedContext = context;
+                          final failure = await reveal(path);
+                          if (failure != null && capturedContext.mounted) {
+                            capturedContext.read<AppState>().showStatus(
+                                  StatusMessage(failure),
+                                );
+                          }
+                        },
+                        style: buttonStyle,
+                        child: const Text('顯示'),
+                      ),
+                    ],
+                    if (message.actionLabel != null) ...[
+                      SizedBox(width: gap),
+                      TextButton(
+                        onPressed: message.onAction,
+                        style: buttonStyle,
+                        child: Text(message.actionLabel!),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              if (message.revealPath != null) ...[
-                const SizedBox(width: 12),
-                TextButton(
-                  onPressed: () async {
-                    final reveal = widget.revealInFinder ?? revealInFileManager;
-                    final path = message.revealPath!;
-                    final capturedContext = context;
-                    final failure = await reveal(path);
-                    if (failure != null && capturedContext.mounted) {
-                      capturedContext.read<AppState>().showStatus(
-                            StatusMessage(failure),
-                          );
-                    }
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor: accentColor,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: const Text('顯示'),
-                ),
-              ],
-              if (message.actionLabel != null) ...[
-                const SizedBox(width: 12),
-                TextButton(
-                  onPressed: message.onAction,
-                  style: TextButton.styleFrom(
-                    foregroundColor: accentColor,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(message.actionLabel!),
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
