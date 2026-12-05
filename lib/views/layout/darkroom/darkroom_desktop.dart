@@ -76,6 +76,7 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
       ),
       columnSlotKey: AdaptiveRegionStack.keyFor('column'),
       onWidthDelta: resize,
+      innerHandleHitWidth: DarkroomGeometryTokens.handleHitWidth,
       column: DarkroomColumn(layout: layout),
       overlaysAboveColumn: [
         AdaptiveRegionStack(
@@ -137,20 +138,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                   )
                 : const SizedBox.shrink(),
           },
-        ),
-        // Above the filmstrip, which spans the column's right edge and would
-        // otherwise swallow the grip.
-        Positioned.fromRect(
-          rect: _rectOf(layout['column']),
-          child: Stack(
-            children: [
-              ColumnResizeHandle(
-                axis: layout.strip.axis,
-                hitWidth: DarkroomGeometryTokens.handleHitWidth,
-                onWidthDelta: resize,
-              ),
-            ],
-          ),
         ),
       ],
     );
