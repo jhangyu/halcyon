@@ -70,8 +70,8 @@ assertion in `build_apps.py` guards the group size after extraction.
 
 ## 6. Hash-pinned consumption, never "latest"
 
-Two things are pinned independently and both MUST be a reviewable committed
-diff, never resolved automatically at build time:
+Two things are pinned and both MUST be a reviewable committed
+diff (bumped together, section 7), never resolved automatically at build time:
 - the ceyx source commit SHA — `ref:` in `ci.yml`/`release.yml` checkout steps;
 - the asset bytes — per-asset `sha256` in `ceyx_release_pin.json`.
 
@@ -90,13 +90,15 @@ sha256 mismatch (non-zero exit).
 
 ## 7. Ceyx ref bump procedure
 
-Bumping the ceyx `ref` in `ci.yml`/`release.yml` is a separate, reviewable
-commit from bumping `ceyx_release_pin.json`. Bump the ref only to a ceyx
-`main` commit that has actually produced the release the pin points at (or
-later); do not bump ref and pin to inconsistent points in ceyx history.
+The ceyx `ref` and the pin file are bumped together in ONE commit (user ruling
+2026-12-05), so they can never point at inconsistent ceyx history. The four
+sites are `ref:` in `ci.yml` (x2) and `release.yml`, and
+`scripts/ceyx_release_pin.json`, regenerated with
+`python3 scripts/build_apps.py --ceyx-release <tag>` using an explicit tag
+(section 6). The `ref` is the ceyx commit that the release tag points at.
 
-Verify: `git log -1 --format=%H` at the pinned `ref` is an ancestor-or-equal
-of, or postdates, the commit that tagged the release named in the pin.
+Verify: the three `ref:` SHAs are equal, and equal
+`git rev-parse <tag>^{commit}` in ceyx for the `tag` in the pin file.
 
 ## 8. Triggers must match intent
 
