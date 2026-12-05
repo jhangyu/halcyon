@@ -485,7 +485,7 @@ LayoutRegion _region(
 
 // --- §4 size class ---------------------------------------------------------------
 
-SizeClass _sizeClassFor(double width, double height, InputKind input) {
+SizeClass sizeClassFor(double width, double height, InputKind input) {
   final shortEdge = math.min(width, height);
   return SizeClass(
     mode: width >= height ? LayoutMode.column : LayoutMode.stack,
@@ -1464,7 +1464,7 @@ AdaptiveLayout computeLayout(
       'got $logicalWidth, $logicalHeight, $devicePixelRatio',
     );
   }
-  final sizeClass = _sizeClassFor(logicalWidth, logicalHeight, inputKind);
+  final sizeClass = sizeClassFor(logicalWidth, logicalHeight, inputKind);
   final tokens = _tokensFor(theme, sizeClass.chromeScale, inputKind);
   final context = _Context(
     width: logicalWidth,
