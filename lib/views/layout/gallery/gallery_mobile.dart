@@ -7,6 +7,7 @@ import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../gallery/gallery_palette.dart';
 import '../main_surface.dart';
+import 'gallery_geometry.dart';
 
 /// The `gallery` theme's mobile arrangement (round 3), from
 /// `docs/logs/2026-09-01/mockup/gallery/c3-mobile-{light,dark}.html`.
@@ -40,30 +41,21 @@ class GalleryMobileSurface extends StatefulWidget {
   State<GalleryMobileSurface> createState() => _GalleryMobileSurfaceState();
 }
 
-/// Chip geometry off the mockup (`.fr{width:60px;height:46px}`,
-/// `.fr.here{width:78px;height:62px}`).
-const double kGalleryMobileChipWidth = 60;
-const double kGalleryMobileChipHeight = 46;
-const double kGalleryMobileChipWidthSelected = 78;
-const double kGalleryMobileChipHeightSelected = 62;
-
-/// Same constant decode request as the desktop chip (AD-011 red line): the
-/// bitmap is requested once at 200px long edge and scaled down by layout,
-/// never re-requested at the live chip size.
-const double kGalleryMobileChipDecodeWidth = 200;
-
 /// Test key on the summoned filmstrip (`.strip`, only present while the
 /// chrome is on).
-const ValueKey<String> kGalleryMobileStripKey =
-    ValueKey<String>('gallery.mobile.strip');
+const ValueKey<String> kGalleryMobileStripKey = ValueKey<String>(
+  'gallery.mobile.strip',
+);
 
 /// Test key on the wall label (`.label`).
-const ValueKey<String> kGalleryMobileLabelKey =
-    ValueKey<String>('gallery.mobile.label');
+const ValueKey<String> kGalleryMobileLabelKey = ValueKey<String>(
+  'gallery.mobile.label',
+);
 
 /// Test key on the centre-tap target that toggles the chrome.
-const ValueKey<String> kGalleryMobileTapZoneKey =
-    ValueKey<String>('gallery.mobile.tapzone');
+const ValueKey<String> kGalleryMobileTapZoneKey = ValueKey<String>(
+  'gallery.mobile.tapzone',
+);
 
 class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
     with VisibleRangeReporter<GalleryMobileSurface> {
@@ -119,17 +111,19 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
             left: 0,
             right: 0,
             top: 0,
-            height: 92,
+            height: GalleryGeometryTokens.mobileStripHeight,
             child: _buildStrip(context, surface, colors),
           ),
         // Wall label — always shown (not chrome-gated in the mockup).
         Positioned(
           key: kGalleryMobileLabelKey,
-          left: 22,
-          bottom: 34,
-          width: 250,
+          left: GalleryGeometryTokens.mobileLabelLeft,
+          bottom: GalleryGeometryTokens.mobileLabelBottom,
+          width: GalleryGeometryTokens.mobileLabelWidth,
           child: Container(
-            padding: const EdgeInsets.only(left: 11),
+            padding: const EdgeInsets.only(
+              left: GalleryGeometryTokens.mobileLabelLeftPadding,
+            ),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(color: colors.outline), // --hair-strong
@@ -144,29 +138,36 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
-                    letterSpacing: 0.02 * 12.5,
+                    fontSize: GalleryGeometryTokens.mobileLabelNameFontSize,
+                    letterSpacing:
+                        GalleryGeometryTokens.mobileLabelNameLetterSpacingEm *
+                        GalleryGeometryTokens.mobileLabelNameFontSize,
                     color: colors.onSurface,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(
+                  height: GalleryGeometryTokens.mobileLabelLineGap,
+                ),
                 Text(
                   identity == null
                       ? ''
                       : '${identity.indexInFolder} of ${identity.folderCount}',
                   style: TextStyle(
-                    fontSize: 9.5,
-                    letterSpacing: 0.1 * 9.5,
+                    fontSize: GalleryGeometryTokens.mobileLabelCountFontSize,
+                    letterSpacing:
+                        GalleryGeometryTokens.mobileLabelCountLetterSpacingEm *
+                        GalleryGeometryTokens.mobileLabelCountFontSize,
                     color: palette.textFaint,
                   ),
                 ),
-                const SizedBox(height: 4),
-                // R4: EXIF caption, mobile compact path.
-                ExifCaption(
-                  exif: identity?.exif,
-                  compact: true,
+                const SizedBox(
+                  height: GalleryGeometryTokens.mobileLabelLineGap,
                 ),
-                const SizedBox(height: 3),
+                // R4: EXIF caption, mobile compact path.
+                ExifCaption(exif: identity?.exif, compact: true),
+                const SizedBox(
+                  height: GalleryGeometryTokens.mobileLabelMarksGap,
+                ),
                 _buildMarksRow(context, surface, palette, colors),
               ],
             ),
@@ -175,9 +176,9 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
         // Transient status toast, unchanged position semantics (left-anchored
         // above the label).
         Positioned(
-          left: 22,
-          bottom: 12,
-          right: 22,
+          left: GalleryGeometryTokens.mobileToastLeft,
+          bottom: GalleryGeometryTokens.mobileToastBottom,
+          right: GalleryGeometryTokens.mobileToastRight,
           child: surface.statusOverlay,
         ),
       ],
@@ -202,26 +203,28 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
           onTap: actions.onStar,
           child: Icon(
             isStarred ? Icons.star : Icons.star_border,
-            size: 18,
+            size: GalleryGeometryTokens.mobileMarkIconSize,
             color: isStarred ? palette.star : palette.textFaint,
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: GalleryGeometryTokens.mobileMarkGap),
         GestureDetector(
           key: const ValueKey<String>('gallery-mobile-trash'),
           onTap: actions.onTrash,
           child: Icon(
             isTrashed ? Icons.delete : Icons.delete_outline,
-            size: 18,
+            size: GalleryGeometryTokens.mobileMarkIconSize,
             color: isTrashed ? colors.error : palette.textFaint,
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: GalleryGeometryTokens.mobileMarkGap),
         Text(
           'Options',
           style: TextStyle(
-            fontSize: 9.5,
-            letterSpacing: 0.1 * 9.5,
+            fontSize: GalleryGeometryTokens.mobileLabelCountFontSize,
+            letterSpacing:
+                GalleryGeometryTokens.mobileLabelCountLetterSpacingEm *
+                GalleryGeometryTokens.mobileLabelCountFontSize,
             color: palette.textFaint,
           ),
         ),
@@ -238,7 +241,9 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
     final items = strip.items;
     return Container(
       color: colors.surface.withValues(alpha: 0.92), // --edge-veil
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GalleryGeometryTokens.mobileStripHorizontalPadding,
+      ),
       alignment: Alignment.center,
       child: RepaintBoundary(
         child: ListView.builder(
@@ -246,60 +251,71 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
           scrollDirection: Axis.horizontal,
           itemCount: items.length,
           itemBuilder: (context, index) {
-        noteBuiltIndex(index);
-        final item = items[index];
-        final selected = item.id == strip.selectedId;
-        final width = selected
-            ? kGalleryMobileChipWidthSelected
-            : kGalleryMobileChipWidth;
-        final height = selected
-            ? kGalleryMobileChipHeightSelected
-            : kGalleryMobileChipHeight;
-        return Padding(
-          padding: const EdgeInsets.only(right: 6),
-          // Center: a horizontal ListView hands its children TIGHT cross-
-          // axis constraints (the strip's own 92px height), which would
-          // otherwise stretch the chip's Container past its own explicit
-          // height (the "selected chip renders at 92 instead of 62" bug).
-          // Center relaxes that to a loose upper bound, so the chip's own
-          // height wins.
-          child: Center(
-            child: GestureDetector(
-              key: ValueKey<String>('gallery-mobile-chip-tap-${item.id}'),
-              onTap: () => strip.onSelect(item.id),
-              child: Container(
-                key: ValueKey<String>('gallery-mobile-chip-${item.id}'),
-                width: width,
-                height: height,
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    color: selected ? colors.primary : colors.outlineVariant,
-                    width: selected ? 2 : 1,
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: FittedBox(
-                  fit: BoxFit.cover,
-                  clipBehavior: Clip.hardEdge,
-                  child: SizedBox(
-                    width: kGalleryMobileChipDecodeWidth,
-                    height: kGalleryMobileChipDecodeWidth * 2 / 3,
-                    child: StripTile(
-                      strip: strip,
-                      id: item.id,
-                      builder: (context, payload) => PhotoThumbnail(
-                        payload: payload,
-                        width: kGalleryMobileChipDecodeWidth,
-                        height: kGalleryMobileChipDecodeWidth * 2 / 3,
-                        borderRadius: 0,
+            noteBuiltIndex(index);
+            final item = items[index];
+            final selected = item.id == strip.selectedId;
+            final width = selected
+                ? GalleryGeometryTokens.mobileChipWidthSelected
+                : GalleryGeometryTokens.mobileChipWidth;
+            final height = selected
+                ? GalleryGeometryTokens.mobileChipHeightSelected
+                : GalleryGeometryTokens.mobileChipHeight;
+            return Padding(
+              padding: const EdgeInsets.only(
+                right: GalleryGeometryTokens.mobileChipGap,
+              ),
+              // Center: a horizontal ListView hands its children TIGHT cross-
+              // axis constraints (the strip's own 92px height), which would
+              // otherwise stretch the chip's Container past its own explicit
+              // height (the "selected chip renders at 92 instead of 62" bug).
+              // Center relaxes that to a loose upper bound, so the chip's own
+              // height wins.
+              child: Center(
+                child: GestureDetector(
+                  key: ValueKey<String>('gallery-mobile-chip-tap-${item.id}'),
+                  onTap: () => strip.onSelect(item.id),
+                  child: Container(
+                    key: ValueKey<String>('gallery-mobile-chip-${item.id}'),
+                    width: width,
+                    height: height,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: selected
+                            ? colors.primary
+                            : colors.outlineVariant,
+                        width: selected
+                            ? GalleryGeometryTokens
+                                  .mobileChipSelectedBorderWidth
+                            : GalleryGeometryTokens.mobileChipBorderWidth,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: FittedBox(
+                      fit: BoxFit.cover,
+                      clipBehavior: Clip.hardEdge,
+                      child: SizedBox(
+                        width: GalleryGeometryTokens.mobileChipDecodeWidth,
+                        height:
+                            GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
+                        child: StripTile(
+                          strip: strip,
+                          id: item.id,
+                          builder: (context, payload) => PhotoThumbnail(
+                            payload: payload,
+                            width: GalleryGeometryTokens.mobileChipDecodeWidth,
+                            height:
+                                GalleryGeometryTokens.mobileChipDecodeWidth *
+                                2 /
+                                3,
+                            borderRadius: 0,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        );
+            );
           },
         ),
       ),
@@ -331,7 +347,9 @@ class _GalleryMobileWelcome extends StatelessWidget {
       color: palette.mat, // --mat
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
+          padding: const EdgeInsets.symmetric(
+            horizontal: GalleryGeometryTokens.welcomeHorizontalPadding,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -341,14 +359,16 @@ class _GalleryMobileWelcome extends StatelessWidget {
               // scales).
               Container(
                 key: mountKey,
-                width: 300,
-                height: 200,
+                width: GalleryGeometryTokens.welcomeMountWidth,
+                height: GalleryGeometryTokens.welcomeMountHeight,
                 decoration: BoxDecoration(
                   color: theme.scaffoldBackgroundColor,
                   border: Border.all(color: colors.outline),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(9),
+                  padding: const EdgeInsets.all(
+                    GalleryGeometryTokens.welcomeMountInset,
+                  ),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       border: Border.all(color: colors.outlineVariant),
@@ -356,41 +376,53 @@ class _GalleryMobileWelcome extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(
+                height: GalleryGeometryTokens.welcomeAfterMountGap,
+              ),
               Text(
                 'Halcyon'.toUpperCase(),
                 style: TextStyle(
-                  fontSize: 9,
-                  letterSpacing: 0.22 * 9,
+                  fontSize: GalleryGeometryTokens.welcomeBrandFontSize,
+                  letterSpacing:
+                      GalleryGeometryTokens.welcomeBrandLetterSpacingEm *
+                      GalleryGeometryTokens.welcomeBrandFontSize,
                   color: palette.textFaint,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: GalleryGeometryTokens.welcomeBrandGap),
               Text(
                 'No folder open',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 18,
+                  fontSize: GalleryGeometryTokens.welcomeTitleFontSize,
                   fontWeight: FontWeight.w500,
-                  letterSpacing: 0.01 * 18,
+                  letterSpacing:
+                      GalleryGeometryTokens.welcomeTitleLetterSpacingEm *
+                      GalleryGeometryTokens.welcomeTitleFontSize,
                   color: colors.onSurface,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: GalleryGeometryTokens.welcomeTitleGap),
               Text(
                 'Open a folder of RAW or JPEG files to browse it, star the '
                 'keepers, mark the rejects, then copy or move what you kept.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 12,
-                  height: 1.6,
-                  letterSpacing: 0.02 * 12,
+                  fontSize: GalleryGeometryTokens.welcomeBodyFontSize,
+                  height: GalleryGeometryTokens.welcomeBodyLineHeight,
+                  letterSpacing:
+                      GalleryGeometryTokens.welcomeBodyLetterSpacingEm *
+                      GalleryGeometryTokens.welcomeBodyFontSize,
                   color: colors.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 18),
-              Container(width: 40, height: 1, color: colors.outline),
-              const SizedBox(height: 18),
+              const SizedBox(height: GalleryGeometryTokens.welcomeRuleGap),
+              Container(
+                width: GalleryGeometryTokens.welcomeRuleWidth,
+                height: 1,
+                color: colors.outline,
+              ),
+              const SizedBox(height: GalleryGeometryTokens.welcomeRuleGap),
               // Alone on its row (same axis rule as the desktop welcome): no
               // drop-hint / keyboard-shortcut line follows it on mobile.
               Row(
@@ -402,13 +434,24 @@ class _GalleryMobileWelcome extends StatelessWidget {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: colors.primary,
                       foregroundColor: palette.onAccent,
-                      minimumSize: const Size(0, 44),
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      minimumSize: const Size(
+                        0,
+                        GalleryGeometryTokens.welcomeButtonMinHeight,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: GalleryGeometryTokens
+                            .welcomeButtonHorizontalPadding,
+                      ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(5),
+                        borderRadius: BorderRadius.circular(
+                          GalleryGeometryTokens.welcomeButtonRadius,
+                        ),
                       ),
                     ),
-                    icon: const Icon(Icons.folder_open, size: 15),
+                    icon: const Icon(
+                      Icons.folder_open,
+                      size: GalleryGeometryTokens.welcomeButtonIconSize,
+                    ),
                     label: const Text('Open Folder'),
                   ),
                 ],

@@ -8,6 +8,7 @@ import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../gallery/gallery_palette.dart';
 import '../main_surface.dart';
+import 'gallery_geometry.dart';
 
 // USER RULING 2026-09-02, superseding the constant-chip / two-column rule:
 // the chip SCALES with the gutter across the whole 90-200 range, the strip is
@@ -18,13 +19,10 @@ import '../main_surface.dart';
 // rediscovered: a constant chip meant the strip could only ever show MORE
 // frames as it widened, and it kept the chip inside what the thumbnail source
 // supplies (200 physical px on the long edge). Scaling breaks the second
-// property — see [kChipDecodeWidth].
-const double kChipWidth = 74; // the resting chip, at the 90px gutter
-const double kChipAspect = 3 / 2; // 3:2, matching the photos
-const double kChipHeight = kChipWidth / kChipAspect; // 49.33 at rest
+// property — see [GalleryGeometryTokens.chipDecodeWidth].
 
-/// The size the chip's BITMAP is requested at, regardless of how large the
-/// chip is drawn.
+/// The chip's BITMAP size is [GalleryGeometryTokens.chipDecodeWidth],
+/// regardless of how large the chip is drawn.
 ///
 /// USER CLARIFICATION 2026-09-02: sidebar thumbnails are ALREADY produced at a
 /// 200px long edge (`kSidebarThumbnailLongEdge`), and 200 is also
@@ -34,28 +32,16 @@ const double kChipHeight = kChipWidth / kChipAspect; // 49.33 at rest
 /// re-decode, and no freeze mechanism (unlike the viewport, which needs
 /// [DecodeSizeFreeze] because its reported target genuinely changes).
 ///
-/// Requesting at this constant rather than at the live chip width is what
+/// Requesting at a constant rather than at the live chip width is what
 /// makes that true: a `ResizeImage` key derives from the requested size, so a
 /// chip that scaled its REQUEST would mint a new key — and a new decode — on
 /// every drag frame. One constant request, one bitmap, scaled by the layout.
-const double kChipDecodeWidth = 200;
-
-/// The height at which the gutter's fixed sections (cap + identity plate +
-/// the vertical marks stack) exactly fill the column, leaving the filmstrip at
-/// zero. Measured, not guessed: at 300px the `Column` overflowed by 5px and at
-/// 340px it did not. Below this the column scrolls rather than overflowing.
-const double kGalleryColumnMinContentHeight = 320;
-
-/// The width of the resize handle's hit region at the gutter's right edge.
-/// The painted grip is still 1px (see `_buildGrip`); this is the pointer
-/// target only. 5px was too narrow to reliably grab — pointer-downs a pixel or
-/// two off landed in the photo `InteractiveViewer` and became image pans.
-const double kGalleryHandleHitWidth = 12;
-
-/// How far the handle's hit region extends PAST the gutter's right edge, over
-/// the photo viewport, as a dead zone. Owned by the desktop surface (the
-/// gutter's own `Stack` clips, so it cannot paint or hit-test outside itself).
-const double kGalleryHandleOverhang = 4;
+///
+/// The column's minimum content height is where the gutter's fixed sections
+/// (cap + identity plate + the vertical marks stack) exactly fill the column,
+/// leaving the filmstrip at zero. Below it the column scrolls rather than
+/// overflowing. The resize handle's hit width is a pointer target only; the
+/// painted grip stays 1px.
 
 /// The `gallery` theme's filmstrip gutter (T7 of the gallery layout plan).
 ///
@@ -91,7 +77,7 @@ class GalleryColumn extends StatefulWidget {
   final void Function(double dx) onWidthDelta;
 
   // Test-only mutation hook (TC-508c, AC6). When null (the production
-  // default) the chip width is the constant `kChipWidth` at every dragged
+  // default) the chip width is the constant `GalleryGeometryTokens.chipRestingWidth` at every dragged
   // width, byte-equivalent to before this hook existed. Tests may set this
   // to a width-scaled function to prove the "never decreases" sweep in
   // TC-508b actually detects the regression it claims to guard against; it
@@ -105,8 +91,7 @@ class GalleryColumn extends StatefulWidget {
 
 class _GalleryColumnState extends State<GalleryColumn>
     with VisibleRangeReporter<GalleryColumn> {
-  final AnchoredScrollController _scrollController =
-      AnchoredScrollController();
+  final AnchoredScrollController _scrollController = AnchoredScrollController();
 
   @override
   ScrollController? get rangeScrollController => _scrollController;
@@ -124,9 +109,12 @@ class _GalleryColumnState extends State<GalleryColumn>
   /// the gutter and is centred by construction (there is exactly one column).
   double get _chipWidth =>
       GalleryColumn.debugChipWidthForWidth?.call(widget.width) ??
-      math.max(1, widget.width - 2 * _pad);
+      math.max(
+        1,
+        widget.width - 2 * GalleryGeometryTokens.filmstripHorizontalPadding,
+      );
 
-  double get _chipHeight => _chipWidth / kChipAspect;
+  double get _chipHeight => _chipWidth / GalleryGeometryTokens.chipAspect;
 
   // Width-derived geometry. Ruled at the source (plan §T7): the ruling's
   // `floor((strip - 24 + 8) / 82)` form assumes the dragged 12px padding at
@@ -148,14 +136,15 @@ class _GalleryColumnState extends State<GalleryColumn>
   ///
   /// `_gap` keeps its step: it is vertical spacing BETWEEN rows and never
   /// enters the chip's width.
-  static const double _pad = 8.0; // .filmstrip
-  double get _gap => widget.width <= 90 ? 6.0 : 8.0; // vs .dragged .filmstrip
+  double get _gap => widget.width <= GalleryGeometryTokens.restingGutterWidth
+      ? GalleryGeometryTokens.filmstripRestingGap
+      : GalleryGeometryTokens.filmstripDraggedGap;
   double get _rowExtent => _chipHeight + _gap; // per ROW
   /// Always one. The strip never becomes a grid at any width (user ruling
   /// 2026-09-02); kept as a named constant so the range/scroll arithmetic
   /// below still reads as "rows of columns" rather than silently assuming 1.
   int get _columns => 1;
-  bool get _dragged => widget.width > 90;
+  bool get _dragged => widget.width > GalleryGeometryTokens.restingGutterWidth;
 
   @override
   void dispose() {
@@ -188,8 +177,14 @@ class _GalleryColumnState extends State<GalleryColumn>
       if (width == widget.width) return _rowExtent;
       final chipWidth =
           GalleryColumn.debugChipWidthForWidth?.call(width) ??
-          math.max(1, width - 2 * _pad);
-      return chipWidth / kChipAspect + (width <= 90 ? 6.0 : 8.0);
+          math.max(
+            1,
+            width - 2 * GalleryGeometryTokens.filmstripHorizontalPadding,
+          );
+      return chipWidth / GalleryGeometryTokens.chipAspect +
+          (width <= GalleryGeometryTokens.restingGutterWidth
+              ? GalleryGeometryTokens.filmstripRestingGap
+              : GalleryGeometryTokens.filmstripDraggedGap);
     }
 
     // Anchor on the row's CENTER, not its top edge: the row's height itself
@@ -251,25 +246,26 @@ class _GalleryColumnState extends State<GalleryColumn>
               );
               // Only the filmstrip is flexible; the cap, the identity plate
               // and the marks are fixed and together need about
-              // [kGalleryColumnMinContentHeight]. Below that the Column would
+              // [GalleryGeometryTokens.columnMinContentHeight]. Below that the Column would
               // overflow and push the marks off the bottom edge — rendered
               // outside the parent's bounds, so invisible AND unhittable.
               // Under that height the whole gutter becomes a scroll view at
               // its minimum comfortable height instead, which keeps every
               // mark reachable at any window height.
-              if (constraints.maxHeight >= kGalleryColumnMinContentHeight) {
+              if (constraints.maxHeight >=
+                  GalleryGeometryTokens.columnMinContentHeight) {
                 return content;
               }
               return SingleChildScrollView(
                 child: SizedBox(
-                  height: kGalleryColumnMinContentHeight,
+                  height: GalleryGeometryTokens.columnMinContentHeight,
                   child: content,
                 ),
               );
             },
           ),
         ),
-        // Drag handle: a [kGalleryHandleHitWidth] full-height hit area at the
+        // Drag handle: a [GalleryGeometryTokens.handleHitWidth] full-height hit area at the
         // right edge (mockup `.handle`), reporting raw horizontal deltas
         // upward. `MouseRegion(cursor: resizeColumn)` + `onPanUpdate` is the
         // exact mechanism MainScreen used for the old sidebar width drag.
@@ -280,7 +276,7 @@ class _GalleryColumnState extends State<GalleryColumn>
           right: 0,
           top: 0,
           bottom: 0,
-          width: kGalleryHandleHitWidth,
+          width: GalleryGeometryTokens.handleHitWidth,
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(
@@ -300,20 +296,22 @@ class _GalleryColumnState extends State<GalleryColumn>
   // widening the hit area without touching this.
   //
   // Right-aligned with a 2px inset rather than centred, so that widening the
-  // hit band from 5px to [kGalleryHandleHitWidth] leaves the painted grip at
+  // hit band from 5px to [GalleryGeometryTokens.handleHitWidth] leaves the painted grip at
   // exactly the columns it occupied before ([width-3, width-2]).
   Widget _buildGrip(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerRight,
       child: Padding(
-        padding: const EdgeInsets.only(right: 2),
+        padding: const EdgeInsets.only(
+          right: GalleryGeometryTokens.gripRightInset,
+        ),
         child: MouseRegion(
           cursor: SystemMouseCursors.resizeColumn,
           child: Container(
             key: const ValueKey<String>('gallery-grip'),
-            width: 1,
-            height: 26,
+            width: GalleryGeometryTokens.gripWidth,
+            height: GalleryGeometryTokens.gripHeight,
             color: colors.outline,
           ),
         ),
@@ -326,14 +324,25 @@ class _GalleryColumnState extends State<GalleryColumn>
   Widget _buildCap(BuildContext context) {
     return Container(
       alignment: Alignment.center,
-      padding: const EdgeInsets.only(top: 12, right: 10, bottom: 8, left: 10),
+      padding: const EdgeInsets.only(
+        top: GalleryGeometryTokens.capTopPadding,
+        right: GalleryGeometryTokens.capHorizontalPadding,
+        bottom: GalleryGeometryTokens.capBottomPadding,
+        left: GalleryGeometryTokens.capHorizontalPadding,
+      ),
       child: Text(
         'FOLDER',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontSize: _dragged ? 12 : 9,
-          letterSpacing: _dragged ? 0.18 * 12 : 0.14 * 9,
+          fontSize: _dragged
+              ? GalleryGeometryTokens.capDraggedFontSize
+              : GalleryGeometryTokens.capRestingFontSize,
+          letterSpacing: _dragged
+              ? GalleryGeometryTokens.capDraggedLetterSpacingEm *
+                    GalleryGeometryTokens.capDraggedFontSize
+              : GalleryGeometryTokens.capRestingLetterSpacingEm *
+                    GalleryGeometryTokens.capRestingFontSize,
           fontWeight: FontWeight.w500,
           color: GalleryPalette.of(context).textFaint,
         ),
@@ -349,7 +358,9 @@ class _GalleryColumnState extends State<GalleryColumn>
 
     return Container(
       color: Theme.of(context).colorScheme.surfaceContainer,
-      padding: EdgeInsets.symmetric(horizontal: _pad),
+      padding: EdgeInsets.symmetric(
+        horizontal: GalleryGeometryTokens.filmstripHorizontalPadding,
+      ),
       child: Column(
         children: [
           Expanded(
@@ -364,10 +375,7 @@ class _GalleryColumnState extends State<GalleryColumn>
                 itemBuilder: (context, row) {
                   noteBuiltIndex(row);
                   final first = row * _columns;
-                  final last = math.min(
-                    first + _columns - 1,
-                    items.length - 1,
-                  );
+                  final last = math.min(first + _columns - 1, items.length - 1);
                   return Row(
                     key: ValueKey<String>('gallery-row-$row'),
                     // One column, centred (user ruling 2026-09-02).
@@ -406,17 +414,19 @@ class _GalleryColumnState extends State<GalleryColumn>
         width: _chipWidth,
         height: _chipHeight,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(2),
+          borderRadius: BorderRadius.circular(GalleryGeometryTokens.chipRadius),
           // Selected: 2px primary outline; unselected: 1px outlineVariant.
           border: Border.all(
             color: isSelected ? colors.primary : colors.outlineVariant,
-            width: isSelected ? 2 : 1,
+            width: isSelected
+                ? GalleryGeometryTokens.chipSelectedBorderWidth
+                : GalleryGeometryTokens.chipBorderWidth,
           ),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
           children: [
-            // One constant bitmap request ([kChipDecodeWidth]) scaled to fill
+            // One constant bitmap request ([GalleryGeometryTokens.chipDecodeWidth]) scaled to fill
             // the chip: dragging the gutter re-lays-out but never re-decodes,
             // and since the chip can never exceed 200 the picture is only ever
             // scaled DOWN. `cover` keeps the 3:2 framing exact.
@@ -425,15 +435,19 @@ class _GalleryColumnState extends State<GalleryColumn>
                 fit: BoxFit.cover,
                 clipBehavior: Clip.hardEdge,
                 child: SizedBox(
-                  width: kChipDecodeWidth,
-                  height: kChipDecodeWidth / kChipAspect,
+                  width: GalleryGeometryTokens.chipDecodeWidth,
+                  height:
+                      GalleryGeometryTokens.chipDecodeWidth /
+                      GalleryGeometryTokens.chipAspect,
                   child: StripTile(
                     strip: strip,
                     id: item.id,
                     builder: (context, payload) => PhotoThumbnail(
                       payload: payload,
-                      width: kChipDecodeWidth,
-                      height: kChipDecodeWidth / kChipAspect,
+                      width: GalleryGeometryTokens.chipDecodeWidth,
+                      height:
+                          GalleryGeometryTokens.chipDecodeWidth /
+                          GalleryGeometryTokens.chipAspect,
                       borderRadius: 0,
                     ),
                   ),
@@ -443,8 +457,8 @@ class _GalleryColumnState extends State<GalleryColumn>
             // Status dot 6x6 at left: 4, bottom: 4 (mockup `.dot`).
             if (item.status != PhotoStatus.unmarked)
               Positioned(
-                left: 4,
-                bottom: 4,
+                left: GalleryGeometryTokens.chipDotInset,
+                bottom: GalleryGeometryTokens.chipDotInset,
                 child: _statusDot(context, item, colors),
               ),
           ],
@@ -460,8 +474,8 @@ class _GalleryColumnState extends State<GalleryColumn>
       PhotoStatus.unmarked => colors.outlineVariant,
     };
     return Container(
-      width: 6,
-      height: 6,
+      width: GalleryGeometryTokens.chipDotSize,
+      height: GalleryGeometryTokens.chipDotSize,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
@@ -487,7 +501,12 @@ class _GalleryColumnState extends State<GalleryColumn>
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: colors.outlineVariant)),
       ),
-      padding: const EdgeInsets.only(top: 9, right: 8, bottom: 7, left: 8),
+      padding: const EdgeInsets.only(
+        top: GalleryGeometryTokens.plateTopPadding,
+        right: GalleryGeometryTokens.plateHorizontalPadding,
+        bottom: GalleryGeometryTokens.plateBottomPadding,
+        left: GalleryGeometryTokens.plateHorizontalPadding,
+      ),
       child: Text(
         showsIndex ? '$index / $total' : '',
         textAlign: TextAlign.center,
@@ -495,8 +514,14 @@ class _GalleryColumnState extends State<GalleryColumn>
           // 10px / 0.12em at rest, 11px / 0.14em dragged (`.dragged .plate
           // .count`); tabular figures so the counter does not jitter as the
           // digits change.
-          fontSize: _dragged ? 11 : 10,
-          letterSpacing: _dragged ? 0.14 * 11 : 0.12 * 10,
+          fontSize: _dragged
+              ? GalleryGeometryTokens.plateDraggedFontSize
+              : GalleryGeometryTokens.plateRestingFontSize,
+          letterSpacing: _dragged
+              ? GalleryGeometryTokens.plateDraggedLetterSpacingEm *
+                    GalleryGeometryTokens.plateDraggedFontSize
+              : GalleryGeometryTokens.plateRestingLetterSpacingEm *
+                    GalleryGeometryTokens.plateRestingFontSize,
           fontFeatures: const [FontFeature.tabularFigures()],
           color: colors.onSurfaceVariant,
         ),
@@ -573,18 +598,24 @@ class _GalleryColumnState extends State<GalleryColumn>
       // every width in the 90-200 range. It must NOT go back to a Row (in a
       // scroll view or otherwise): a Row cannot represent "does not fit".
       return Container(
-        padding: const EdgeInsets.only(top: 6, bottom: 12),
+        padding: const EdgeInsets.only(
+          top: GalleryGeometryTokens.marksTopPadding,
+          bottom: GalleryGeometryTokens.marksBottomPadding,
+        ),
         child: Wrap(
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 2,
-          runSpacing: 2,
+          spacing: GalleryGeometryTokens.marksGap,
+          runSpacing: GalleryGeometryTokens.marksGap,
           children: children,
         ),
       );
     }
     return Container(
-      padding: const EdgeInsets.only(top: 6, bottom: 12),
+      padding: const EdgeInsets.only(
+        top: GalleryGeometryTokens.marksTopPadding,
+        bottom: GalleryGeometryTokens.marksBottomPadding,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: _withGaps(children),
@@ -595,7 +626,11 @@ class _GalleryColumnState extends State<GalleryColumn>
   List<Widget> _withGaps(List<Widget> children) {
     return [
       for (var i = 0; i < children.length; i++) ...[
-        if (i > 0) const SizedBox(width: 2, height: 2),
+        if (i > 0)
+          const SizedBox(
+            width: GalleryGeometryTokens.marksGap,
+            height: GalleryGeometryTokens.marksGap,
+          ),
         children[i],
       ],
     ];
@@ -603,7 +638,15 @@ class _GalleryColumnState extends State<GalleryColumn>
 
   Widget _separator(BuildContext context) {
     // 22x1 at <=90px, 1x20 above it (mockup `.marks .sep`).
-    final dimensions = _dragged ? const Size(1, 20) : const Size(22, 1);
+    final dimensions = _dragged
+        ? const Size(
+            GalleryGeometryTokens.separatorDraggedWidth,
+            GalleryGeometryTokens.separatorDraggedHeight,
+          )
+        : const Size(
+            GalleryGeometryTokens.separatorRestingWidth,
+            GalleryGeometryTokens.separatorRestingHeight,
+          );
     return Container(
       width: dimensions.width,
       height: dimensions.height,
@@ -627,14 +670,27 @@ class _GalleryColumnState extends State<GalleryColumn>
         // `iconColor` (starred amber / trashed red, photo_action_bar.dart:
         // 51-52, 62) overrides the idle/hover foregroundColor below, exactly
         // as the old widget's explicit Icon `color:` parameter did.
-        icon: Icon(icon, size: 17, color: iconColor),
+        icon: Icon(
+          icon,
+          size: GalleryGeometryTokens.markIconSize,
+          color: iconColor,
+        ),
         tooltip: tooltip,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         style: ButtonStyle(
-          fixedSize: const WidgetStatePropertyAll(Size(34, 34)),
+          fixedSize: const WidgetStatePropertyAll(
+            Size(
+              GalleryGeometryTokens.markButtonSize,
+              GalleryGeometryTokens.markButtonSize,
+            ),
+          ),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(
+                GalleryGeometryTokens.markButtonRadius,
+              ),
+            ),
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.hovered)

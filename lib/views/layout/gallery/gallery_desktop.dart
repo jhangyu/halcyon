@@ -7,6 +7,7 @@ import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
 import 'gallery_column.dart';
+import 'gallery_geometry.dart';
 
 /// Constants for the dragged column width state, ruled R5a/R8 on 2026-09-01.
 ///
@@ -14,24 +15,24 @@ import 'gallery_column.dart';
 /// dragging fully left returns the strip to sitting BESIDE the photo at zero
 /// image cost. The upper bound moved from 600 to 200, set by what the
 /// thumbnail source can supply (200 physical px on the long edge), not taste.
-const double kGalleryColumnMinWidth = 90.0;
-const double kGalleryColumnMaxWidth = 200.0;
-
 /// Test key on the width-readout badge, so tests can assert it is absent at
 /// rest and present while a drag is in flight.
-const ValueKey<String> kGalleryWidthBadgeKey =
-    ValueKey<String>('gallery.width.badge');
+const ValueKey<String> kGalleryWidthBadgeKey = ValueKey<String>(
+  'gallery.width.badge',
+);
 
 /// Key on the gutter's `Positioned` slot in the desktop `Stack`, so that slot
 /// can never be reconciled against a sibling `Positioned` (see the comment at
 /// the width-readout child — that is what killed the resize drag).
-const ValueKey<String> kGalleryColumnSlotKey =
-    ValueKey<String>('gallery.column.slot');
+const ValueKey<String> kGalleryColumnSlotKey = ValueKey<String>(
+  'gallery.column.slot',
+);
 
 /// Test key on the resize handle's outer dead zone — the sliver of hit region
 /// that lies over the photo viewport rather than inside the gutter.
-const ValueKey<String> kGalleryHandleDeadZoneKey =
-    ValueKey<String>('gallery.handle.deadzone');
+const ValueKey<String> kGalleryHandleDeadZoneKey = ValueKey<String>(
+  'gallery.handle.deadzone',
+);
 
 /// The desktop arrangement of the `gallery` theme (T6 of the gallery layout
 /// plan).
@@ -89,10 +90,10 @@ class GalleryDesktopSurface extends StatefulWidget {
 class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
     with ResizableColumnDrag<GalleryDesktopSurface> {
   @override
-  double get columnMinWidth => kGalleryColumnMinWidth;
+  double get columnMinWidth => GalleryGeometryTokens.columnMinWidth;
 
   @override
-  double get columnMaxWidth => kGalleryColumnMaxWidth;
+  double get columnMaxWidth => GalleryGeometryTokens.columnMaxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -130,10 +131,7 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
           bottom: 0,
           // Reflow the layout every frame, but hold the DECODE target steady
           // until the drag stalls (see the class doc's trade-off note).
-          child: DecodeSizeFreeze(
-            frozen: dragActive,
-            child: surface.viewport,
-          ),
+          child: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
         ),
         // Hairline seam marking where the gutter ends and the photo begins
         // (mockup `.seam`). It rides the gutter's right edge, which is now
@@ -142,13 +140,13 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
           left: viewportLeft,
           top: 0,
           bottom: 0,
-          width: 1,
+          width: GalleryGeometryTokens.seamWidth,
           child: ColoredBox(color: colors.outlineVariant),
         ),
         // R4 EXIF corner caption, bottom-right, museum-label manner.
         Positioned(
-          right: 20,
-          bottom: 16,
+          right: GalleryGeometryTokens.captionRight,
+          bottom: GalleryGeometryTokens.captionBottom,
           // The file name is the label's title line since the 2026-09-02
           // mockup revision; it used to live in the column's identity plate.
           child: ExifCaption(
@@ -158,8 +156,8 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
         ),
         // Transient status toast, floats over the photo (mockup `.status`).
         Positioned(
-          left: 106,
-          bottom: 20,
+          left: GalleryGeometryTokens.toastLeft,
+          bottom: GalleryGeometryTokens.toastBottom,
           child: surface.statusOverlay,
         ),
         // Width readout while dragging (mockup `.wtag`, top 14 / right 14 /
@@ -179,27 +177,32 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
         // gesture. Measured: a 60px drag delivered 4px before the fix and the
         // full 60px after it.
         Positioned(
-          top: 14,
-          right: 14,
+          top: GalleryGeometryTokens.widthBadgeTop,
+          right: GalleryGeometryTokens.widthBadgeRight,
           child: IgnorePointer(
             child: !dragActive
                 ? const SizedBox.shrink()
                 : Container(
                     key: kGalleryWidthBadgeKey,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 3,
+                      horizontal:
+                          GalleryGeometryTokens.widthBadgeHorizontalPadding,
+                      vertical: GalleryGeometryTokens.widthBadgeVerticalPadding,
                     ),
                     decoration: BoxDecoration(
                       color: colors.surface,
                       border: Border.all(color: colors.outlineVariant),
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(
+                        GalleryGeometryTokens.widthBadgeRadius,
+                      ),
                     ),
                     child: Text(
                       '${columnWidth.round()} px',
                       style: TextStyle(
-                        fontSize: 10,
-                        letterSpacing: 0.08 * 10, // 0.08 em at 10px
+                        fontSize: GalleryGeometryTokens.widthBadgeFontSize,
+                        letterSpacing:
+                            GalleryGeometryTokens.widthBadgeLetterSpacingEm *
+                            GalleryGeometryTokens.widthBadgeFontSize,
                         color: colors.onSurfaceVariant,
                       ),
                     ),
@@ -236,7 +239,7 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
           left: columnWidth,
           top: 0,
           bottom: 0,
-          width: kGalleryHandleOverhang,
+          width: GalleryGeometryTokens.handleOverhang,
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(
