@@ -64,8 +64,8 @@ void main() {
   group('cache budget', () {
     // TC-1482b: source-level pin (no injection point exists without adding
     // production plumbing): a RAM ceiling re-introduced anywhere in
-    // cache_budget.dart, including ImageCacheBudget.configure(), needs a
-    // memory reading, so the file must never mention one.
+    // cache_budget.dart needs a memory
+    // reading, so the file must never mention one.
     test('TC-1482b: cache_budget.dart never references physical memory', () {
       final src = File('lib/services/image_pipeline/cache_budget.dart')
           .readAsStringSync();
@@ -73,10 +73,8 @@ void main() {
           isFalse);
       // A renamed or aliased reading would dodge the name check, but not the
       // import: the device-RAM reading lives in `package:ceyx`
-      // (`ceyxPhysicalMemoryBytes`, see lib/main.dart) and the platform
-      // memory module is memory_pressure_monitor.dart.
+      // (`ceyxPhysicalMemoryBytes`, see lib/main.dart).
       expect(src, isNot(contains('package:ceyx')));
-      expect(src, isNot(contains('memory_pressure_monitor')));
     });
 
     // TC-1482 (P-4, 2026-10-04): the budget is never below what the

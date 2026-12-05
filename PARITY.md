@@ -32,10 +32,7 @@ generic module or mechanism for every supported platform.
    with its role and one-line contract. The parity guard fails CI on an unregistered
    conditional, on a changed count in a registered file, and on a stale entry.
 6. Scope: ceyx native/src, native/include, plugin/lib; halcyon lib/. Tests, vendored
-   trees, and Flutter's per-platform embedder directories are out of scope. The embedder
-   memory adapters are named here: the memory-pressure OS signal sources
-   (macos/Runner/AppDelegate.swift, windows/runner/halcyon_channels.cpp,
-   linux/runner/halcyon_channels.cc) feed one Dart policy.
+   trees, and Flutter's per-platform embedder directories are out of scope.
 7. Decisions that authorise a platform difference are committed to the repo before the
    code that relies on them. A ruling that exists only in a chat or an uncommitted log
    does not authorise anything.

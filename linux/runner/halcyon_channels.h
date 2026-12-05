@@ -13,16 +13,12 @@ G_BEGIN_DECLS
 //
 // COMPILE/RUNTIME STATUS: compiled by the `linux` leg of
 // .github/workflows/ci.yml on every change. Runtime behaviour (Trash,
-// "Open With", and the PSI-driven memory-pressure push below) is verified
-// manually; see docs/logs/2026-09-12/wi1-linux-runbook.md and, for the PSI
-// push specifically, the standalone docs/logs/2026-09-12/wi1-linux-psi-runbook.md.
+// and "Open With") is verified manually; see
+// docs/logs/2026-09-12/wi1-linux-runbook.md.
 typedef struct _HalcyonChannels HalcyonChannels;
 
-// Registers halcyon/trash (handler), halcyon/open_with and
-// halcyon/memory_pressure (push-only) on `messenger`. The memory-pressure
-// channel additionally arms a real /proc/pressure/memory PSI trigger on
-// Linux (OQ-R5 reversed the earlier register-and-silent plan); see the
-// design doc cited in halcyon_channels.cc.
+// Registers halcyon/trash (handler) and halcyon/open_with (push-only) on
+// `messenger`.
 // halcyon/gpu (gpu_choice_channel.dart) reads `gpu_choice`, which the caller
 // keeps alive longer than the channels.
 HalcyonChannels* halcyon_channels_new(FlBinaryMessenger* messenger,

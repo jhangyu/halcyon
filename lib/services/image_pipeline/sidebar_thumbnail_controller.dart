@@ -141,9 +141,6 @@ class SidebarThumbnailController {
   // the membership question gained a contributor.
   Set<String> _wantedIds = {};
 
-  // True from a memory-pressure empty until the matching restore.
-  bool _retentionAreaHeldEmpty = false;
-
   // Near-to-far eviction order, the sidebar's half. Kept split by contributor
   // for the same reason the sets are: republished whenever either changes.
   List<String> _priorityIds = [];
@@ -217,26 +214,6 @@ class SidebarThumbnailController {
       if (!_wantedIds.contains(entry.key)) bytes += entry.value.byteCost;
     }
     return bytes;
-  }
-
-  /// Memory pressure: empties the retention area now and keeps it empty
-  /// (every sweep evicts to zero) until [restoreRetentionArea]. Survives
-  /// [reset]: the hold is process-level, like the payload budget override.
-  void emptyRetentionArea() {
-    _retentionAreaHeldEmpty = true;
-    final releasedBytes = retentionAreaByteCost;
-    final entriesBefore = _cache.length;
-    evictThumbnailRetentionArea(_cache, _wantedIds, 0);
-    debugPrint(
-      'sidebar.retention|pressure=empty|releasedBytes=$releasedBytes|'
-      'releasedEntries=${entriesBefore - _cache.length}',
-    );
-  }
-
-  /// Ends the hold. No refill work: the area grows again as the window moves.
-  void restoreRetentionArea() {
-    _retentionAreaHeldEmpty = false;
-    debugPrint('sidebar.retention|pressure=restore');
   }
 
   Set<String> get permanentMisses => Set<String>.unmodifiable(_permanentMisses);
@@ -567,7 +544,7 @@ class SidebarThumbnailController {
       final retainedBytes = evictThumbnailRetentionArea(
         _cache,
         _wantedIds,
-        _retentionAreaHeldEmpty ? 0 : kSidebarThumbnailRetentionAreaByteBudget,
+        kSidebarThumbnailRetentionAreaByteBudget,
       );
       if (evictionTimer != null) {
         evictionTimer.stop();

@@ -2,15 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:halcyon_flutter/memory_pressure_wiring.dart';
 import 'package:halcyon_flutter/providers/app_state.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
-import 'package:halcyon_flutter/services/image_pipeline/memory_pressure_responder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/sidebar_thumbnail_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/thumbnail_derivation.dart';
-import 'package:halcyon_flutter/services/platform/memory_pressure_monitor.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -137,28 +134,8 @@ void main() {
         );
       }
 
-      // 3. Memory pressure empties the area and holds it empty.
-      final monitor = MemoryPressureMonitor(channel: const MethodChannel('test/halcyon_memory_pressure'));
-      final responder = MemoryPressureResponder(
-        monitor: monitor,
-        target: AppStateMemoryPressureTarget(state),
-      )..start();
-      addTearDown(responder.dispose);
-      addTearDown(monitor.dispose);
-      await monitor.handleMethodCall(const MethodCall(MemoryPressureMonitor.methodName, 'warning'));
-      await pumpEventQueue();
-      expect(controller.debugThumbnailRetentionAreaByteCost, 0);
-      expect(state.thumbnailPayloadFor(idAt(160)), isNotNull);
-
       await scrollTo(0);
-      expect(controller.debugThumbnailRetentionAreaByteCost, 0);
-      await scrollTo(150);
-      expect(controller.debugThumbnailRetentionAreaByteCost, 0);
-
-      await monitor.handleMethodCall(const MethodCall(MemoryPressureMonitor.methodName, 'normal'));
-      await pumpEventQueue();
-      await scrollTo(0);
-      // The first window refilled after the hold; scroll away to fill the area.
+      // Scroll away to fill the area.
       final producedBefore = {for (final i in retainedIndices) i: decodeCounts[names[i]] ?? 0};
       final tilesBefore = {for (final i in retainedIndices) i: state.thumbnailPayloadFor(idAt(i))};
       await scrollTo(150);
