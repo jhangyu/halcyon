@@ -101,7 +101,18 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
                 _openFolderButton(layout),
             'columnHeader.menu': (context, region) =>
                 Center(child: surface.actions.menu),
-            'columnFooter': (context, region) => const SizedBox.expand(),
+            'columnFooter': (context, region) => DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                    width:
+                        PaperGeometryTokens.ruleHeight *
+                        layout.sizeClass.chromeScale,
+                  ),
+                ),
+              ),
+            ),
             'columnFooter.star': (context, region) => _starButton(layout),
             'columnFooter.trash': (context, region) => _trashButton(layout),
             'counter': (context, region) => _counterText(context, region),
