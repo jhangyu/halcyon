@@ -122,7 +122,6 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
     // it; the layout's `viewport` region starts where `column` ends.
     return GutterScaffold(
       axis: layout.strip.axis,
-      columnWidth: layout.columnWidth,
       columnRect: columnRect,
       viewportRect: _rectOf(layout['viewport']),
       // Reflow the layout every frame, but hold the DECODE target steady
