@@ -18,6 +18,9 @@ import 'darkroom_mobile_empty_state.dart';
 import 'darkroom_options_button.dart';
 import 'darkroom_palette.dart';
 
+/// `.vkey` — the keyboard hint drawn beside the verdict marks.
+const String kDarkroomVerdictKeyHint = 'S · X';
+
 /// The `darkroom` theme's portrait arrangement: the photo above a persistent
 /// bottom bar (ruling T5). Every rectangle comes from [computeLayout] and is
 /// placed by [AdaptiveRegionStack]; the surface holds no size, inset or gap of
@@ -55,8 +58,11 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
     return AdaptiveRegionStack(
       layout: layout,
       builders: {
-        'viewport': (context, region) => _buildViewport(palette),
-        'photo': _structural,
+        'viewport': (context, region) => PhotoPlacement.fromLayout(
+          viewport: region.rect,
+          photo: layout['photo'].rect,
+          child: _buildViewport(palette),
+        ),
         'bar': (context, region) => _buildBar(layout, colors),
         'stripRow': _structural,
         // Absent when the controls sit inline in the strip row (wide portrait).
@@ -75,11 +81,18 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
         'columnFooter.options': (context, region) => DarkroomOptionsButton(size: region.rect.width),
         'caption': (context, region) => _buildCaption(layout, palette),
         'cornerText': (context, region) => _buildCornerText(layout, palette),
+        // Present once the theme table enables the progress line.
+        if (layout.has('cornerProgress'))
+          'cornerProgress': (context, region) =>
+              _buildCornerProgress(region, palette),
         'verdict': _structural,
         'verdict.star': (context, region) =>
             _buildStarButton(region, palette, colors),
         'verdict.trash': (context, region) =>
             _buildTrashButton(region, palette, colors),
+        if (layout.has('verdict.keyHint'))
+          'verdict.keyHint': (context, region) =>
+              _buildKeyHint(region, palette),
         'statusToast': (context, region) =>
             Align(child: widget.surface.statusOverlay),
         'widthBadge': (context, region) =>
@@ -243,6 +256,46 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
           detailStyle: TextStyle(color: palette.photoInkDim),
           detailGap: layout.spacing.space1,
         ),
+      ),
+    );
+  }
+
+  /// The progress line ("37 / 412"), right-aligned above the corner text.
+  Widget _buildCornerProgress(LayoutRegion region, DarkroomPalette palette) {
+    final identity = widget.surface.identity;
+    if (identity == null) return const SizedBox.expand();
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${identity.indexInFolder}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            TextSpan(text: ' / ${identity.folderCount}'),
+          ],
+        ),
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: region.fontSize,
+          color: palette.photoInk,
+          shadows: const <Shadow>[
+            Shadow(color: Color(0xCC000000), blurRadius: 4, offset: Offset(0, 1)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The keyboard hint beside the verdict buttons (pointer input only).
+  Widget _buildKeyHint(LayoutRegion region, DarkroomPalette palette) {
+    return Center(
+      child: Text(
+        kDarkroomVerdictKeyHint,
+        key: const ValueKey<String>('darkroom-verdict-key-hint'),
+        maxLines: 1,
+        style: TextStyle(fontSize: region.fontSize, color: palette.textFaint),
       ),
     );
   }
