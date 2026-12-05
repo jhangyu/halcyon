@@ -29,7 +29,7 @@ class PaperLayout extends LayoutTheme {
     BuildContext context,
     MainSurface surface,
     LayoutGeometry geometry,
-  ) => PaperDesktopSurface(surface: surface);
+  ) => PaperDesktopSurface(surface: surface, geometry: geometry);
 
   /// Round 3 (task #16): the mobile arrangement (mockup frame 1 + frame 4).
   /// See `paper_mobile.dart` for what is and is not in scope this round.
@@ -38,5 +38,5 @@ class PaperLayout extends LayoutTheme {
     BuildContext context,
     MainSurface surface,
     LayoutGeometry geometry,
-  ) => PaperMobileSurface(surface: surface);
+  ) => PaperMobileSurface(surface: surface, geometry: geometry);
 }
