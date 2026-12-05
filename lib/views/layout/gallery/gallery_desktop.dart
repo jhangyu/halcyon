@@ -2,10 +2,15 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../services/image_pipeline/thumbnail_derivation.dart'
+    show kSidebarThumbnailLongEdge;
+import '../common/adaptive_geometry.dart';
+import '../common/adaptive_region_stack.dart';
 import '../common/exif_caption.dart';
 import '../common/gutter_scaffold.dart';
 import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
+import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'gallery_column.dart';
 import 'gallery_geometry.dart';
@@ -89,129 +94,124 @@ class GalleryDesktopSurface extends StatefulWidget {
 }
 
 class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
-    with ResizableColumnDrag<GalleryDesktopSurface> {
-  @override
-  double get columnMinWidth => GalleryGeometryTokens.columnMinWidth;
-
-  @override
-  double get columnMaxWidth => GalleryGeometryTokens.columnMaxWidth;
+    with StripSizeDrag<GalleryDesktopSurface> {
+  static Rect _rectOf(LayoutRegion region) => Rect.fromLTWH(
+    region.rect.x,
+    region.rect.y,
+    region.rect.width,
+    region.rect.height,
+  );
 
   @override
   Widget build(BuildContext context) {
+    final geometry = LayoutGeometryScope.of(context);
+    final layout = computeLayout(
+      galleryGeometryParameters,
+      logicalWidth: geometry.logicalWidth,
+      logicalHeight: geometry.logicalHeight,
+      devicePixelRatio: geometry.devicePixelRatio,
+      inputKind: geometry.inputKind,
+      thumbnailSourceLongEdge: kSidebarThumbnailLongEdge,
+      columnWidth: draggedStripSize,
+    );
     final surface = widget.surface;
-    // USER RULING 2026-09-02, superseding the R5 float rule: a widened gutter
-    // must PUSH the photo, never cover it. The viewport's left inset is
-    // therefore the LIVE column width, so the strip and the photo always
-    // partition the window between them and nothing is overlapped. See the
-    // class doc for the decode cost this trades away.
-    final viewportLeft = columnWidth;
     final colors = Theme.of(context).colorScheme;
+    final columnRect = _rectOf(layout['column']);
 
-    // ⌘O / Ctrl+O — Open Folder. Used to be hard-coded here via
-    // CallbackShortcuts because ShortcutBindings had no modifier
-    // representation; now it is a real, chord-aware ShortcutAction dispatched
-    // by main_screen.dart's handler (see ShortcutBindings.actionForChord),
-    // same as every other shortcut. No per-theme wiring needed any more.
-    return _buildStack(context, surface, viewportLeft, colors);
-  }
-
-  Widget _buildStack(
-    BuildContext context,
-    MainSurface surface,
-    double viewportLeft,
-    ColorScheme colors,
-  ) {
+    // USER RULING 2026-09-02: a widened column PUSHES the photo, never covers
+    // it; the layout's `viewport` region starts where `column` ends.
     return GutterScaffold(
-      columnWidth: columnWidth,
+      axis: layout.strip.axis,
+      columnWidth: layout.columnWidth,
+      columnRect: columnRect,
+      viewportRect: _rectOf(layout['viewport']),
       // Reflow the layout every frame, but hold the DECODE target steady
       // until the drag stalls (see the class doc's trade-off note).
       viewport: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
       columnSlotKey: kGalleryColumnSlotKey,
-      onWidthDelta: onWidthDelta,
+      onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
       outerHandleHitWidth: GalleryGeometryTokens.handleOverhang,
       outerHandleKey: kGalleryHandleDeadZoneKey,
       overlays: [
-        // Hairline seam marking where the gutter ends and the photo begins
-        // (mockup `.seam`). It rides the gutter's right edge, which is now
-        // also the photo's left edge.
+        // Hairline seam where the column ends and the photo begins.
         Positioned(
-          left: viewportLeft,
-          top: 0,
-          bottom: 0,
+          left: columnRect.right,
+          top: columnRect.top,
+          height: columnRect.height,
           width: GalleryGeometryTokens.seamWidth,
           child: ColoredBox(color: colors.outlineVariant),
         ),
-        // R4 EXIF corner caption, bottom-right, museum-label manner.
-        Positioned(
-          right: GalleryGeometryTokens.captionRight,
-          bottom: GalleryGeometryTokens.captionBottom,
-          // The file name is the label's title line since the 2026-09-02
-          // mockup revision; it used to live in the column's identity plate.
-          child: ExifCaption(
-            fileName: surface.identity?.displayName,
-            exif: surface.identity?.exif,
-          ),
-        ),
-        // Transient status toast, floats over the photo (mockup `.status`).
-        Positioned(
-          left: GalleryGeometryTokens.toastLeft,
-          bottom: GalleryGeometryTokens.toastBottom,
-          child: surface.statusOverlay,
-        ),
-        // Width readout while dragging (mockup `.wtag`, top 14 / right 14 /
-        // radius 20 / padding 3v-10h / 10px). Shown only while a drag is in
-        // flight, so it never lingers over the photo at rest.
-        //
-        // The width readout occupies a PERMANENT slot and empties itself when
-        // idle; it must never be a `if (dragActive) Positioned(...)`
-        // conditional child. Every child of this Stack is an unkeyed
-        // `Positioned`, so `Widget.canUpdate` returns true between ANY pair of
-        // them: inserting one mid-list shifts every following slot by one, and
-        // Flutter then updates each surviving element with its NEIGHBOUR's
-        // widget. The gutter's element (and with it the resize handle's
-        // GestureDetector, and with it the live pan recognizer) was therefore
-        // destroyed the instant the first delta set `dragActive` — which is
-        // why a resize drag moved 1-2px and then went dead for the rest of the
-        // gesture. Measured: a 60px drag delivered 4px before the fix and the
-        // full 60px after it.
-        Positioned(
-          top: GalleryGeometryTokens.widthBadgeTop,
-          right: GalleryGeometryTokens.widthBadgeRight,
-          child: IgnorePointer(
-            child: !dragActive
-                ? const SizedBox.shrink()
-                : Container(
-                    key: kGalleryWidthBadgeKey,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal:
-                          GalleryGeometryTokens.widthBadgeHorizontalPadding,
-                      vertical: GalleryGeometryTokens.widthBadgeVerticalPadding,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      border: Border.all(color: colors.outlineVariant),
-                      borderRadius: BorderRadius.circular(
-                        GalleryGeometryTokens.widthBadgeRadius,
-                      ),
-                    ),
-                    child: Text(
-                      '${columnWidth.round()} px',
-                      style: TextStyle(
-                        fontSize: GalleryGeometryTokens.widthBadgeFontSize,
-                        letterSpacing:
-                            GalleryGeometryTokens.widthBadgeLetterSpacingEm *
-                            GalleryGeometryTokens.widthBadgeFontSize,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+        // Caption, toast and width badge float over the photo; each is a
+        // permanent region slot (never a conditional child, which would let
+        // Flutter reconcile it against a sibling and kill the live drag).
+        Positioned.fill(
+          child: AdaptiveRegionStack(
+            layout: layout,
+            builders: {
+              'caption': (context, region) => Align(
+                alignment: Alignment.bottomRight,
+                child: ExifCaption(
+                  fileName: surface.identity?.displayName,
+                  exif: surface.identity?.exif,
+                  titleFontSize: layout.type.title,
+                  detailFontSize: layout.type.detail,
+                  metaFontSize: layout.type.meta,
+                ),
+              ),
+              // The status line carries its own margins; it hangs from the
+              // region's top edge and may extend below it.
+              'statusToast': (context, region) => OverflowBox(
+                alignment: Alignment.topCenter,
+                minHeight: 0,
+                maxHeight: double.infinity,
+                child: surface.statusOverlay,
+              ),
+              'widthBadge': (context, region) => _buildWidthBadge(
+                context,
+                layout,
+                colors,
+              ),
+            },
           ),
         ),
       ],
       column: GalleryColumn(
         surface: surface,
-        width: columnWidth,
-        onWidthDelta: onWidthDelta,
+        layout: layout,
+        onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+      ),
+    );
+  }
+
+  /// Width readout while dragging. It occupies a PERMANENT slot and empties
+  /// itself when idle, so it never lingers over the photo at rest.
+  Widget _buildWidthBadge(
+    BuildContext context,
+    AdaptiveLayout layout,
+    ColorScheme colors,
+  ) {
+    if (!dragActive) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: DecoratedBox(
+        key: kGalleryWidthBadgeKey,
+        decoration: ShapeDecoration(
+          color: colors.surface,
+          shape: StadiumBorder(side: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: Center(
+          child: Text(
+            '${layout.columnWidth.round()} px',
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              fontSize: layout.type.meta,
+              letterSpacing:
+                  GalleryGeometryTokens.widthBadgeLetterSpacingEm *
+                  layout.type.meta,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }

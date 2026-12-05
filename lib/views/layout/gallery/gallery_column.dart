@@ -1,8 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
+import '../../../services/image_pipeline/thumbnail_derivation.dart'
+    show kSidebarThumbnailLongEdge;
+import '../common/adaptive_geometry.dart';
+import '../common/adaptive_region_stack.dart';
 import '../common/anchored_scroll.dart';
 import '../common/gutter_scaffold.dart';
 import '../common/photo_thumbnail.dart';
@@ -11,80 +13,47 @@ import '../gallery/gallery_palette.dart';
 import '../main_surface.dart';
 import 'gallery_geometry.dart';
 
-// USER RULING 2026-09-02, superseding the constant-chip / two-column rule:
-// the chip SCALES with the gutter across the whole 90-200 range, the strip is
-// ALWAYS one column, and the chips are centred. Extra width now buys a bigger
-// picture rather than more of them.
-//
-// What the old rule bought, recorded so the cost is visible rather than
-// rediscovered: a constant chip meant the strip could only ever show MORE
-// frames as it widened, and it kept the chip inside what the thumbnail source
-// supplies (200 physical px on the long edge). Scaling breaks the second
-// property — see [GalleryGeometryTokens.chipDecodeWidth].
+/// Icon size as a fraction of the button it sits in (17 in a 34 button).
+const double _markIconToButtonRatio = 0.5;
 
-/// The chip's BITMAP size is [GalleryGeometryTokens.chipDecodeWidth],
-/// regardless of how large the chip is drawn.
-///
-/// USER CLARIFICATION 2026-09-02: sidebar thumbnails are ALREADY produced at a
-/// 200px long edge (`kSidebarThumbnailLongEdge`), and 200 is also
-/// the gutter's maximum width — so a chip can never be drawn larger than the
-/// bitmap it already has. This is therefore a pure layout change: the existing
-/// decode is kept and the widget scales it DOWN at narrower widths. No
-/// re-decode, and no freeze mechanism (unlike the viewport, which needs
-/// [DecodeSizeFreeze] because its reported target genuinely changes).
-///
-/// Requesting at a constant rather than at the live chip width is what
-/// makes that true: a `ResizeImage` key derives from the requested size, so a
-/// chip that scaled its REQUEST would mint a new key — and a new decode — on
-/// every drag frame. One constant request, one bitmap, scaled by the layout.
-///
-/// The column's minimum content height is where the gutter's fixed sections
-/// (cap + identity plate + the vertical marks stack) exactly fill the column,
-/// leaving the filmstrip at zero. Below it the column scrolls rather than
-/// overflowing. The resize handle's hit width is a pointer target only; the
-/// painted grip stays 1px.
+/// The two selectors the resize re-anchor asks about: the geometry being left
+/// and the geometry being drawn. The anchor helper only needs them distinct.
+const double _previousGeometrySelector = 0;
+const double _currentGeometrySelector = 1;
 
-/// The `gallery` theme's filmstrip gutter (T7 of the gallery layout plan).
+/// The `gallery` theme's filmstrip column (column mode).
+///
+/// Every rectangle comes from [layout] (`computeLayout`): the column is drawn
+/// by one [AdaptiveRegionStack], each region keyed `layout.<regionName>`. The
+/// chips are laid out from `layout.strip` and the first chip's tap cell, in
+/// rows of `layout.strip.columns`, centred in the `filmstrip` region. The
+/// chip never exceeds the thumbnail source (the module's cap), so the bitmap
+/// request stays the constant [kSidebarThumbnailLongEdge].
 ///
 /// Presentational only: every behaviour arrives as a [MainSurface] with its
-/// behaviours already resolved (the layout-seam AD contract — this widget
-/// never reads the app-state singleton; enforced structurally).
-///
-/// Contents, top to bottom (mockup `.gutter` block): the `FOLDER` cap, the
-/// filmstrip, the identity plate, and the marks + entry-points row.
-///
-/// ## The one hard structural requirement (plan T7)
+/// behaviours already resolved (the layout-seam contract — this widget never
+/// reads the app-state singleton).
 ///
 /// The filmstrip is a `ListView.builder` with a [ScrollController], whose
-/// visible-range reporter is driven by the itemBuilder and computes the range
-/// from viewport geometry (`offset / itemExtent`), NOT from the built indices
-/// — so every path that resets the thumbnail cache re-reports without its own
-/// call site (the AD-014 / G-001 regression that a `Column` in a
-/// `SingleChildScrollView` would silently reintroduce). Selected-visible
-/// autoscroll is the same 200ms `Curves.easeInOut` scroll from sidebar_view.
+/// visible-range reporter computes the range from viewport geometry
+/// (`offset / rowPitch`), not from the built indices, so every path that
+/// resets the thumbnail cache re-reports without its own call site.
 class GalleryColumn extends StatefulWidget {
   const GalleryColumn({
     super.key,
     required this.surface,
-    required this.width,
+    required this.layout,
     required this.onWidthDelta,
   });
 
   final MainSurface surface;
-  final double width;
 
-  /// A horizontal drag reports the raw pointer delta; the parent owns the
-  /// clamping arithmetic and the width state (T6).
-  final void Function(double dx) onWidthDelta;
+  /// The column-mode layout of the current window and dragged strip size.
+  final AdaptiveLayout layout;
 
-  // Test-only mutation hook (TC-508c, AC6). When null (the production
-  // default) the chip width is the constant `GalleryGeometryTokens.chipRestingWidth` at every dragged
-  // width, byte-equivalent to before this hook existed. Tests may set this
-  // to a width-scaled function to prove the "never decreases" sweep in
-  // TC-508b actually detects the regression it claims to guard against; it
-  // must always be cleared (`addTearDown`) after use.
-  @visibleForTesting
-  static double Function(double width)? debugChipWidthForWidth;
+  /// A drag along the column's right edge reports the raw pointer delta; the
+  /// parent owns the clamping arithmetic and the size state.
+  final void Function(double delta) onWidthDelta;
 
   @override
   State<GalleryColumn> createState() => _GalleryColumnState();
@@ -101,51 +70,16 @@ class _GalleryColumnState extends State<GalleryColumn>
   PhotoStripModel get rangeStrip => widget.surface.strip;
 
   @override
-  int get rangeColumns => _columns;
+  int get rangeColumns => widget.layout.strip.columns;
 
   @override
-  double? get rangeRowExtent => _rowExtent;
+  double? get rangeRowExtent => _rowPitchOf(widget.layout);
 
-  /// The chip fills the strip's content width, so it grows continuously with
-  /// the gutter and is centred by construction (there is exactly one column).
-  double get _chipWidth =>
-      GalleryColumn.debugChipWidthForWidth?.call(widget.width) ??
-      math.max(
-        1,
-        widget.width - 2 * GalleryGeometryTokens.filmstripHorizontalPadding,
-      );
-
-  double get _chipHeight => _chipWidth / GalleryGeometryTokens.chipAspect;
-
-  // Width-derived geometry. Ruled at the source (plan §T7): the ruling's
-  // `floor((strip - 24 + 8) / 82)` form assumes the dragged 12px padding at
-  // every width; the resting strip uses 8, and at the rest width that form
-  // returns 0 columns — a zero column count is a division-by-zero or an empty
-  // strip rather than a cosmetic error. The form below uses width-dependent
-  // padding and a `max(1, ...)` floor, and reproduces every drawn point:
-  // 90->1, 140->1, 179->1, 180->2, 200->2.
-  /// The filmstrip's horizontal padding — CONSTANT, deliberately.
-  ///
-  /// It used to step 8 -> 12 as soon as the gutter passed 90 (the mockup's
-  /// `.filmstrip` vs `.dragged .filmstrip`). Harmless while the chip was a
-  /// fixed 74, but under the 2026-09-02 scaling rule the chip is
-  /// `width - 2 * pad`, so that step made the FIRST pixel of every drag shrink
-  /// the picture (w=90 -> chip 74; w=91 -> chip 67, not recovering until 98).
-  /// "Drag wider, picture gets smaller" is exactly what the scaling rule
-  /// exists to prevent, so the padding is now 8 at every width: the resting
-  /// chip is unchanged at 74 and the ceiling rises to 184 at a 200px gutter.
-  ///
-  /// `_gap` keeps its step: it is vertical spacing BETWEEN rows and never
-  /// enters the chip's width.
-  double get _gap => widget.width <= GalleryGeometryTokens.restingGutterWidth
-      ? GalleryGeometryTokens.filmstripRestingGap
-      : GalleryGeometryTokens.filmstripDraggedGap;
-  double get _rowExtent => _chipHeight + _gap; // per ROW
-  /// Always one. The strip never becomes a grid at any width (user ruling
-  /// 2026-09-02); kept as a named constant so the range/scroll arithmetic
-  /// below still reads as "rows of columns" rather than silently assuming 1.
-  int get _columns => 1;
-  bool get _dragged => widget.width > GalleryGeometryTokens.restingGutterWidth;
+  /// Distance between two chip rows: the first chip's tap cell height (chip +
+  /// row gap, grown on touch to the touch target). Null when the strip is too
+  /// short to hold a single chip.
+  static double? _rowPitchOf(AdaptiveLayout layout) =>
+      layout.has('chip.0.0') ? layout['chip.0.0'].tapCell!.height : null;
 
   @override
   void dispose() {
@@ -156,140 +90,72 @@ class _GalleryColumnState extends State<GalleryColumn>
   @override
   void didUpdateWidget(covariant GalleryColumn oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Resizing the gutter changes _rowExtent (chip height scales with
-    // width), which silently re-maps every row's pixel position under a
-    // FIXED scroll offset — the "scroll drifts off the current photo while
-    // dragging" bug. Anchor on the currently-selected row instead: capture
-    // where it sat as a FRACTION of the viewport under the OLD geometry,
-    // then re-derive the offset that puts it at the same fraction under the
-    // NEW geometry. A fraction (not a fixed offset) is what "stays where you
-    // were looking" means when the viewport's own scrollable extent also
-    // changes size.
-    if (oldWidget.width != widget.width) {
-      _anchorSelectedOnWidthChange(oldWidget.width);
-    }
-  }
-
-  void _anchorSelectedOnWidthChange(double oldWidth) {
-    // Gallery's own old-extent arithmetic, kept here rather than pushed into
-    // the shared helper: the `debugChipWidthForWidth` test hook and the 90px
-    // gap step are gallery's alone.
-    double extentFor(double width) {
-      if (width == widget.width) return _rowExtent;
-      final chipWidth =
-          GalleryColumn.debugChipWidthForWidth?.call(width) ??
-          math.max(
-            1,
-            width - 2 * GalleryGeometryTokens.filmstripHorizontalPadding,
-          );
-      return chipWidth / GalleryGeometryTokens.chipAspect +
-          (width <= GalleryGeometryTokens.restingGutterWidth
-              ? GalleryGeometryTokens.filmstripRestingGap
-              : GalleryGeometryTokens.filmstripDraggedGap);
-    }
-
-    // Anchor on the row's CENTER, not its top edge: the row's height itself
-    // changes with the gutter (the chip scales — TC-543), so a top-anchored
-    // anchor still drifts by roughly half the row-height delta every resize,
-    // compounding over a drag.
-    //
-    // The distance is measured in PIXELS below the viewport top, NOT as a
-    // viewport fraction (round-4 change, TC-647). A fraction anchor also
-    // reacts to the strip viewport's own HEIGHT, which changes during a drag
-    // because the marks row below is a `Wrap` that reflows from four runs to
-    // two (measured: 590px of strip at a 91px gutter, 706px at 120px and
-    // above). That reaction is the user-reported monotone vertical shift of
-    // the filmstrip while dragging the sidebar. See
-    // `AnchoredScrollController.anchorRowByPixelOffset`.
-    //
-    // `widget` already reflects the NEW width here (didUpdateWidget runs
-    // after the widget is swapped in but before the new build/layout), so
-    // `_rowExtent` read inside the resolver below is the new geometry.
-    //
-    // The correction is ARMED here and APPLIED inside the coming layout pass
-    // (see [AnchoredScrollPosition]) rather than deferred to a post-frame
-    // callback. That ordering is the whole fix for the resize flicker
-    // (TC-556): a post-frame jump necessarily paints one frame at the old
-    // offset under the new row extent, and at drag rates that one-frame
-    // displacement — `row * dExtent`, large enough at row 15 to push the
-    // selected chip out of the viewport entirely — IS the flash the user
-    // sees. Correcting during layout means the frame is never painted wrong
-    // in the first place, so there is nothing to hide.
+    // A change of row pitch or column count re-maps every row's pixel
+    // position under a FIXED scroll offset — the "scroll drifts off the
+    // current photo while dragging" bug. Re-anchor on the selected row; the
+    // correction is armed here and applied inside the coming layout pass.
+    final oldPitch = _rowPitchOf(oldWidget.layout);
+    final newPitch = _rowPitchOf(widget.layout);
+    final oldColumns = oldWidget.layout.strip.columns;
+    final newColumns = widget.layout.strip.columns;
+    if (oldPitch == null || newPitch == null) return;
+    if (oldPitch == newPitch && oldColumns == newColumns) return;
     anchorSelectedRowOnWidthChange(
       controller: _scrollController,
       strip: widget.surface.strip,
-      // Gallery anchors the SAME row index under both geometries: its column
-      // count does not change with the gutter width.
-      columnsFor: (_) => _columns,
-      rowExtentFor: extentFor,
-      oldWidth: oldWidth,
-      newWidth: widget.width,
+      columnsFor: (selector) =>
+          selector == _previousGeometrySelector ? oldColumns : newColumns,
+      rowExtentFor: (selector) =>
+          selector == _previousGeometrySelector ? oldPitch : newPitch,
+      oldWidth: _previousGeometrySelector,
+      newWidth: _currentGeometrySelector,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     followSelection();
-
-    return Stack(
-      children: [
-        Material(
-          color: Theme.of(context).colorScheme.surface,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final content = Column(
-                children: [
-                  _buildCap(context),
-                  Expanded(child: _buildFilmstrip(context)),
-                  _buildIdentityPlate(context),
-                  _buildMarks(context),
-                ],
-              );
-              // Only the filmstrip is flexible; the cap, the identity plate
-              // and the marks are fixed and together need about
-              // [GalleryGeometryTokens.columnMinContentHeight]. Below that the Column would
-              // overflow and push the marks off the bottom edge — rendered
-              // outside the parent's bounds, so invisible AND unhittable.
-              // Under that height the whole gutter becomes a scroll view at
-              // its minimum comfortable height instead, which keeps every
-              // mark reachable at any window height.
-              if (constraints.maxHeight >=
-                  GalleryGeometryTokens.columnMinContentHeight) {
-                return content;
-              }
-              return SingleChildScrollView(
-                child: SizedBox(
-                  height: GalleryGeometryTokens.columnMinContentHeight,
-                  child: content,
-                ),
-              );
-            },
+    final layout = widget.layout;
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      key: AdaptiveRegionStack.keyFor('column'),
+      color: colors.surface,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AdaptiveRegionStack(
+              layout: layout,
+              builders: {
+                if (!layout.controlsInline)
+                  'controlsColumn': (context, region) =>
+                      ColoredBox(color: colors.surface),
+                'folderCap': _buildCap,
+                'filmstrip': _buildFilmstrip,
+                'counter': _buildCounter,
+                'columnFooter': (context, region) => const SizedBox.shrink(),
+                'columnFooter.star': _buildStar,
+                'columnFooter.trash': _buildTrash,
+                'columnFooter.openFolder': _buildOpenFolder,
+                'columnFooter.menu': (context, region) =>
+                    Center(child: widget.surface.actions.menu),
+              },
+            ),
           ),
-        ),
-        // Drag handle: a [GalleryGeometryTokens.handleHitWidth] full-height hit area at the
-        // right edge (mockup `.handle`), reporting raw horizontal deltas
-        // upward. `MouseRegion(cursor: resizeColumn)` + `onPanUpdate` is the
-        // exact mechanism MainScreen used for the old sidebar width drag.
-        // The hit region grew from 5px to 12px; the painted grip did not move
-        // (it is right-aligned below, at the same [w-3, w-2] it occupied when
-        // it was centred in a 5px band).
-        ColumnResizeHandle(
-          hitWidth: GalleryGeometryTokens.handleHitWidth,
-          onWidthDelta: widget.onWidthDelta,
-          child: _buildGrip(context),
-        ),
-      ],
+          // Drag handle: a full-height hit strip at the column's right edge
+          // (mockup `.handle`), reporting raw deltas upward.
+          ColumnResizeHandle(
+            axis: layout.strip.axis,
+            hitWidth: GalleryGeometryTokens.handleHitWidth,
+            onWidthDelta: widget.onWidthDelta,
+            child: _buildGrip(context),
+          ),
+        ],
+      ),
     );
   }
 
-  // The 1x26 grip centred vertically, 1x44 in `primary` on hover
-  // (`.handle`, mockup:188-193). The handle is wider than the grip so the hit
-  // area and the visual are separate concerns — which is the whole point of
-  // widening the hit area without touching this.
-  //
-  // Right-aligned with a 2px inset rather than centred, so that widening the
-  // hit band from 5px to [GalleryGeometryTokens.handleHitWidth] leaves the painted grip at
-  // exactly the columns it occupied before ([width-3, width-2]).
+  // The grip is right-aligned with a 2px inset so the hit band can be wider
+  // than the painted line.
   Widget _buildGrip(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Align(
@@ -311,30 +177,19 @@ class _GalleryColumnState extends State<GalleryColumn>
     );
   }
 
-  // --- Top: 'FOLDER' cap. 9px / 0.14em tracking at rest, 12px / 0.18em
-  // while dragged (`.gutter.dragged .cap`). ---
-  Widget _buildCap(BuildContext context) {
-    return Container(
-      alignment: Alignment.center,
-      padding: const EdgeInsets.only(
-        top: GalleryGeometryTokens.capTopPadding,
-        right: GalleryGeometryTokens.capHorizontalPadding,
-        bottom: GalleryGeometryTokens.capBottomPadding,
-        left: GalleryGeometryTokens.capHorizontalPadding,
-      ),
+  // --- Header text: the 'FOLDER' cap, at the layout's meta size. ---
+  Widget _buildCap(BuildContext context, LayoutRegion region) {
+    return Center(
       child: Text(
-        'FOLDER',
+        region.text!,
         maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
-          fontSize: _dragged
-              ? GalleryGeometryTokens.capDraggedFontSize
-              : GalleryGeometryTokens.capRestingFontSize,
-          letterSpacing: _dragged
-              ? GalleryGeometryTokens.capDraggedLetterSpacingEm *
-                    GalleryGeometryTokens.capDraggedFontSize
-              : GalleryGeometryTokens.capRestingLetterSpacingEm *
-                    GalleryGeometryTokens.capRestingFontSize,
+          fontSize: region.fontSize,
+          letterSpacing:
+              GalleryGeometryTokens.capRestingLetterSpacingEm *
+              region.fontSize!,
           fontWeight: FontWeight.w500,
           color: GalleryPalette.of(context).textFaint,
         ),
@@ -342,51 +197,121 @@ class _GalleryColumnState extends State<GalleryColumn>
     );
   }
 
-  // --- Middle: the filmstrip (the one hard structural requirement). ---
-  Widget _buildFilmstrip(BuildContext context) {
+  // --- Footer text: "$index / $total", the one piece of state that has to
+  // survive at the narrowest strip. ---
+  Widget _buildCounter(BuildContext context, LayoutRegion region) {
+    final identity = widget.surface.identity;
+    final index = identity?.indexInFolder ?? 0;
+    final total = identity?.folderCount ?? 0;
+    final showsIndex = index != 0 || total != 0;
+    return Center(
+      child: Text(
+        showsIndex ? '$index / $total' : '',
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+        style: TextStyle(
+          fontSize: region.fontSize,
+          letterSpacing:
+              GalleryGeometryTokens.plateRestingLetterSpacingEm *
+              region.fontSize!,
+          fontFeatures: const [FontFeature.tabularFigures()],
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
+  // --- The filmstrip: rows of chips scrolled inside the filmstrip region. ---
+  Widget _buildFilmstrip(BuildContext context, LayoutRegion region) {
+    final layout = widget.layout;
+    final background = ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainer,
+    );
+    final rowPitch = _rowPitchOf(layout);
+    if (rowPitch == null) return background;
     final strip = widget.surface.strip;
     final items = strip.items;
-    final rowCount = (items.length + _columns - 1) ~/ _columns;
-
-    return Container(
+    final columns = layout.strip.columns;
+    final rowCount = (items.length + columns - 1) ~/ columns;
+    final contentWidth =
+        columns * layout.strip.chipWidth + (columns - 1) * layout.strip.gap;
+    final edgeExtra = (region.rect.width - contentWidth) / 2;
+    return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainer,
-      padding: EdgeInsets.symmetric(
-        horizontal: GalleryGeometryTokens.filmstripHorizontalPadding,
+      child: RepaintBoundary(
+        child: ListView.builder(
+          controller: _scrollController,
+          padding: EdgeInsets.only(top: layout.strip.padding),
+          // Makes the row pitch a fact rather than an approximation: the
+          // visible-range math and followSelection compute row positions
+          // from it.
+          itemExtent: rowPitch,
+          itemCount: rowCount,
+          itemBuilder: (context, row) {
+            noteBuiltIndex(row);
+            return Row(
+              children: [
+                for (var column = 0; column < columns; column++)
+                  _buildCell(
+                    context,
+                    items,
+                    row,
+                    column,
+                    edgeExtra: edgeExtra,
+                  ),
+              ],
+            );
+          },
+        ),
       ),
-      child: Column(
-        children: [
-          Expanded(
-            child: RepaintBoundary(
-              child: ListView.builder(
-                controller: _scrollController,
-                // Makes _rowExtent a fact rather than an approximation: both
-                // the visible-range math above and followSelection
-                // compute row positions from it.
-                itemExtent: _rowExtent,
-                itemCount: rowCount,
-                itemBuilder: (context, row) {
-                  noteBuiltIndex(row);
-                  final first = row * _columns;
-                  final last = math.min(first + _columns - 1, items.length - 1);
-                  return Row(
-                    key: ValueKey<String>('gallery-row-$row'),
-                    // One column, centred (user ruling 2026-09-02).
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      for (var i = first; i <= last; i++) ...[
-                        if (i > first) SizedBox(width: _gap),
-                        _buildChip(context, items[i], strip),
-                      ],
-                    ],
-                  );
-                },
+    );
+  }
+
+  /// One tap cell: the chip plus half a gap on each inner side, extended to
+  /// the strip edge on the outer sides and down to the next row. The chip sits
+  /// at the cell's top, so row `r` starts at `padding + r * pitch`.
+  Widget _buildCell(
+    BuildContext context,
+    List<PhotoItem> items,
+    int row,
+    int column, {
+    required double edgeExtra,
+  }) {
+    final layout = widget.layout;
+    final columns = layout.strip.columns;
+    final index = row * columns + column;
+    final halfGap = layout.strip.gap / 2;
+    final padding = EdgeInsets.only(
+      left: column == 0 ? edgeExtra : halfGap,
+      right: column == columns - 1 ? edgeExtra : halfGap,
+    );
+    final strip = widget.surface.strip;
+    return SizedBox(
+        width:
+            layout.strip.chipWidth +
+            (column == 0 ? edgeExtra : halfGap) +
+            (column == columns - 1 ? edgeExtra : halfGap),
+        child: index >= items.length
+            ? null
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => strip.onSelect(items[index].id),
+                child: Padding(
+                  padding: padding,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      key: row < layout.strip.rows
+                          ? ValueKey<String>('layout.chip.$row.$column')
+                          : null,
+                      width: layout.strip.chipWidth,
+                      height: layout.strip.chipHeight,
+                      child: _buildChip(context, items[index], strip),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-          // Bottom spacer so the last row never sits directly on the plate.
-          SizedBox(height: _gap),
-        ],
-      ),
     );
   }
 
@@ -397,64 +322,52 @@ class _GalleryColumnState extends State<GalleryColumn>
   ) {
     final colors = Theme.of(context).colorScheme;
     final isSelected = item.id == strip.selectedId;
-    return GestureDetector(
-      key: ValueKey<String>('gallery-chip-tap-${item.id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => strip.onSelect(item.id),
-      child: Container(
-        key: ValueKey<String>('gallery-chip-${item.id}'),
-        width: _chipWidth,
-        height: _chipHeight,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(GalleryGeometryTokens.chipRadius),
-          // Selected: 2px primary outline; unselected: 1px outlineVariant.
-          border: Border.all(
-            color: isSelected ? colors.primary : colors.outlineVariant,
-            width: isSelected
-                ? GalleryGeometryTokens.chipSelectedBorderWidth
-                : GalleryGeometryTokens.chipBorderWidth,
-          ),
+    const decodeHeight = kSidebarThumbnailLongEdge / referencePhotoAspect;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(GalleryGeometryTokens.chipRadius),
+        // Selected: 2px primary outline; unselected: 1px outlineVariant.
+        border: Border.all(
+          color: isSelected ? colors.primary : colors.outlineVariant,
+          width: isSelected
+              ? GalleryGeometryTokens.chipSelectedBorderWidth
+              : GalleryGeometryTokens.chipBorderWidth,
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          children: [
-            // One constant bitmap request ([GalleryGeometryTokens.chipDecodeWidth]) scaled to fill
-            // the chip: dragging the gutter re-lays-out but never re-decodes,
-            // and since the chip can never exceed 200 the picture is only ever
-            // scaled DOWN. `cover` keeps the 3:2 framing exact.
-            Positioned.fill(
-              child: FittedBox(
-                fit: BoxFit.cover,
-                clipBehavior: Clip.hardEdge,
-                child: SizedBox(
-                  width: GalleryGeometryTokens.chipDecodeWidth,
-                  height:
-                      GalleryGeometryTokens.chipDecodeWidth /
-                      GalleryGeometryTokens.chipAspect,
-                  child: StripTile(
-                    strip: strip,
-                    id: item.id,
-                    builder: (context, payload) => PhotoThumbnail(
-                      payload: payload,
-                      width: GalleryGeometryTokens.chipDecodeWidth,
-                      height:
-                          GalleryGeometryTokens.chipDecodeWidth /
-                          GalleryGeometryTokens.chipAspect,
-                      borderRadius: 0,
-                    ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          // One constant bitmap request scaled to fill the chip: resizing
+          // re-lays-out but never re-decodes, and the chip never exceeds the
+          // source, so the picture is only ever scaled DOWN. `cover` keeps
+          // the 3:2 framing exact.
+          Positioned.fill(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: kSidebarThumbnailLongEdge.toDouble(),
+                height: decodeHeight,
+                child: StripTile(
+                  strip: strip,
+                  id: item.id,
+                  builder: (context, payload) => PhotoThumbnail(
+                    payload: payload,
+                    width: kSidebarThumbnailLongEdge.toDouble(),
+                    height: decodeHeight,
+                    borderRadius: 0,
                   ),
                 ),
               ),
             ),
-            // Status dot 6x6 at left: 4, bottom: 4 (mockup `.dot`).
-            if (item.status != PhotoStatus.unmarked)
-              Positioned(
-                left: GalleryGeometryTokens.chipDotInset,
-                bottom: GalleryGeometryTokens.chipDotInset,
-                child: _statusDot(context, item, colors),
-              ),
-          ],
-        ),
+          ),
+          if (item.status != PhotoStatus.unmarked)
+            Positioned(
+              left: GalleryGeometryTokens.chipDotInset,
+              bottom: GalleryGeometryTokens.chipDotInset,
+              child: _statusDot(context, item, colors),
+            ),
+        ],
       ),
     );
   }
@@ -472,182 +385,60 @@ class _GalleryColumnState extends State<GalleryColumn>
     );
   }
 
-  // --- Identity plate: 1px top border and "$index / $total", nothing else.
-  //
-  // REVISION 2026-09-02 (mockup `.gutter .plate`): the filename has LEFT this
-  // plate. It was 10px inside a 74px-wide well and truncated on almost every
-  // real name; it is now the title line of the wall label at the photo's
-  // bottom-right (see ExifCaption.fileName). What remains is the index
-  // counter, the one piece of state that has to survive at 40px of strip
-  // width, and it comes up from 9px/faint to 10px/mid ink now that it is
-  // alone. ---
-  Widget _buildIdentityPlate(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final identity = widget.surface.identity;
-    final index = identity?.indexInFolder ?? 0;
-    final total = identity?.folderCount ?? 0;
-    final showsIndex = index != 0 || total != 0;
+  // --- Marks and entry points: one region per action, sized by the layout. ---
 
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.outlineVariant)),
-      ),
-      padding: const EdgeInsets.only(
-        top: GalleryGeometryTokens.plateTopPadding,
-        right: GalleryGeometryTokens.plateHorizontalPadding,
-        bottom: GalleryGeometryTokens.plateBottomPadding,
-        left: GalleryGeometryTokens.plateHorizontalPadding,
-      ),
-      child: Text(
-        showsIndex ? '$index / $total' : '',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          // 10px / 0.12em at rest, 11px / 0.14em dragged (`.dragged .plate
-          // .count`); tabular figures so the counter does not jitter as the
-          // digits change.
-          fontSize: _dragged
-              ? GalleryGeometryTokens.plateDraggedFontSize
-              : GalleryGeometryTokens.plateRestingFontSize,
-          letterSpacing: _dragged
-              ? GalleryGeometryTokens.plateDraggedLetterSpacingEm *
-                    GalleryGeometryTokens.plateDraggedFontSize
-              : GalleryGeometryTokens.plateRestingLetterSpacingEm *
-                    GalleryGeometryTokens.plateRestingFontSize,
-          fontFeatures: const [FontFeature.tabularFigures()],
-          color: colors.onSurfaceVariant,
-        ),
-      ),
+  /// The glyphs read the SAME `surface.identity?.status` the chip dot reads;
+  /// a null identity (no folder loaded) idles both.
+  PhotoStatus? get _currentStatus => widget.surface.identity?.status;
+
+  Widget _buildStar(BuildContext context, LayoutRegion region) {
+    final isStarred = _currentStatus == PhotoStatus.starred;
+    return _markButton(
+      context: context,
+      icon: isStarred ? Icons.star : Icons.star_border,
+      iconColor: isStarred ? GalleryPalette.of(context).star : null,
+      tooltip: 'Star (S)',
+      onPressed: widget.surface.actions.onStar,
     );
   }
 
-  // --- Marks + entry points. A Column at <=90px, a Row above it, 2px gaps,
-  // five children in order: star, trash, separator, Open Folder, menu. ---
-  Widget _buildMarks(BuildContext context) {
+  /// Right-click toggles recycle mode; left keeps its "mark this photo"
+  /// meaning. The four-icon matrix and the two tooltip strings are the ones
+  /// of `photo_action_bar.dart`.
+  Widget _buildTrash(BuildContext context, LayoutRegion region) {
     final actions = widget.surface.actions;
-    // Current-item status, per plan T7 lines 904-911: the star and trash
-    // glyphs read the SAME `surface.identity?.status` the chip dot already
-    // reads (gallery_column.dart's `_statusDot`) — null identity (no folder
-    // loaded) idles both glyphs, matching photo_action_bar.dart's implicit
-    // "no item" behavior (it is never built without a current item, but the
-    // idle/outline glyph is the correct fallback here).
-    final status = widget.surface.identity?.status;
-    final isStarred = status == PhotoStatus.starred;
-    final isTrashed = status == PhotoStatus.trashed;
-    final children = <Widget>[
-      _markButton(
+    final isTrashed = _currentStatus == PhotoStatus.trashed;
+    return GestureDetector(
+      key: const ValueKey<String>('gallery-trash'),
+      onSecondaryTap: actions.onToggleRecycleMode,
+      child: _markButton(
         context: context,
-        icon: isStarred ? Icons.star : Icons.star_border,
-        iconColor: isStarred ? GalleryPalette.of(context).star : null,
-        tooltip: 'Star (S)',
-        onPressed: actions.onStar,
-      ),
-      // Right-click toggles recycle mode; left keeps its "mark this photo"
-      // meaning (photo_action_bar.dart:59-69). The four-icon matrix and the
-      // two tooltip strings are copied verbatim from
-      // photo_action_bar.dart:26-30, 65-67 (plan T7 lines 909-911).
-      GestureDetector(
-        key: const ValueKey<String>('gallery-trash'),
-        onSecondaryTap: actions.onToggleRecycleMode,
-        child: _markButton(
-          context: context,
-          icon: actions.recycleMode
-              ? (isTrashed
-                    ? Icons.restore_from_trash
-                    : Icons.restore_from_trash_outlined)
-              : (isTrashed ? Icons.delete : Icons.delete_outline),
-          iconColor: isTrashed ? Colors.red : null,
-          // The two verbatim strings from photo_action_bar.dart:66-67 —
-          // asserted byte-identical by TC-512.
-          tooltip: actions.recycleMode
-              ? 'Recycle (X) — right-click or R: switch to direct delete'
-              : 'Trash (X) — right-click or R: switch to recycle mode',
-          onPressed: actions.onTrash,
-        ),
-      ),
-      _separator(context),
-      _markButton(
-        context: context,
-        icon: Icons.folder_open,
-        tooltip: 'Open Folder',
-        onPressed: actions.onOpenFolder,
-      ),
-      actions.menu,
-    ];
-
-    if (_dragged) {
-      // A 5-child row at 34px each plus 4x2px gaps measures ~187px — wider
-      // than the gutter everywhere below 200. The previous formulation put
-      // that Row in a horizontal SingleChildScrollView, which CLIPPED the
-      // overflowing children: at width 100-120 both `Open Folder` and the
-      // menu were invisible and unhittable, at 140-179 the menu was. That is
-      // the "buttons disappear when I resize the sidebar" bug — it is a pure
-      // function of the dragged width, which is why it read as intermittent.
-      //
-      // `Wrap` keeps the horizontal reading order of `.dragged .marks
-      // {flex-direction:row}` but flows the remainder onto a second line
-      // instead of off the edge, so every mark stays visible and clickable at
-      // every width in the 90-200 range. It must NOT go back to a Row (in a
-      // scroll view or otherwise): a Row cannot represent "does not fit".
-      return Container(
-        padding: const EdgeInsets.only(
-          top: GalleryGeometryTokens.marksTopPadding,
-          bottom: GalleryGeometryTokens.marksBottomPadding,
-        ),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: GalleryGeometryTokens.marksGap,
-          runSpacing: GalleryGeometryTokens.marksGap,
-          children: children,
-        ),
-      );
-    }
-    return Container(
-      padding: const EdgeInsets.only(
-        top: GalleryGeometryTokens.marksTopPadding,
-        bottom: GalleryGeometryTokens.marksBottomPadding,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: _withGaps(children),
+        icon: actions.recycleMode
+            ? (isTrashed
+                  ? Icons.restore_from_trash
+                  : Icons.restore_from_trash_outlined)
+            : (isTrashed ? Icons.delete : Icons.delete_outline),
+        iconColor: isTrashed ? Colors.red : null,
+        tooltip: actions.recycleMode
+            ? 'Recycle (X) — right-click or R: switch to direct delete'
+            : 'Trash (X) — right-click or R: switch to recycle mode',
+        onPressed: actions.onTrash,
       ),
     );
   }
 
-  List<Widget> _withGaps(List<Widget> children) {
-    return [
-      for (var i = 0; i < children.length; i++) ...[
-        if (i > 0)
-          const SizedBox(
-            width: GalleryGeometryTokens.marksGap,
-            height: GalleryGeometryTokens.marksGap,
-          ),
-        children[i],
-      ],
-    ];
-  }
-
-  Widget _separator(BuildContext context) {
-    // 22x1 at <=90px, 1x20 above it (mockup `.marks .sep`).
-    final dimensions = _dragged
-        ? const Size(
-            GalleryGeometryTokens.separatorDraggedWidth,
-            GalleryGeometryTokens.separatorDraggedHeight,
-          )
-        : const Size(
-            GalleryGeometryTokens.separatorRestingWidth,
-            GalleryGeometryTokens.separatorRestingHeight,
-          );
-    return Container(
-      width: dimensions.width,
-      height: dimensions.height,
-      color: Theme.of(context).colorScheme.outlineVariant,
+  Widget _buildOpenFolder(BuildContext context, LayoutRegion region) {
+    return _markButton(
+      context: context,
+      icon: Icons.folder_open,
+      tooltip: 'Open Folder',
+      onPressed: widget.surface.actions.onOpenFolder,
     );
   }
 
-  /// A 34x34 round-5 button with a 17px glyph: `onSurfaceVariant` idle,
-  /// `onSurface` on hover over a `surfaceContainer` hover fill.
+  /// A round button of `layout.buttonSize` (48 on touch input) with a glyph at
+  /// half its size: `onSurfaceVariant` idle, `onSurface` on hover over a
+  /// `surfaceContainer` hover fill.
   Widget _markButton({
     required BuildContext context,
     required IconData icon,
@@ -656,27 +447,20 @@ class _GalleryColumnState extends State<GalleryColumn>
     Color? iconColor,
   }) {
     final colors = Theme.of(context).colorScheme;
+    final buttonSize = widget.layout.buttonSize;
     return Tooltip(
       message: tooltip,
       child: IconButton(
-        // `iconColor` (starred amber / trashed red, photo_action_bar.dart:
-        // 51-52, 62) overrides the idle/hover foregroundColor below, exactly
-        // as the old widget's explicit Icon `color:` parameter did.
         icon: Icon(
           icon,
-          size: GalleryGeometryTokens.markIconSize,
+          size: buttonSize * _markIconToButtonRatio,
           color: iconColor,
         ),
         tooltip: tooltip,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         style: ButtonStyle(
-          fixedSize: const WidgetStatePropertyAll(
-            Size(
-              GalleryGeometryTokens.markButtonSize,
-              GalleryGeometryTokens.markButtonSize,
-            ),
-          ),
+          fixedSize: WidgetStatePropertyAll(Size.square(buttonSize)),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(
