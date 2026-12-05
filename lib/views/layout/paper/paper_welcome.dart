@@ -6,6 +6,9 @@ import '../common/adaptive_geometry.dart';
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
 
+/// Open Folder label size at chrome scale 1 (Material label large).
+const double _buttonLabelFontSize = 14.0;
+
 /// The `paper` theme's welcome screen — the state the app opens in (mockup
 /// frame 8, `docs/logs/2026-09-01/mockup/paper/c1-desktop-light.html:469-471`,
 /// NOTES.md "Frame 8 — welcome, no folder open").
@@ -117,7 +120,10 @@ class PaperEmptyState extends StatelessWidget {
               foregroundColor: palette.accentInk,
             ),
             icon: Icon(Icons.folder_open, size: 16 * scale),
-            label: const Text('Open Folder'),
+            label: Text(
+              'Open Folder',
+              style: TextStyle(fontSize: _buttonLabelFontSize * scale),
+            ),
           ),
           SizedBox(height: PaperGeometryTokens.welcomeHintTopGap * scale),
           // The keyboard shortcut, on its own centred line — never sharing a

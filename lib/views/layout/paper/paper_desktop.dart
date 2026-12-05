@@ -101,7 +101,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
               ),
             'columnHeader': (context, region) => const SizedBox.expand(),
             'columnHeader.openFolder': (context, region) =>
-                _openFolderButton(layout),
+                PaperOpenFolderButton(layout: layout, actions: surface.actions),
             'columnHeader.menu': (context, region) =>
                 Center(child: surface.actions.menu),
             'columnFooter': (context, region) => DecoratedBox(
@@ -116,17 +116,28 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
                 ),
               ),
             ),
-            'columnFooter.star': (context, region) => _starButton(layout),
-            'columnFooter.trash': (context, region) => _trashButton(layout),
-            'counter': (context, region) => _counterText(context, region),
+            'columnFooter.star': (context, region) => PaperStarButton(
+              layout: layout,
+              identity: surface.identity,
+              actions: surface.actions,
+            ),
+            'columnFooter.trash': (context, region) => PaperTrashButton(
+              layout: layout,
+              identity: surface.identity,
+              actions: surface.actions,
+            ),
+            'counter': (context, region) =>
+                PaperCounter(region: region, identity: surface.identity),
             'filmstrip': (context, region) => PhotoStripRow(
               strip: surface.strip,
               geometry: PhotoStripRowGeometry.fromLayout(layout),
               chipBuilder: (context, item, selected) =>
                   PaperStripChip(item: item, strip: surface.strip),
             ),
-            'caption': (context, region) => _caption(layout),
-            'cornerText': (context, region) => _overCount(region),
+            'caption': (context, region) =>
+                PaperCaption(layout: layout, identity: surface.identity),
+            'cornerText': (context, region) =>
+                PaperOverCount(region: region, identity: surface.identity),
             'statusToast': (context, region) => surface.statusOverlay,
             'widthBadge': (context, region) =>
                 _widthBadge(context, region, layout),
@@ -158,122 +169,6 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
     region.rect.height,
   );
 
-  Widget _iconButton(
-    AdaptiveLayout layout, {
-    required IconData icon,
-    required VoidCallback onPressed,
-    required String tooltip,
-    Color? color,
-  }) {
-    return IconButton(
-      icon: Icon(icon, color: color),
-      iconSize: layout.buttonSize * _iconSizeFraction,
-      padding: EdgeInsets.zero,
-      constraints: BoxConstraints.tight(Size.square(layout.buttonSize)),
-      onPressed: onPressed,
-      tooltip: tooltip,
-    );
-  }
-
-  Widget _openFolderButton(AdaptiveLayout layout) => _iconButton(
-    layout,
-    icon: Icons.folder_open,
-    onPressed: widget.surface.actions.onOpenFolder,
-    tooltip: 'Open Folder',
-  );
-
-  Widget _starButton(AdaptiveLayout layout) {
-    final starred = widget.surface.identity?.status == PhotoStatus.starred;
-    return _iconButton(
-      layout,
-      icon: starred ? Icons.star : Icons.star_border,
-      color: starred ? PaperPalette.of(context).star : null,
-      onPressed: widget.surface.actions.onStar,
-      tooltip: 'Star (S)',
-    );
-  }
-
-  Widget _trashButton(AdaptiveLayout layout) {
-    final actions = widget.surface.actions;
-    final trashed = widget.surface.identity?.status == PhotoStatus.trashed;
-    return GestureDetector(
-      onSecondaryTap: actions.onToggleRecycleMode,
-      child: _iconButton(
-        layout,
-        icon: trashed ? Icons.delete : Icons.delete_outline,
-        color: trashed ? Theme.of(context).colorScheme.error : null,
-        onPressed: actions.onTrash,
-        tooltip: actions.recycleMode
-            ? 'Recycle (X) — right-click or R: switch to direct delete'
-            : 'Trash (X) — right-click or R: switch to recycle mode',
-      ),
-    );
-  }
-
-  Widget _counterText(BuildContext context, LayoutRegion region) {
-    final identity = widget.surface.identity;
-    return Center(
-      child: Text(
-        identity == null
-            ? ''
-            : '${identity.indexInFolder} / ${identity.folderCount}',
-        style: TextStyle(
-          fontFamily: 'serif',
-          fontSize: region.fontSize,
-          color: PaperPalette.of(context).textFaint,
-        ),
-      ),
-    );
-  }
-
-  /// R4 EXIF caption, bottom-LEFT over the photo (mockup `.overcap`).
-  Widget _caption(AdaptiveLayout layout) {
-    final identity = widget.surface.identity;
-    final type = layout.type;
-    return Align(
-      alignment: Alignment.bottomLeft,
-      child: ExifCaption(
-        fileName: identity?.displayName,
-        exif: identity?.exif,
-        alignment: CrossAxisAlignment.start,
-        variant: ExifCaptionVariant.joined,
-        captionRegion: layout['caption'],
-        titleStyle: TextStyle(
-          fontFamily: 'serif',
-          letterSpacing: 0.01 * type.title,
-          color: Colors.white,
-          shadows: _overShadows,
-        ),
-        detailStyle: TextStyle(
-          letterSpacing: 0.05 * type.detail,
-          color: Colors.white.withValues(alpha: 0.85),
-          shadows: _overShadows,
-        ),
-      ),
-    );
-  }
-
-  /// Mockup `.overcount`: `34 / 212 · 18 starred`, one serif line bottom-right
-  /// over the photo. The starred segment is drawn at 0 too, as the mockup does.
-  Widget _overCount(LayoutRegion region) {
-    final identity = widget.surface.identity;
-    if (identity == null) return const SizedBox.shrink();
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Text(
-        '${identity.indexInFolder} / ${identity.folderCount}'
-        ' · ${identity.starredCount} starred',
-        key: kPaperOverCountKey,
-        style: TextStyle(
-          fontFamily: 'serif',
-          fontSize: region.fontSize,
-          color: Colors.white.withValues(alpha: 0.85),
-          shadows: _overShadows,
-        ),
-      ),
-    );
-  }
-
   /// Width readout while dragging (mockup `.widthbadge`).
   Widget _widthBadge(
     BuildContext context,
@@ -302,6 +197,207 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             color: colors.primary,
             fontWeight: FontWeight.w600,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Square icon button of the paper chrome, sized by the layout's button size.
+/// Shared by the column and the portrait bar.
+class PaperIconButton extends StatelessWidget {
+  const PaperIconButton({
+    super.key,
+    required this.layout,
+    required this.icon,
+    required this.onPressed,
+    required this.tooltip,
+    this.color,
+  });
+
+  final AdaptiveLayout layout;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final String tooltip;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, color: color),
+      iconSize: layout.buttonSize * _iconSizeFraction,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tight(Size.square(layout.buttonSize)),
+      onPressed: onPressed,
+      tooltip: tooltip,
+    );
+  }
+}
+
+class PaperOpenFolderButton extends StatelessWidget {
+  const PaperOpenFolderButton({
+    super.key,
+    required this.layout,
+    required this.actions,
+  });
+
+  final AdaptiveLayout layout;
+  final PhotoActions actions;
+
+  @override
+  Widget build(BuildContext context) => PaperIconButton(
+    layout: layout,
+    icon: Icons.folder_open,
+    onPressed: actions.onOpenFolder,
+    tooltip: 'Open Folder',
+  );
+}
+
+class PaperStarButton extends StatelessWidget {
+  const PaperStarButton({
+    super.key,
+    required this.layout,
+    required this.identity,
+    required this.actions,
+  });
+
+  final AdaptiveLayout layout;
+  final PhotoIdentity? identity;
+  final PhotoActions actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final starred = identity?.status == PhotoStatus.starred;
+    return PaperIconButton(
+      layout: layout,
+      icon: starred ? Icons.star : Icons.star_border,
+      color: starred ? PaperPalette.of(context).star : null,
+      onPressed: actions.onStar,
+      tooltip: 'Star (S)',
+    );
+  }
+}
+
+class PaperTrashButton extends StatelessWidget {
+  const PaperTrashButton({
+    super.key,
+    required this.layout,
+    required this.identity,
+    required this.actions,
+  });
+
+  final AdaptiveLayout layout;
+  final PhotoIdentity? identity;
+  final PhotoActions actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final trashed = identity?.status == PhotoStatus.trashed;
+    return GestureDetector(
+      onSecondaryTap: actions.onToggleRecycleMode,
+      child: PaperIconButton(
+        layout: layout,
+        icon: trashed ? Icons.delete : Icons.delete_outline,
+        color: trashed ? Theme.of(context).colorScheme.error : null,
+        onPressed: actions.onTrash,
+        tooltip: actions.recycleMode
+            ? 'Recycle (X) — right-click or R: switch to direct delete'
+            : 'Trash (X) — right-click or R: switch to recycle mode',
+      ),
+    );
+  }
+}
+
+/// The `n / total` progress counter in the `counter` region: one line.
+class PaperCounter extends StatelessWidget {
+  const PaperCounter({super.key, required this.region, required this.identity});
+
+  final LayoutRegion region;
+  final PhotoIdentity? identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = this.identity;
+    return Center(
+      child: Text(
+        identity == null
+            ? ''
+            : '${identity.indexInFolder} / ${identity.folderCount}',
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          fontFamily: 'serif',
+          fontSize: region.fontSize,
+          color: PaperPalette.of(context).textFaint,
+        ),
+      ),
+    );
+  }
+}
+
+/// R4 EXIF caption, bottom-LEFT over the photo (mockup `.overcap`).
+class PaperCaption extends StatelessWidget {
+  const PaperCaption({super.key, required this.layout, required this.identity});
+
+  final AdaptiveLayout layout;
+  final PhotoIdentity? identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = layout.type;
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: ExifCaption(
+        fileName: identity?.displayName,
+        exif: identity?.exif,
+        alignment: CrossAxisAlignment.start,
+        variant: ExifCaptionVariant.joined,
+        captionRegion: layout['caption'],
+        titleStyle: TextStyle(
+          fontFamily: 'serif',
+          letterSpacing: 0.01 * type.title,
+          color: Colors.white,
+          shadows: _overShadows,
+        ),
+        detailStyle: TextStyle(
+          letterSpacing: 0.05 * type.detail,
+          color: Colors.white.withValues(alpha: 0.85),
+          shadows: _overShadows,
+        ),
+      ),
+    );
+  }
+}
+
+/// Mockup `.overcount`: `34 / 212 · 18 starred`, one serif line bottom-right
+/// over the photo. The starred segment is drawn at 0 too, as the mockup does.
+class PaperOverCount extends StatelessWidget {
+  const PaperOverCount({
+    super.key,
+    required this.region,
+    required this.identity,
+  });
+
+  final LayoutRegion region;
+  final PhotoIdentity? identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = this.identity;
+    if (identity == null) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Text(
+        '${identity.indexInFolder} / ${identity.folderCount}'
+        ' · ${identity.starredCount} starred',
+        key: kPaperOverCountKey,
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          fontFamily: 'serif',
+          fontSize: region.fontSize,
+          color: Colors.white.withValues(alpha: 0.85),
+          shadows: _overShadows,
         ),
       ),
     );
