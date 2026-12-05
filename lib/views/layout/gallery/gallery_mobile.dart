@@ -65,7 +65,6 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
     final handleHitWidth = GalleryGeometryTokens.handleHitWidth * chromeScale;
     return GutterScaffold(
       axis: layout.strip.axis,
-      columnWidth: layout.columnWidth,
       columnRect: _rectOf(layout['bar']),
       viewportRect: _rectOf(layout['viewport']),
       viewport: PhotoPlacement.fromLayout(
