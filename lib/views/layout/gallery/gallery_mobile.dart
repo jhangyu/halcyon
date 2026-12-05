@@ -127,8 +127,7 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
                 metaFontSize: layout.type.meta,
               ),
             ),
-            'statusToast': (context, region) =>
-                Center(child: surface.statusOverlay),
+            'statusToast': (context, region) => surface.statusOverlay,
             'widthBadge': (context, region) => IgnorePointer(
               child: dragActive
                   ? _widthBadge(context, region, layout)
