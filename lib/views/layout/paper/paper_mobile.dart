@@ -175,11 +175,7 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
                 color: Colors.white.withValues(alpha: 0.85),
                 shadows: _overShadows,
               ),
-              lineGap: layout.spacing.space1,
               captionRegion: region,
-              titleFontSize: layout.type.title,
-              detailFontSize: layout.type.detail,
-              metaFontSize: layout.type.meta,
             ),
             'cornerText': (context, region) => Align(
               alignment: Alignment.centerRight,
