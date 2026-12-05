@@ -53,26 +53,32 @@ const double _columnRowSidePadding = 4.0;
 /// Base spacing scale (logical px at chrome scale 1.0).
 const List<double> _spacingBase = [4, 8, 12, 16, 20, 24];
 const double _toastBaseWidth = 320.0;
+
 /// Status toast height at chrome scale 1.0 (region `statusToast` = this × s).
 const double statusToastBaseHeight = 32.0;
 const double _widthBadgeBaseWidth = 64.0;
 const double _widthBadgeBaseHeight = 22.0;
+
 /// Caption rule width at chrome scale 1.0 (the rule line = round(this × s), at
 /// most the caption width).
 const double captionRuleBaseWidth = 44.0;
 
-/// Sample strings the layout reserves space for (estimates only; widgets size
-/// real text by real layout).
+/// The longest real string each text kind must fit (stage3-review.md B2):
+/// four-digit folders, a long camera file name, the joined camera + exposure
+/// line. A text region gets the available width at its alignment edge; when
+/// even that is too narrow for its string, its font shrinks until it fits.
+/// ponytail: four-digit counts; a 10 000+ folder relies on the widget's
+/// single-line scale-down.
 const Map<String, String> _sampleText = {
-  'fileName': 'DSC_4471.NEF',
-  'camera': 'NIKON Z 8',
-  'exposure': '85 mm · ƒ/5.6 · 1/500 · ISO 200',
-  'counter': '24 / 318',
+  'fileName': 'IMG_20241105_183012.CR3',
+  'camera': 'Canon EOS R5 Mark II',
+  'exposure': 'NIKON Z 8 · 85 mm · ƒ/5.6 · 1/500 · ISO 200',
+  'counter': '1234 / 5678',
   // Darkroom tallies wording (fdd001b darkroom_desktop.dart:175).
-  'markedCounter': '61 starred · 18 marked',
-  'progressCounter': '37 / 412',
+  'markedCounter': '1234 starred · 567 marked',
+  'progressCounter': '1234 / 5678',
   // Paper over-photo counter format (paper_desktop.dart `_overCount`).
-  'starredCounter': '24 / 318 · 12 starred',
+  'starredCounter': '1234 / 5678 · 567 starred',
   'verdictKeyHint': 'S · X',
   'folderCap': 'FOLDER',
 };
@@ -504,6 +510,10 @@ LayoutRect _box(double x, double y, double width, double height) => LayoutRect(
 double _textWidth(String text, double fontSize) =>
     text.length * fontSize * _averageGlyphWidthFactor;
 
+/// The font size at which [text] fits [availableWidth], never above [fontSize].
+double _fitFont(String text, double fontSize, double availableWidth) => math
+    .min(fontSize, availableWidth / (text.length * _averageGlyphWidthFactor));
+
 double _lineHeight(double fontSize) => fontSize * _lineHeightFactor;
 
 typedef _Origin = ({double x, double y});
@@ -862,6 +872,7 @@ class _TextBlock {
   factory _TextBlock(
     List<CaptionLine> lines,
     _Context context,
+    TypeScale type,
     double maximumWidth,
     TextAlignment horizontalAlign,
     double lineGap,
@@ -895,10 +906,10 @@ class _TextBlock {
         blockWidth = math.max(blockWidth, ruleWidth);
         continue;
       }
-      final fontSize = context.type.of(typeRole);
-      largestFont = math.max(largestFont, fontSize);
       final text = _sampleText[line.name]!;
-      final width = math.min(_textWidth(text, fontSize), maximumWidth);
+      final fontSize = _fitFont(text, type.of(typeRole), maximumWidth);
+      largestFont = math.max(largestFont, fontSize);
+      final width = _textWidth(text, fontSize);
       built.add(
         _BuiltLine(
           name: line.name,
@@ -912,8 +923,10 @@ class _TextBlock {
         ),
       );
       cursor += _lineHeight(fontSize);
-      blockWidth = math.max(blockWidth, width);
     }
+    // The block takes the whole available width; lines sit at its alignment
+    // edge.
+    blockWidth = maximumWidth;
     return _TextBlock._(
       blockWidth,
       cursor,
@@ -951,12 +964,14 @@ class _TextBlock {
   ];
 }
 
+/// A one-line text region that takes [availableWidth] (anchored by [place]);
+/// its font shrinks when the longest real string would not fit.
 LayoutRegion _textRegion(
   String name,
   RegionRole role,
   String text,
-  double fontSize,
-  double maximumWidth,
+  double roleFontSize,
+  double availableWidth,
   _Placer place, {
   required String parent,
   bool floating = false,
@@ -964,15 +979,15 @@ LayoutRegion _textRegion(
   String? alignGroup,
   int? hierarchyRank,
 }) {
-  final width = math.min(_textWidth(text, fontSize), maximumWidth);
+  final fontSize = _fitFont(text, roleFontSize, availableWidth);
   final height = _lineHeight(fontSize);
-  final origin = place(width, height);
+  final origin = place(availableWidth, height);
   return _region(
     name,
     role,
     origin.x,
     origin.y,
-    width,
+    availableWidth,
     height,
     parent: parent,
     floating: floating,
@@ -1104,13 +1119,47 @@ void _addViewportChrome(
   final viewportBottom = viewport.y + viewport.height;
   final inset = spacing.chromeInset;
   final halfWidth = (viewport.width - 3 * inset) / 2;
+  // Bottom row: the corner takes the width of its longest string, the caption
+  // the rest. When both longest strings do not fit side by side, the corner
+  // moves above the caption and each gets the full row. Only when a string
+  // does not fit even the full row does every font of the row shrink, by one
+  // factor, so the hierarchy caption > counter holds.
+  double neededWidth(List<(String, TypeRole?)> lines) => lines
+      .where((line) => line.$2 != null)
+      .map((line) => _textWidth(_sampleText[line.$1]!, type.of(line.$2!)))
+      .fold(0.0, math.max);
+  final corner = theme.corner;
+  final cornerProgress = corner?.progress;
+  final cornerNeeded = neededWidth([
+    if (corner != null) (corner.text, corner.typeRole),
+    if (cornerProgress != null) (cornerProgress.name, cornerProgress.typeRole),
+  ]);
+  final captionNeeded = neededWidth([
+    for (final line in theme.caption.lines) (line.name, line.typeRole),
+  ]);
+  final fullRowWidth = viewport.width - 2 * inset;
+  final sideBySide =
+      corner == null || captionNeeded + cornerNeeded <= fullRowWidth - inset;
+  final rowFactor = sideBySide
+      ? 1.0
+      : math.min(1.0, fullRowWidth / math.max(captionNeeded, cornerNeeded));
+  final rowType = TypeScale(
+    title: type.title * rowFactor,
+    detail: type.detail * rowFactor,
+    meta: type.meta * rowFactor,
+  );
+  final cornerWidth = cornerNeeded * rowFactor;
+  final captionWidth = corner != null && sideBySide
+      ? fullRowWidth - inset - cornerWidth
+      : fullRowWidth;
   final captionAlign = theme.caption.corner == CaptionCorner.bottomRight
       ? TextAlignment.right
       : TextAlignment.left;
   final caption = _TextBlock(
     theme.caption.lines,
     context,
-    halfWidth,
+    rowType,
+    captionWidth,
     captionAlign,
     spacing.space1,
   );
@@ -1135,9 +1184,10 @@ void _addViewportChrome(
     ),
   );
 
-  final corner = theme.corner;
   if (corner != null) {
-    var bottomEdge = viewportBottom - inset;
+    var bottomEdge = sideBySide
+        ? viewportBottom - inset
+        : captionY - spacing.space1;
     if (corner.buttons.isNotEmpty) {
       final row = _buttonRow(
         'corner',
@@ -1155,23 +1205,22 @@ void _addViewportChrome(
       bottomEdge -= row.height + spacing.space1;
     }
     final edge = bottomEdge;
-    final fontSize = type.of(corner.typeRole);
-    regions.add(
-      _textRegion(
-        'cornerText',
-        RegionRole.counter,
-        _sampleText[corner.text]!,
-        fontSize,
-        halfWidth,
-        (w, h) => (x: viewportRight - inset - w, y: edge - h),
-        parent: 'viewport',
-        floating: true,
-        align: 'right',
-        alignGroup: 'corner',
-        hierarchyRank: 3,
-      ),
+    final cornerText = _textRegion(
+      'cornerText',
+      RegionRole.counter,
+      _sampleText[corner.text]!,
+      rowType.of(corner.typeRole),
+      cornerWidth,
+      (w, h) => (x: viewportRight - inset - w, y: edge - h),
+      parent: 'viewport',
+      floating: true,
+      align: 'right',
+      alignGroup: 'corner',
+      hierarchyRank: 3,
     );
-    final progressEdge = edge - (_lineHeight(fontSize) + spacing.space1);
+    regions.add(cornerText);
+    final progressEdge =
+        edge - (_lineHeight(cornerText.fontSize!) + spacing.space1);
     final progress = corner.progress;
     if (progress != null) {
       regions.add(
@@ -1179,8 +1228,8 @@ void _addViewportChrome(
           'cornerProgress',
           progress.role,
           _sampleText[progress.name]!,
-          type.of(progress.typeRole),
-          halfWidth,
+          rowType.of(progress.typeRole),
+          cornerWidth,
           (w, h) => (x: viewportRight - inset - w, y: progressEdge - h),
           parent: 'viewport',
           floating: true,
