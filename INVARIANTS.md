@@ -450,7 +450,7 @@ release contains it yet.
   largest overlap with the record, else the primary display. When less than 120×32 of the title band (width × 32 px)
   is visible in the work area, the window is centred. On a smaller display the window shrinks and keeps its ratio.
   Minimum window 480×420. The maximized state is kept. The position is clamped into the work area. The window starts
-  hidden and is shown only after the restore. No runner sets a default size.
+  hidden and is restored and shown through Halcyon's own channel `halcyon/window` only after the restore. No runner sets a default size.
 - **適用平台**: macOS, Windows, Linux (on Android and iOS the operating system owns the window bounds; not called).
 - **驗證方式**: one-off scratch check of 7 cases (no record, off-screen, display changed, smaller display keeps the
   ratio, below 480×420, maximized, unparsable record); on macOS and Windows a relaunch done by the user, restored
@@ -460,12 +460,15 @@ release contains it yet.
 - **對應測試名**: none (user ruling 2026-12-05 T1); one-off check `scratch/adaptive-layout/w1/restore_check.dart`.
 - **裁決出處**: user rulings 2026-12-05 D10, T1 and T2.
 
-## INV-34 Dart SDK floor 3.14.2
+## INV-34 Dart SDK floor 3.14.2; window memory uses Halcyon's own native channel
 
-- **行為**: `pubspec.yaml` `environment: sdk: ^3.14.2`. The window package version is the pub.dev current version at
-  install time. **Package line pending a user ruling**: the candidate `window_manager ^0.7.2` with `nativeapi ^0.6.3`
-  crashes on macOS (the merged UI/platform thread is turned off there); this line is updated when the user rules.
-- **適用平台**: all.
-- **驗證方式**: read `pubspec.yaml` and `pubspec.lock`.
-- **對應測試名**: none (pubspec check).
-- **裁決出處**: user ruling 2026-12-05 D10.
+- **行為**: `pubspec.yaml` `environment: sdk: ^3.14.2`. Window memory uses no third-party window package. macOS,
+  Windows and Linux read and write the window frame, read the display work areas and show the window through one
+  channel, `halcyon/window`, with the same method names and argument shapes. The restore rule is written once, in Dart
+  (`lib/services/window/window_bounds_restore.dart`). The native side is only an adapter; the Dart side has no
+  platform branch.
+- **適用平台**: the SDK floor applies to all platforms; the channel applies to macOS, Windows and Linux.
+- **驗證方式**: read `pubspec.yaml`; the three desktop runners build; on macOS and Windows a relaunch done by the user;
+  Linux per user ruling 2026-12-05 T2 (a successful build plus the one-off unit checks).
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user rulings 2026-12-05 D10 and T3.
