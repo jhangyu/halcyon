@@ -183,10 +183,11 @@ class _PaperMobileSurfaceState extends State<PaperMobileSurface>
             'cornerText': (context, region) => Align(
               alignment: Alignment.centerRight,
               child: Text(
-                '${identity.indexInFolder} / ${identity.folderCount}',
+                '${identity.indexInFolder} / ${identity.folderCount}'
+                ' · ${identity.starredCount} starred',
                 style: TextStyle(
                   fontFamily: 'serif',
-                  fontSize: layout.type.detail,
+                  fontSize: region.fontSize,
                   color: Colors.white.withValues(alpha: 0.85),
                   shadows: _overShadows,
                 ),
