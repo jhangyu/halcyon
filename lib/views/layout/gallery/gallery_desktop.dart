@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../common/exif_caption.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
@@ -120,19 +121,16 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
     double viewportLeft,
     ColorScheme colors,
   ) {
-    return Stack(
-      children: [
-        // The photo, inset by the live column width. Explicit insets only —
-        // never Padding/FractionallySizedBox (R-D1).
-        Positioned(
-          left: viewportLeft,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          // Reflow the layout every frame, but hold the DECODE target steady
-          // until the drag stalls (see the class doc's trade-off note).
-          child: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
-        ),
+    return GutterScaffold(
+      columnWidth: columnWidth,
+      // Reflow the layout every frame, but hold the DECODE target steady
+      // until the drag stalls (see the class doc's trade-off note).
+      viewport: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
+      columnSlotKey: kGalleryColumnSlotKey,
+      onWidthDelta: onWidthDelta,
+      outerHandleHitWidth: GalleryGeometryTokens.handleOverhang,
+      outerHandleKey: kGalleryHandleDeadZoneKey,
+      overlays: [
         // Hairline seam marking where the gutter ends and the photo begins
         // (mockup `.seam`). It rides the gutter's right edge, which is now
         // also the photo's left edge.
@@ -209,46 +207,12 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                   ),
           ),
         ),
-        // The gutter column + drag handle. Its own Positioned grows over the
-        // photo while the viewport inset stays pinned (the float rule).
-        Positioned(
-          // Belt and braces against the slot-shift failure described above:
-          // with a key, `canUpdate` is false against any other Stack child, so
-          // this element can only ever be matched with itself — a future
-          // conditional sibling cannot silently steal the gutter's element and
-          // kill the live pan recognizer again.
-          key: kGalleryColumnSlotKey,
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: columnWidth,
-          child: GalleryColumn(
-            surface: surface,
-            width: columnWidth,
-            onWidthDelta: onWidthDelta,
-          ),
-        ),
-        // The outer half of the resize handle's hit region. The gutter's own
-        // Stack clips, so it cannot hit-test past its right edge; without this
-        // strip a pointer-down one or two pixels right of the grip lands in
-        // the viewport's InteractiveViewer and becomes an image pan instead of
-        // a resize. Last child, so it wins the hit test against the viewport;
-        // it paints nothing and only forwards the same deltas the grip does.
-        Positioned(
-          key: kGalleryHandleDeadZoneKey,
-          left: columnWidth,
-          top: 0,
-          bottom: 0,
-          width: GalleryGeometryTokens.handleOverhang,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanUpdate: (details) => onWidthDelta(details.delta.dx),
-            ),
-          ),
-        ),
       ],
+      column: GalleryColumn(
+        surface: surface,
+        width: columnWidth,
+        onWidthDelta: onWidthDelta,
+      ),
     );
   }
 }

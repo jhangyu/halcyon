@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../providers/app_state.dart';
 import '../common/exif_caption.dart';
 import '../common/photo_thumbnail.dart';
-import '../common/visible_range_reporter.dart';
+import '../common/photo_strip_row.dart';
 import '../gallery/gallery_palette.dart';
 import '../main_surface.dart';
 import 'gallery_geometry.dart';
@@ -57,29 +57,8 @@ const ValueKey<String> kGalleryMobileTapZoneKey = ValueKey<String>(
   'gallery.mobile.tapzone',
 );
 
-class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
-    with VisibleRangeReporter<GalleryMobileSurface> {
+class _GalleryMobileSurfaceState extends State<GalleryMobileSurface> {
   bool _chromeOn = false;
-
-  // Visible-range reporting, itemBuilder-driven (AD-014 / G-001 red line —
-  // no ScrollController listener), via the shared VisibleRangeReporter.
-  final ScrollController _stripController = ScrollController();
-
-  @override
-  ScrollController? get rangeScrollController => _stripController;
-
-  @override
-  PhotoStripModel get rangeStrip => widget.surface.strip;
-
-  // rangeColumns stays 1 and rangeRowExtent stays null: the mobile strip is a
-  // horizontal single row with no uniform vertical pitch to divide by, so the
-  // built-index path is the whole of its reporting.
-
-  @override
-  void dispose() {
-    _stripController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -238,86 +217,60 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
     ColorScheme colors,
   ) {
     final strip = surface.strip;
-    final items = strip.items;
     return Container(
       color: colors.surface.withValues(alpha: 0.92), // --edge-veil
       padding: const EdgeInsets.symmetric(
         horizontal: GalleryGeometryTokens.mobileStripHorizontalPadding,
       ),
       alignment: Alignment.center,
-      child: RepaintBoundary(
-        child: ListView.builder(
-          controller: _stripController,
-          scrollDirection: Axis.horizontal,
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            noteBuiltIndex(index);
-            final item = items[index];
-            final selected = item.id == strip.selectedId;
-            final width = selected
-                ? GalleryGeometryTokens.mobileChipWidthSelected
-                : GalleryGeometryTokens.mobileChipWidth;
-            final height = selected
-                ? GalleryGeometryTokens.mobileChipHeightSelected
-                : GalleryGeometryTokens.mobileChipHeight;
-            return Padding(
-              padding: const EdgeInsets.only(
-                right: GalleryGeometryTokens.mobileChipGap,
+      child: PhotoStripRow(
+        strip: strip,
+        reportVisibleRange: true,
+        chipBuilder: (context, item, selected) {
+          final width = selected
+              ? GalleryGeometryTokens.mobileChipWidthSelected
+              : GalleryGeometryTokens.mobileChipWidth;
+          final height = selected
+              ? GalleryGeometryTokens.mobileChipHeightSelected
+              : GalleryGeometryTokens.mobileChipHeight;
+          return GestureDetector(
+            key: ValueKey<String>('gallery-mobile-chip-tap-${item.id}'),
+            onTap: () => strip.onSelect(item.id),
+            child: Container(
+              key: ValueKey<String>('gallery-mobile-chip-${item.id}'),
+              width: width,
+              height: height,
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: selected ? colors.primary : colors.outlineVariant,
+                  width: selected
+                      ? GalleryGeometryTokens.mobileChipSelectedBorderWidth
+                      : GalleryGeometryTokens.mobileChipBorderWidth,
+                ),
               ),
-              // Center: a horizontal ListView hands its children TIGHT cross-
-              // axis constraints (the strip's own 92px height), which would
-              // otherwise stretch the chip's Container past its own explicit
-              // height (the "selected chip renders at 92 instead of 62" bug).
-              // Center relaxes that to a loose upper bound, so the chip's own
-              // height wins.
-              child: Center(
-                child: GestureDetector(
-                  key: ValueKey<String>('gallery-mobile-chip-tap-${item.id}'),
-                  onTap: () => strip.onSelect(item.id),
-                  child: Container(
-                    key: ValueKey<String>('gallery-mobile-chip-${item.id}'),
-                    width: width,
-                    height: height,
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: selected
-                            ? colors.primary
-                            : colors.outlineVariant,
-                        width: selected
-                            ? GalleryGeometryTokens
-                                  .mobileChipSelectedBorderWidth
-                            : GalleryGeometryTokens.mobileChipBorderWidth,
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: FittedBox(
-                      fit: BoxFit.cover,
-                      clipBehavior: Clip.hardEdge,
-                      child: SizedBox(
-                        width: GalleryGeometryTokens.mobileChipDecodeWidth,
-                        height:
-                            GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
-                        child: StripTile(
-                          strip: strip,
-                          id: item.id,
-                          builder: (context, payload) => PhotoThumbnail(
-                            payload: payload,
-                            width: GalleryGeometryTokens.mobileChipDecodeWidth,
-                            height:
-                                GalleryGeometryTokens.mobileChipDecodeWidth *
-                                2 /
-                                3,
-                            borderRadius: 0,
-                          ),
-                        ),
-                      ),
+              clipBehavior: Clip.antiAlias,
+              child: FittedBox(
+                fit: BoxFit.cover,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(
+                  width: GalleryGeometryTokens.mobileChipDecodeWidth,
+                  height: GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
+                  child: StripTile(
+                    strip: strip,
+                    id: item.id,
+                    builder: (context, payload) => PhotoThumbnail(
+                      payload: payload,
+                      width: GalleryGeometryTokens.mobileChipDecodeWidth,
+                      height:
+                          GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
+                      borderRadius: 0,
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

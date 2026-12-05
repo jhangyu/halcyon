@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
 import '../common/anchored_scroll.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../gallery/gallery_palette.dart';
@@ -272,19 +273,10 @@ class _GalleryColumnState extends State<GalleryColumn>
         // The hit region grew from 5px to 12px; the painted grip did not move
         // (it is right-aligned below, at the same [w-3, w-2] it occupied when
         // it was centred in a 5px band).
-        Positioned(
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: GalleryGeometryTokens.handleHitWidth,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanUpdate: (details) => widget.onWidthDelta(details.delta.dx),
-              child: _buildGrip(context),
-            ),
-          ),
+        ColumnResizeHandle(
+          hitWidth: GalleryGeometryTokens.handleHitWidth,
+          onWidthDelta: widget.onWidthDelta,
+          child: _buildGrip(context),
         ),
       ],
     );

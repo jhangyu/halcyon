@@ -83,7 +83,6 @@ abstract final class GalleryGeometryTokens {
   static const double mobileChipDecodeWidth = 200;
   static const double mobileStripHeight = 92;
   static const double mobileStripHorizontalPadding = 14;
-  static const double mobileChipGap = 6;
   static const double mobileChipSelectedBorderWidth = 2;
   static const double mobileChipBorderWidth = 1;
 

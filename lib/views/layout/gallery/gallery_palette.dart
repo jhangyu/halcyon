@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../theme_tokens.dart';
 
 /// The `gallery` theme's own palette, for both brightnesses.
@@ -43,8 +44,10 @@ class GalleryPalette extends ThemeExtension<GalleryPalette> {
 
   /// Mount behind the print (`--mat`).
   final Color mat;
+
   /// Tertiary text (`--ink-faint`).
   final Color textFaint;
+
   /// Star / brass, semantic (`--star`).
   final Color star;
 
