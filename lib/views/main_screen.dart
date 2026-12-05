@@ -127,7 +127,7 @@ class _MainScreenState extends State<MainScreen> {
       context,
       MainSurface(
         viewport: RepaintBoundary(
-          child: PhotoViewport(key: kViewportKey, zoom: _zoom),
+          child: PhotoViewport(zoom: _zoom),
         ),
         statusOverlay: const StatusLine(),
         strip: PhotoStripModel(

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'adaptive_geometry.dart' show StripAxis;
+import 'adaptive_region_stack.dart';
 
 /// The gutter arrangement shared by every theme. Two forms, picked by [axis]
 /// (`layout.strip.axis`):
@@ -12,6 +13,8 @@ import 'adaptive_geometry.dart' show StripAxis;
 ///
 /// An optional outer handle strip extends the resize hit region past the
 /// column's right edge (or above the bar's top edge).
+///
+/// The viewport slot is the one widget keyed `layout.viewport`.
 ///
 /// Stack order (load-bearing for hit testing; later children win):
 /// viewport, [overlays], column slot, [overlaysAboveColumn], outer handle.
@@ -75,9 +78,14 @@ class GutterScaffold extends StatelessWidget {
     return Stack(
       children: [
         if (viewportRect != null)
-          Positioned.fromRect(rect: viewportRect!, child: viewport)
+          Positioned.fromRect(
+            key: AdaptiveRegionStack.keyFor('viewport'),
+            rect: viewportRect!,
+            child: viewport,
+          )
         else
           Positioned(
+            key: AdaptiveRegionStack.keyFor('viewport'),
             left: columnWidth,
             top: 0,
             right: 0,

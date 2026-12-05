@@ -5,10 +5,6 @@ import '../../models/rename_rule.dart' show ExifMetadata;
 import '../../services/image_pipeline/payload_state.dart';
 import '../../services/image_pipeline/photo_payload.dart';
 
-/// Key on the widget that must measure 1350x900 at 1440x900. Declared here so
-/// the geometry gate does not depend on any theme-private type.
-const ValueKey<String> kViewportKey = ValueKey<String>('layout.viewport');
-
 /// Everything a layout theme is allowed to arrange. Constructed once per build
 /// by MainScreen from AppState; contains no theme-specific field.
 @immutable
