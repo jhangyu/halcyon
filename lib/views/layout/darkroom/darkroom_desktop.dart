@@ -64,7 +64,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
       columnWidth: draggedStripSize,
     );
     void resize(double delta) => onStripSizeDelta(delta, layout);
-    final palette = DarkroomPalette.of(context);
 
     return GutterScaffold(
       axis: layout.strip.axis,
@@ -102,7 +101,10 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 _railDivider(context, layout, Alignment.topCenter),
             'columnFooter.options': (context, region) =>
                 DarkroomOptionsButton(size: layout.buttonSize),
-            'caption': (context, region) => _caption(layout, palette),
+            'caption': (context, region) => DarkroomCaption(
+              layout: layout,
+              identity: widget.surface.identity,
+            ),
             'cornerText': (context, region) => DarkroomMarksCounter(
               region: region,
               identity: widget.surface.identity,
@@ -111,16 +113,29 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
               region: region,
               identity: widget.surface.identity,
             ),
-            'verdict': (context, region) => _verdictFrame(context),
-            'verdict.star': (context, region) => _starButton(layout, palette),
-            'verdict.trash': (context, region) => _trashButton(layout),
+            'verdict': (context, region) => const DarkroomVerdictFrame(),
+            'verdict.star': (context, region) => DarkroomStarButton(
+              status: widget.surface.identity?.status,
+              onPressed: widget.surface.actions.onStar,
+              size: layout.buttonSize,
+            ),
+            'verdict.trash': (context, region) => DarkroomTrashButton(
+              status: widget.surface.identity?.status,
+              actions: widget.surface.actions,
+              size: layout.buttonSize,
+            ),
             if (layout.has('verdict.keyHint'))
               'verdict.keyHint': (context, region) => DarkroomKeyHint(
                 region: region,
                 chromeScale: layout.sizeClass.chromeScale,
               ),
             'statusToast': (context, region) => surface.statusOverlay,
-            'widthBadge': (context, region) => _widthBadge(context, layout),
+            'widthBadge': (context, region) => dragActive
+                ? DarkroomWidthBadge(
+                    columnWidth: layout.columnWidth,
+                    fontSize: layout.type.detail,
+                  )
+                : const SizedBox.shrink(),
           },
         ),
         // Above the filmstrip, which spans the column's right edge and would
@@ -174,154 +189,6 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
     region.rect.width,
     region.rect.height,
   );
-
-  /// R4 EXIF caption, floating over the photo at the bottom-left.
-  Widget _caption(AdaptiveLayout layout, DarkroomPalette palette) {
-    final identity = widget.surface.identity;
-    final type = layout.type;
-    return Align(
-      alignment: Alignment.bottomLeft,
-      child: DefaultTextStyle(
-        style: TextStyle(color: palette.photoInk),
-        child: ExifCaption(
-          fileName: identity?.displayName,
-          exif: identity?.exif,
-          alignment: CrossAxisAlignment.start,
-          variant: ExifCaptionVariant.joined,
-          captionRegion: layout['caption'],
-          // Mockup `.caption .fn`: letter-spacing .005em.
-          titleStyle: TextStyle(
-            letterSpacing:
-                DarkroomGeometryTokens.captionTitleTracking * type.title,
-            color: palette.photoInk,
-          ),
-          // Mockup `.exifcap`: letter-spacing .01em, --photo-ink-dim.
-          detailStyle: TextStyle(
-            letterSpacing:
-                DarkroomGeometryTokens.captionDetailTracking * type.detail,
-            color: palette.photoInkDim,
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// The star/trash cluster's `--veil` backdrop, drawn on the `verdict`
-  /// container; the two buttons are their own regions above it.
-  Widget _verdictFrame(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      key: const ValueKey<String>('darkroom-verdict'),
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: 0.72), // --veil
-        borderRadius: BorderRadius.circular(
-          DarkroomGeometryTokens.verdictRadius,
-        ),
-        border: Border.all(color: colors.outlineVariant), // --line
-      ),
-    );
-  }
-
-  Widget _starButton(AdaptiveLayout layout, DarkroomPalette palette) {
-    final isStarred = widget.surface.identity?.status == PhotoStatus.starred;
-    return _clusterButton(
-      layout,
-      icon: isStarred ? Icons.star : Icons.star_border,
-      iconColor: isStarred ? palette.star : null,
-      // `.vb.starred{background:rgba(233,184,76,.14)}`
-      background: isStarred ? palette.star.withValues(alpha: 0.14) : null,
-      tooltip: 'Star (S)',
-      onPressed: widget.surface.actions.onStar,
-    );
-  }
-
-  Widget _trashButton(AdaptiveLayout layout) {
-    final actions = widget.surface.actions;
-    final isTrashed = widget.surface.identity?.status == PhotoStatus.trashed;
-    return GestureDetector(
-      key: const ValueKey<String>('darkroom-trash'),
-      onSecondaryTap: actions.onToggleRecycleMode,
-      child: _clusterButton(
-        layout,
-        icon: actions.recycleMode
-            ? (isTrashed
-                  ? Icons.restore_from_trash
-                  : Icons.restore_from_trash_outlined)
-            : (isTrashed ? Icons.delete : Icons.delete_outline),
-        iconColor: isTrashed ? Colors.red : null,
-        tooltip: actions.recycleMode
-            ? 'Recycle (X) — right-click or R: switch to direct delete'
-            : 'Trash (X) — right-click or R: switch to recycle mode',
-        onPressed: actions.onTrash,
-      ),
-    );
-  }
-
-  Widget _clusterButton(
-    AdaptiveLayout layout, {
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onPressed,
-    Color? iconColor,
-    Color? background,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: IconButton(
-        icon: Icon(
-          icon,
-          size:
-              layout.buttonSize * DarkroomGeometryTokens.railIconToButtonRatio,
-          color: iconColor ?? colors.onSurfaceVariant,
-        ),
-        onPressed: onPressed,
-        padding: EdgeInsets.zero,
-        style: ButtonStyle(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          fixedSize: WidgetStatePropertyAll<Size>(
-            Size.square(layout.buttonSize),
-          ),
-          backgroundColor: background == null
-              ? null
-              : WidgetStatePropertyAll<Color>(background),
-          shape: WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(
-                DarkroomGeometryTokens.verdictButtonRadius,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Width readout while dragging (mockup `.widthbadge`).
-  Widget _widthBadge(BuildContext context, AdaptiveLayout layout) {
-    if (!dragActive) return const SizedBox.shrink();
-    final colors = Theme.of(context).colorScheme;
-    return IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surface.withValues(alpha: 0.72), // --veil
-          borderRadius: BorderRadius.circular(
-            DarkroomGeometryTokens.verdictRadius,
-          ),
-          border: Border.all(color: colors.outlineVariant), // --line
-        ),
-        child: Center(
-          child: Text(
-            '${layout.columnWidth.round()} px',
-            style: TextStyle(
-              fontSize: layout.type.detail,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// The verdict row's key hint text.
@@ -349,6 +216,8 @@ class DarkroomMarksCounter extends StatelessWidget {
       child: Text(
         '${identity.starredCount} starred · ${identity.trashedCount} marked',
         key: kDarkroomCounterKey,
+        maxLines: 1,
+        softWrap: false,
         style: TextStyle(
           fontSize: region.fontSize,
           color: DarkroomPalette.of(context).photoInkDim,
@@ -385,6 +254,8 @@ class DarkroomProgressCounter extends StatelessWidget {
     return Align(
       alignment: Alignment.centerRight,
       child: Text.rich(
+        maxLines: 1,
+        softWrap: false,
         TextSpan(
           children: [
             TextSpan(
@@ -452,6 +323,226 @@ class DarkroomKeyHint extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// R4 EXIF caption, floating over the photo at the bottom-left. Shared by the
+/// column and the bar.
+class DarkroomCaption extends StatelessWidget {
+  const DarkroomCaption({
+    super.key,
+    required this.layout,
+    required this.identity,
+  });
+
+  final AdaptiveLayout layout;
+  final PhotoIdentity? identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DarkroomPalette.of(context);
+    final type = layout.type;
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: DefaultTextStyle(
+        style: TextStyle(color: palette.photoInk),
+        child: ExifCaption(
+          fileName: identity?.displayName,
+          exif: identity?.exif,
+          alignment: CrossAxisAlignment.start,
+          variant: ExifCaptionVariant.joined,
+          captionRegion: layout['caption'],
+          // Mockup `.caption .fn`: letter-spacing .005em.
+          titleStyle: TextStyle(
+            letterSpacing:
+                DarkroomGeometryTokens.captionTitleTracking * type.title,
+            color: palette.photoInk,
+          ),
+          // Mockup `.exifcap`: letter-spacing .01em, --photo-ink-dim.
+          detailStyle: TextStyle(
+            letterSpacing:
+                DarkroomGeometryTokens.captionDetailTracking * type.detail,
+            color: palette.photoInkDim,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The star/trash cluster's `--veil` backdrop, drawn on the `verdict`
+/// container; the two buttons are their own regions above it.
+class DarkroomVerdictFrame extends StatelessWidget {
+  const DarkroomVerdictFrame({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      key: const ValueKey<String>('darkroom-verdict'),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.72), // --veil
+        borderRadius: BorderRadius.circular(
+          DarkroomGeometryTokens.verdictRadius,
+        ),
+        border: Border.all(color: colors.outlineVariant), // --line
+      ),
+    );
+  }
+}
+
+/// A star or trash button of the verdict cluster, [size] square.
+class _DarkroomClusterButton extends StatelessWidget {
+  const _DarkroomClusterButton({
+    required this.size,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconColor,
+    this.background,
+  });
+
+  final double size;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Color? iconColor;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        icon: Icon(
+          icon,
+          size: size * DarkroomGeometryTokens.railIconToButtonRatio,
+          color: iconColor ?? colors.onSurfaceVariant,
+        ),
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        style: ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          fixedSize: WidgetStatePropertyAll<Size>(Size.square(size)),
+          backgroundColor: background == null
+              ? null
+              : WidgetStatePropertyAll<Color>(background!),
+          shape: WidgetStatePropertyAll<OutlinedBorder>(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(
+                DarkroomGeometryTokens.verdictButtonRadius,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The verdict cluster's star button, shared by the column and the bar.
+class DarkroomStarButton extends StatelessWidget {
+  const DarkroomStarButton({
+    super.key,
+    required this.status,
+    required this.onPressed,
+    required this.size,
+  });
+
+  final PhotoStatus? status;
+  final VoidCallback onPressed;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DarkroomPalette.of(context);
+    final isStarred = status == PhotoStatus.starred;
+    return _DarkroomClusterButton(
+      size: size,
+      icon: isStarred ? Icons.star : Icons.star_border,
+      iconColor: isStarred ? palette.star : null,
+      // `.vb.starred{background:rgba(233,184,76,.14)}`
+      background: isStarred ? palette.star.withValues(alpha: 0.14) : null,
+      tooltip: 'Star (S)',
+      onPressed: onPressed,
+    );
+  }
+}
+
+/// The verdict cluster's trash button, shared by the column and the bar.
+/// Right-click or long-press toggles recycle mode.
+class DarkroomTrashButton extends StatelessWidget {
+  const DarkroomTrashButton({
+    super.key,
+    required this.status,
+    required this.actions,
+    required this.size,
+  });
+
+  final PhotoStatus? status;
+  final PhotoActions actions;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final isTrashed = status == PhotoStatus.trashed;
+    return GestureDetector(
+      key: const ValueKey<String>('darkroom-trash'),
+      onSecondaryTap: actions.onToggleRecycleMode,
+      onLongPress: actions.onToggleRecycleMode,
+      child: _DarkroomClusterButton(
+        size: size,
+        icon: actions.recycleMode
+            ? (isTrashed
+                  ? Icons.restore_from_trash
+                  : Icons.restore_from_trash_outlined)
+            : (isTrashed ? Icons.delete : Icons.delete_outline),
+        iconColor: isTrashed ? Colors.red : null,
+        tooltip: actions.recycleMode
+            ? 'Recycle (X) — right-click or R: switch to direct delete'
+            : 'Trash (X) — right-click or R: switch to recycle mode',
+        onPressed: actions.onTrash,
+      ),
+    );
+  }
+}
+
+/// Width readout while dragging (mockup `.widthbadge`): `<w> px` at
+/// [fontSize], shared by the column and the bar.
+class DarkroomWidthBadge extends StatelessWidget {
+  const DarkroomWidthBadge({
+    super.key,
+    required this.columnWidth,
+    required this.fontSize,
+  });
+
+  final double columnWidth;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface.withValues(alpha: 0.72), // --veil
+          borderRadius: BorderRadius.circular(
+            DarkroomGeometryTokens.verdictRadius,
+          ),
+          border: Border.all(color: colors.outlineVariant), // --line
+        ),
+        child: Center(
+          child: Text(
+            '${columnWidth.round()} px',
+            style: TextStyle(
+              fontSize: fontSize,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

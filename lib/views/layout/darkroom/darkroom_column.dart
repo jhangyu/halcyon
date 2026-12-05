@@ -96,7 +96,7 @@ class DarkroomRailButton extends StatelessWidget {
 }
 
 /// The picture grid inside the layout's `filmstrip` region: the shared
-/// [PhotoStripRow], chips drawn by [_chip].
+/// [PhotoStripRow], chips drawn by [DarkroomChip].
 class DarkroomFilmstrip extends StatelessWidget {
   const DarkroomFilmstrip({
     super.key,
@@ -109,24 +109,40 @@ class DarkroomFilmstrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strip = layout.strip;
     return RepaintBoundary(
       child: PhotoStripRow(
         strip: surface.strip,
         geometry: PhotoStripRowGeometry.fromLayout(layout),
         listKey: const ValueKey<String>('darkroom-grid'),
-        chipBuilder: (context, item, selected) =>
-            _chip(context, item, selected, strip),
+        chipBuilder: (context, item, selected) => DarkroomChip(
+          item: item,
+          selected: selected,
+          strip: layout.strip,
+          model: surface.strip,
+        ),
       ),
     );
   }
+}
 
-  Widget _chip(
-    BuildContext context,
-    PhotoItem item,
-    bool isSelected,
-    StripGeometry strip,
-  ) {
+/// One darkroom chip: thumbnail, border (primary and thicker when selected),
+/// status dot. Fills its parent box. Shared by the column and the bar.
+class DarkroomChip extends StatelessWidget {
+  const DarkroomChip({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.strip,
+    required this.model,
+  });
+
+  final PhotoItem item;
+  final bool selected;
+  final StripGeometry strip;
+  final PhotoStripModel model;
+
+  @override
+  Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final palette = DarkroomPalette.of(context);
     // Constant decode request regardless of chip paint size: the sidebar
@@ -141,8 +157,8 @@ class DarkroomFilmstrip extends StatelessWidget {
           DarkroomGeometryTokens.chipBorderRadius,
         ),
         border: Border.all(
-          color: isSelected ? colors.primary : colors.outlineVariant,
-          width: isSelected
+          color: selected ? colors.primary : colors.outlineVariant,
+          width: selected
               ? DarkroomGeometryTokens.chipSelectedBorderWidth
               : DarkroomGeometryTokens.chipBorderWidth,
         ),
@@ -158,7 +174,7 @@ class DarkroomFilmstrip extends StatelessWidget {
               width: decodeWidth,
               height: decodeHeight,
               child: StripTile(
-                strip: surface.strip,
+                strip: model,
                 id: item.id,
                 builder: (context, payload) => PhotoThumbnail(
                   payload: payload,
@@ -173,27 +189,21 @@ class DarkroomFilmstrip extends StatelessWidget {
             Positioned(
               right: DarkroomGeometryTokens.chipStatusDotInset,
               top: DarkroomGeometryTokens.chipStatusDotInset,
-              child: _statusDot(item, colors, palette),
+              child: Container(
+                width: DarkroomGeometryTokens.chipStatusDotSize,
+                height: DarkroomGeometryTokens.chipStatusDotSize,
+                decoration: BoxDecoration(
+                  color: switch (item.status) {
+                    PhotoStatus.starred => palette.star,
+                    PhotoStatus.trashed => colors.error,
+                    PhotoStatus.unmarked => colors.outlineVariant,
+                  },
+                  shape: BoxShape.circle,
+                ),
+              ),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _statusDot(
-    PhotoItem item,
-    ColorScheme colors,
-    DarkroomPalette palette,
-  ) {
-    final color = switch (item.status) {
-      PhotoStatus.starred => palette.star,
-      PhotoStatus.trashed => colors.error,
-      PhotoStatus.unmarked => colors.outlineVariant,
-    };
-    return Container(
-      width: DarkroomGeometryTokens.chipStatusDotSize,
-      height: DarkroomGeometryTokens.chipStatusDotSize,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }
