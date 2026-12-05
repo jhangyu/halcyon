@@ -371,3 +371,101 @@ release contains it yet.
   Dart `sidebar.retention|pressure=empty` and `pressure=restore` (`docs/logs/2026-12-05/sidebar-cache-impl-android-evidence.md`, ceyx).
 - **對應測試名**: none (live check only).
 - **裁決出處**: user ruling 2026-12-05.
+
+## INV-27 Layout is chosen by window geometry, not by platform
+
+- **行為**: `MainScreen` hands every theme one `LayoutGeometry` (window size minus the safe-area insets, device pixel
+  ratio, input kind) and calls `LayoutTheme.buildSurface`, which switches on the size class: width ≥ height gives the
+  column surface, width < height the stack (phone band) surface, desktop windows included. No `Platform` or `kIsWeb`
+  test selects the layout. The input kind changes only target sizes: it is `touch` after a pointer-down of kind touch
+  and `pointer` after any other pointer-down. **Provisional start rule**: before the first pointer-down, a window whose
+  short side is ≤ 600 logical px starts as `touch` (`touchStartShortSideMaximum` in
+  `lib/views/layout/common/layout_geometry.dart`, the one place it lives). It is pending a device probe on Android and
+  on a Windows touch device; if the probe shows the wrong kind, the rule is reported to the user before it changes.
+- **適用平台**: all.
+- **驗證方式**: `grep -n "Platform\.\|kIsWeb" lib/views/main_screen.dart` finds nothing; one-off scratch widget pump of
+  `MainScreen` (1440×900 → `layout.surface.column`, 900×1440 → `layout.surface.stack`, 1440×900 after a touch →
+  column surface with touch targets of 48 px); scratch parity check of `adaptive_geometry.dart` against the approved
+  JS module (`docs/logs/2026-12-05/adaptive-layout/`).
+- **對應測試名**: none (user ruling 2026-12-05 T1: no committed suite test; the checks run once in scratch).
+- **裁決出處**: user ruling 2026-12-05 D1 (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
+
+## INV-28 Photo size against the column
+
+- **行為**: The photo is full window height whenever (width − column) ≥ 1.5 × height. On 3:2, 4:3 and √2:1 landscape
+  windows it may shrink only by the column width. A column wider than 90 px pushes the photo aside and never covers it.
+- **適用平台**: all, in column mode (landscape windows).
+- **驗證方式**: `verify-layout.js` photo rule over the widget rectangles of each theme (one-off scratch check).
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user rulings 2026-12-05 D2 and D3 (the 2026-09-03 ruling on wide columns stands).
+
+## INV-29 Photo centred on the window
+
+- **行為**: When the side space beside the photo is wider than the column, the photo is centred on the whole window, not
+  on the area beside the column. `PhotoViewport` places the contained photo at `layout['photo']` inside
+  `layout['viewport']` (`PhotoPlacement`).
+- **適用平台**: all.
+- **驗證方式**: scratch parity check of `adaptive_geometry.dart`; at 2520×1080 the left and right gutters of the photo
+  are equal within 0.5 px in the widget rectangle dump.
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user ruling 2026-12-05 D4.
+
+## INV-30 Controls scale 1.0–1.25 by short edge
+
+- **行為**: Type, spacing and buttons are multiplied by clamp(short edge / 900, 1, 1.25). The column width and its drag
+  range are never scaled.
+- **適用平台**: all.
+- **驗證方式**: scratch parity check of `adaptive_geometry.dart` against the approved JS module.
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user ruling 2026-12-05 D5.
+
+## INV-31 One thumbnail rule, 40–200 px column
+
+- **行為**: All themes use one chip rule (`chipLaw`) with per-theme parameters. Below 90 px all themes use paper's
+  small-thumbnail form (31 px at 40). The column drag floor is max(40, button size): 48 px on touch input
+  (`ResizableColumnDrag`), and a column resting below it is lifted when the input turns to touch. No column width is
+  worse than a narrower one on both frame count and chip size.
+- **適用平台**: all.
+- **驗證方式**: one-off scratch check of the two-axis property for every integer width 40–200 × 3 themes, with one
+  synthetic violation that must fail first.
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user rulings 2026-12-05 D6 and D7.
+
+## INV-32 Same phone band in every theme
+
+- **行為**: The portrait band has [star, trash, menu] in all themes. Buttons are ≥ 48 px on touch input. The status
+  message never covers the caption or the strip. Every theme is drawn inside the safe area (`MainScreen` wraps the
+  surface in `SafeArea` and removes the same insets from `LayoutGeometry`).
+- **適用平台**: all, in stack mode (portrait windows).
+- **驗證方式**: `verify-layout.js` overlap checks over the widget rectangles of each theme (one-off scratch check).
+- **對應測試名**: none (user ruling 2026-12-05 T1).
+- **裁決出處**: user ruling 2026-12-05 D8.
+
+## INV-33 Desktop window size and ratio are restored after a restart
+
+- **行為**: macOS, Windows and Linux share one restore rule (`restoreWindowBounds` in
+  `lib/services/window/window_bounds_restore.dart`). With no record, or a record that cannot be parsed (logged), the
+  window gets the default: the largest "90 px column + 3:2 photo" window inside 80 % of the primary display's work
+  area, centred (1440×900 work area → 1152×708). Target display: the same display id first, else the display with the
+  largest overlap with the record, else the primary display. When less than 120×32 of the title band (width × 32 px)
+  is visible in the work area, the window is centred. On a smaller display the window shrinks and keeps its ratio.
+  Minimum window 480×420. The maximized state is kept. The position is clamped into the work area. The window starts
+  hidden and is shown only after the restore. No runner sets a default size.
+- **適用平台**: macOS, Windows, Linux (on Android and iOS the operating system owns the window bounds; not called).
+- **驗證方式**: one-off scratch check of 7 cases (no record, off-screen, display changed, smaller display keeps the
+  ratio, below 480×420, maximized, unparsable record); on macOS and Windows a relaunch done by the user, restored
+  bounds equal within 1 logical px. **Linux exception (user ruling 2026-12-05 T2)**: no live run on Linux; Linux is
+  verified by a successful build plus the one-off unit checks. This is the user's written exception to the
+  multi-platform live-run rule.
+- **對應測試名**: none (user ruling 2026-12-05 T1); one-off check `scratch/adaptive-layout/w1/restore_check.dart`.
+- **裁決出處**: user rulings 2026-12-05 D10, T1 and T2.
+
+## INV-34 Dart SDK floor 3.14.2
+
+- **行為**: `pubspec.yaml` `environment: sdk: ^3.14.2`. The window package version is the pub.dev current version at
+  install time. **Package line pending a user ruling**: the candidate `window_manager ^0.7.2` with `nativeapi ^0.6.3`
+  crashes on macOS (the merged UI/platform thread is turned off there); this line is updated when the user rules.
+- **適用平台**: all.
+- **驗證方式**: read `pubspec.yaml` and `pubspec.lock`.
+- **對應測試名**: none (pubspec check).
+- **裁決出處**: user ruling 2026-12-05 D10.
