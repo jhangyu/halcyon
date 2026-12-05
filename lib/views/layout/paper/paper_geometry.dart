@@ -1,3 +1,37 @@
+import '../common/adaptive_geometry.dart';
+
+/// The `paper` row of the shared geometry table (spec-scaling.md §6). Equal to
+/// `THEMES.paper` in adaptive-geometry.js. Lengths are the scale-1.0 values;
+/// `computeLayout` multiplies them by the chrome scale.
+const ThemeGeometryParameters paperGeometryParameters = ThemeGeometryParameters(
+  chromeInsetStep: 5,
+  pointerButton: 32,
+  buttonGapStep: 1,
+  titleFont: 15,
+  detailFont: 11,
+  metaFont: 10.5,
+  stripPadding: 8,
+  stripGap: 7,
+  twoColumnWidth: 171,
+  floorChipWidth: 31,
+  columnHeader: ColumnHeader(buttons: ['openFolder', 'menu']),
+  columnFooter: ColumnFooter(
+    order: [FooterPart.buttons, FooterPart.texts],
+    texts: [HeaderText('counter', RegionRole.counter, TypeRole.meta)],
+    buttons: ['star', 'trash'],
+    rowOnlyAboveRest: false,
+  ),
+  caption: CaptionSpec(
+    corner: CaptionCorner.bottomLeft,
+    lines: [
+      CaptionLine('fileName', TypeRole.title),
+      CaptionLine('exposure', TypeRole.detail),
+    ],
+  ),
+  corner: CornerSpec(text: 'counter', typeRole: TypeRole.detail),
+  verdict: null,
+);
+
 /// Every geometry literal of the `paper` theme in one table. Values are the
 /// ones the surfaces drew before the table existed; the adaptive layout round
 /// replaces constants here, in one place.
