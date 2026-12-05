@@ -65,7 +65,8 @@ const Map<String, String> _sampleText = {
   'camera': 'NIKON Z 8',
   'exposure': '85 mm · ƒ/5.6 · 1/500 · ISO 200',
   'counter': '24 / 318',
-  'markedCounter': '★ 12 · ✕ 3',
+  // Darkroom tallies wording (fdd001b darkroom_desktop.dart:175).
+  'markedCounter': '61 starred · 18 marked',
   'progressCounter': '37 / 412',
   // Paper over-photo counter format (paper_desktop.dart `_overCount`).
   'starredCounter': '24 / 318 · 12 starred',
@@ -410,7 +411,7 @@ class ThemeGeometryParameters {
   final List<String>? verdict;
 
   /// The key hint (`S · X`) after the verdict buttons, region
-  /// `verdict.keyHint`, on every input kind.
+  /// `verdict.keyHint`, on pointer input only.
   final HeaderText? verdictKeyHint;
 }
 
@@ -1192,9 +1193,10 @@ void _addViewportChrome(
   var topRightHeight = 0.0;
   final verdict = theme.verdict;
   if (verdict != null) {
-    // Shown on every input kind (lead ruling). Its cell holds the separator and
+    // Pointer input only: the hint names keyboard keys (lead ruling, an
+    // input-kind rule, not a platform branch). Its cell holds the separator and
     // padding.
-    final keyHint = theme.verdictKeyHint;
+    final keyHint = context.touch ? null : theme.verdictKeyHint;
     final keyHintFont = keyHint == null ? 0.0 : type.of(keyHint.typeRole);
     final keyHintWidth = keyHint == null
         ? 0.0
