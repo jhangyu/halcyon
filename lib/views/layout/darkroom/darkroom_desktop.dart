@@ -191,6 +191,8 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           titleFontSize: type.title,
           detailFontSize: type.detail,
           metaFontSize: type.meta,
+          lineGap: layout.spacing.space1,
+          chromeScale: layout.sizeClass.chromeScale,
           // Mockup `.caption .fn`: letter-spacing .005em.
           titleStyle: TextStyle(
             letterSpacing:
