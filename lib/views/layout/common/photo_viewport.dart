@@ -1,4 +1,7 @@
 import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxDisplaySurfaceView;
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import '../../../models/photo_item.dart';
@@ -324,8 +327,8 @@ class _PhotoViewportState extends State<PhotoViewport>
             minScale: 1.0,
             maxScale: 5.0,
             trackpadScrollCausesScale: true,
-            child: Align(
-              alignment: PhotoPlacement.alignmentOf(context),
+            child: WindowCentredPhoto(
+              windowCentreX: PhotoPlacement.windowCentreXOf(context),
               child: image,
             ),
           ),
@@ -335,16 +338,19 @@ class _PhotoViewportState extends State<PhotoViewport>
   }
 }
 
-/// Where the contained photo sits inside the viewport, from the layout
-/// (`layout['photo']` inside `layout['viewport']`; the photo is centred on
-/// the whole window beside a narrow column, INVARIANTS.md INV-29, D4). Every
-/// surface wraps its viewport in this; the viewer throws without one.
+/// Where the photo sits inside the viewport (INVARIANTS.md INV-29, D4): the
+/// photo is centred on the whole window, not on the area beside the column.
+/// Every surface wraps its viewport in this; the viewer throws without one.
+///
+/// It gives the viewer the window centre measured from the viewport's left
+/// edge ([windowCentreXOf]); [WindowCentredPhoto] places a photo of any
+/// aspect ratio from it.
 ///
 /// It also draws the layout's photo frame: an empty box at `layout['photo']`
 /// keyed `ValueKey('layout.photo')`, the one widget for that region, so the
 /// surface checks measure the photo rectangle like every other region. The
-/// frame paints nothing and takes no pointer; the real photo (any aspect) is
-/// contained in the viewport at the same alignment.
+/// frame paints nothing and takes no pointer; it is where
+/// [WindowCentredPhoto] puts a 3:2 photo.
 class PhotoPlacement extends StatelessWidget {
   const PhotoPlacement.fromLayout({
     super.key,
@@ -364,23 +370,25 @@ class PhotoPlacement extends StatelessWidget {
 
   final Widget child;
 
-  static Alignment alignmentOf(BuildContext context) {
+  /// The window's horizontal centre, in the viewport's own coordinates.
+  static double windowCentreXOf(BuildContext context) {
     final placement = context
-        .dependOnInheritedWidgetOfExactType<_PhotoAlignment>();
+        .dependOnInheritedWidgetOfExactType<_WindowCentre>();
     if (placement == null) {
       throw FlutterError(
-        'PhotoPlacement.alignmentOf: expected a PhotoPlacement ancestor '
+        'PhotoPlacement.windowCentreXOf: expected a PhotoPlacement ancestor '
         '(every surface wraps its viewport in PhotoPlacement.fromLayout), '
         'found none above ${context.widget.runtimeType}',
       );
     }
-    return placement.alignment;
+    return placement.windowCentreX;
   }
 
   @override
   Widget build(BuildContext context) {
-    return _PhotoAlignment(
-      alignment: photoAlignmentWithin(viewport, photo),
+    final window = LayoutGeometryScope.of(context);
+    return _WindowCentre(
+      windowCentreX: window.logicalWidth / 2 - viewport.x,
       child: Stack(
         fit: StackFit.expand,
         clipBehavior: Clip.none,
@@ -400,31 +408,90 @@ class PhotoPlacement extends StatelessWidget {
   }
 }
 
-class _PhotoAlignment extends InheritedWidget {
-  const _PhotoAlignment({required this.alignment, required super.child});
+class _WindowCentre extends InheritedWidget {
+  const _WindowCentre({required this.windowCentreX, required super.child});
 
-  final Alignment alignment;
+  final double windowCentreX;
 
   @override
-  bool updateShouldNotify(_PhotoAlignment oldWidget) =>
-      alignment != oldWidget.alignment;
+  bool updateShouldNotify(_WindowCentre oldWidget) =>
+      windowCentreX != oldWidget.windowCentreX;
 }
 
-/// The [Alignment] that puts [photo] at its rectangle inside [viewport]:
-/// -1 at the leading edge, +1 at the trailing edge, per axis. An axis the
-/// photo fills has no free space and stays centred (0).
-Alignment photoAlignmentWithin(LayoutRect viewport, LayoutRect photo) {
-  double axis(double viewportStart, double viewportExtent, double photoStart,
-      double photoExtent) {
-    final free = viewportExtent - photoExtent;
-    if (free <= 0) return 0;
-    return (photoStart - viewportStart) / free * 2 - 1;
+/// Contains [child] (a photo of any aspect ratio) in the box it is given (the
+/// viewport) and places it by the layout module's photo rule: centred on the
+/// window horizontally ([windowCentreX], viewport coordinates), moved only as
+/// far as needed to stay inside the viewport; centred vertically in the
+/// viewport. For a 3:2 photo this is exactly `layout['photo']`.
+///
+/// The aspect ratio is the child's own size under no constraints (an
+/// [Image] or a display surface view reports its pixel size), so a photo that
+/// loads later lays the box out again.
+class WindowCentredPhoto extends SingleChildRenderObjectWidget {
+  const WindowCentredPhoto({
+    super.key,
+    required this.windowCentreX,
+    required super.child,
+  });
+
+  final double windowCentreX;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderWindowCentredPhoto(windowCentreX);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderWindowCentredPhoto renderObject,
+  ) {
+    renderObject.windowCentreX = windowCentreX;
+  }
+}
+
+/// The render box of [WindowCentredPhoto].
+class RenderWindowCentredPhoto extends RenderShiftedBox {
+  RenderWindowCentredPhoto(this._windowCentreX) : super(null);
+
+  double _windowCentreX;
+  set windowCentreX(double value) {
+    if (value == _windowCentreX) return;
+    _windowCentreX = value;
+    markNeedsLayout();
   }
 
-  return Alignment(
-    axis(viewport.x, viewport.width, photo.x, photo.width),
-    axis(viewport.y, viewport.height, photo.y, photo.height),
-  );
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final child = this.child;
+    if (child == null) return;
+    // Dry layout ties the child's later relayout (a photo that finishes
+    // loading) back to this box.
+    final natural = child.getDryLayout(const BoxConstraints());
+    if (natural.isEmpty) {
+      child.layout(BoxConstraints.tight(Size.zero));
+      (child.parentData! as BoxParentData).offset = Offset.zero;
+      return;
+    }
+    final scale = math.min(
+      size.width / natural.width,
+      size.height / natural.height,
+    );
+    final drawn = natural * scale;
+    child.layout(BoxConstraints.tight(drawn));
+    // max/min, not clamp: a photo that fills the viewport leaves a free
+    // width of zero give or take rounding, which clamp rejects.
+    (child.parentData! as BoxParentData).offset = Offset(
+      math.max(
+        0,
+        math.min(
+          _windowCentreX - drawn.width / 2,
+          size.width - drawn.width,
+        ),
+      ),
+      (size.height - drawn.height) / 2,
+    );
+  }
 }
 
 /// Marks the frames during which the decode target must be held steady.
