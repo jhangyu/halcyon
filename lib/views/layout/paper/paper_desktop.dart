@@ -237,25 +237,18 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
         exif: identity?.exif,
         alignment: CrossAxisAlignment.start,
         variant: ExifCaptionVariant.joined,
-        titleFontSize: type.title,
-        detailFontSize: type.detail,
-        metaFontSize: type.meta,
-        lineGap: layout.spacing.space1,
         captionRegion: layout['caption'],
         titleStyle: TextStyle(
           fontFamily: 'serif',
-          fontSize: type.title,
           letterSpacing: 0.01 * type.title,
           color: Colors.white,
           shadows: _overShadows,
         ),
         detailStyle: TextStyle(
-          fontSize: type.detail,
           letterSpacing: 0.05 * type.detail,
           color: Colors.white.withValues(alpha: 0.85),
           shadows: _overShadows,
         ),
-        detailGap: layout.spacing.space1,
       ),
     );
   }
