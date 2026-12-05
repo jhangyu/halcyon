@@ -1377,6 +1377,9 @@ prebuilt the integrity control is the pinned digest, not a rendered image. So th
 Windows DLL is verified to be the exact bytes the release published and to export the
 capabilities Halcyon needs, but its colour output has not been gated on Windows itself.
 
+The same Windows build also regenerates the file-association registry file by running
+`scripts/gen_windows_associations.dart` on plain Dart (`dart run` step in `scripts/build_apps.py`).
+
 <!-- evidence: scripts/ceyx_release_pin.json (tag v0.1.34, "windows" atomic three-DLL group
      with per-member sha256); scripts/build_apps.py:1723-1726 ("The runbook S4 colour gate is
      NOT consulted here: it gates LOCALLY COMPILED libraries"); ../ceyx/.github/workflows/

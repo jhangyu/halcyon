@@ -1222,6 +1222,8 @@ CI 會在發佈前斷言預期匯出的符號，並對建好的 DLL 跑一次功
 的原始位元組、也匯出了 Halcyon 需要的能力，但它的色彩輸出並未在 Windows 上被
 色彩閘門驗證過。
 
+同一個 Windows 建置還會以純 Dart 執行 `scripts/gen_windows_associations.dart`，重新產生檔案關聯的登錄檔（`scripts/build_apps.py` 的 `dart run` 步驟）。
+
 <!-- evidence: scripts/ceyx_release_pin.json (tag v0.1.34, "windows" atomic three-DLL group
      with per-member sha256); scripts/build_apps.py:1723-1726 ("The runbook S4 colour gate is
      NOT consulted here: it gates LOCALLY COMPILED libraries"); ../ceyx/.github/workflows/
