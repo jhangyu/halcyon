@@ -9,6 +9,7 @@ import '../common/adaptive_region_stack.dart';
 import '../common/exif_caption.dart';
 import '../common/gutter_scaffold.dart';
 import '../common/photo_strip_row.dart';
+import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../gallery/gallery_palette.dart';
 import '../layout_theme.dart' show LayoutGeometryScope;
@@ -67,7 +68,11 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
       columnWidth: layout.columnWidth,
       columnRect: _rectOf(layout['bar']),
       viewportRect: _rectOf(layout['viewport']),
-      viewport: surface.viewport,
+      viewport: PhotoPlacement.fromLayout(
+        viewport: layout['viewport'].rect,
+        photo: layout['photo'].rect,
+        child: surface.viewport,
+      ),
       columnSlotKey: kGalleryBarSlotKey,
       onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
       outerHandleHitWidth: GalleryGeometryTokens.handleOverhang * chromeScale,
