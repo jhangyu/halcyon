@@ -90,6 +90,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
         child: const SizedBox.expand(),
       ),
       outerHandleHitWidth: layout.spacing.space1,
+      innerHandleHitWidth: layout.spacing.space1,
       overlaysAboveColumn: [
         AdaptiveRegionStack(
           layout: layout,
@@ -145,21 +146,6 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
               dragActive: dragActive,
             ),
           },
-        ),
-        // Above the region overlay: the opaque controls column would cover a
-        // handle placed inside the column itself.
-        Positioned.fromRect(
-          rect: _rectOf(layout['column']),
-          child: Stack(
-            children: [
-              ColumnResizeHandle(
-                axis: layout.strip.axis,
-                hitWidth: layout.spacing.space1,
-                behavior: HitTestBehavior.opaque,
-                onWidthDelta: resize,
-              ),
-            ],
-          ),
         ),
       ],
     );
