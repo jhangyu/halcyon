@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'common/adaptive_geometry.dart';
 import 'common/layout_geometry.dart';
 import 'main_surface.dart';
 
@@ -17,20 +18,71 @@ abstract class LayoutTheme {
   /// theme extensions it registers.
   ThemeData themeDataFor(Brightness brightness);
 
-  /// Arrangement and paint only. Every behaviour this needs is already
-  /// resolved inside [surface]; [geometry] is the window the surface fills.
+  /// The one entry point. The arrangement is chosen by window geometry only
+  /// (INVARIANTS.md INV-27): width >= height gives the column surface,
+  /// width < height the stack (phone band) surface, on every platform.
+  /// The wrapper key names the chosen surface for layout checks.
+  Widget buildSurface(
+    BuildContext context,
+    MainSurface surface,
+    LayoutGeometry geometry,
+  ) {
+    final mode = sizeClassFor(
+      geometry.logicalWidth,
+      geometry.logicalHeight,
+      geometry.inputKind,
+    ).mode;
+    return KeyedSubtree(
+      key: ValueKey('layout.surface.${mode.name}'),
+      child: switch (mode) {
+        LayoutMode.column => buildMainSurface(context, surface, geometry),
+        LayoutMode.stack => buildMobileSurface(context, surface, geometry),
+      },
+    );
+  }
+
+  /// Column mode: the photo beside the resizable thumbnail column. Chosen by
+  /// [buildSurface] only, never by platform.
   Widget buildMainSurface(
     BuildContext context,
     MainSurface surface,
     LayoutGeometry geometry,
   );
 
-  /// Mobile (Android/iOS) arrangement. Defaults to the desktop surface so a
-  /// theme without a drawn mobile layout stays usable; themes override this
-  /// as their mobile mockups land (round 3).
+  /// Stack mode: the photo above the band of label, actions and strip.
+  /// Chosen by [buildSurface] only, never by platform.
   Widget buildMobileSurface(
     BuildContext context,
     MainSurface surface,
     LayoutGeometry geometry,
-  ) => buildMainSurface(context, surface, geometry);
+  );
+}
+
+/// Hands the current [LayoutGeometry] to widgets below the surface that are
+/// not given it directly (the column drag floor reads the input kind here).
+class LayoutGeometryScope extends InheritedWidget {
+  const LayoutGeometryScope({
+    super.key,
+    required this.geometry,
+    required super.child,
+  });
+
+  final LayoutGeometry geometry;
+
+  /// The geometry of the enclosing surface. Fails loudly when used outside
+  /// `MainScreen`: every surface is built inside one.
+  static LayoutGeometry of(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<LayoutGeometryScope>();
+    if (scope == null) {
+      throw FlutterError(
+        'LayoutGeometryScope.of: expected a LayoutGeometryScope above '
+        '${context.widget.runtimeType}, found none.',
+      );
+    }
+    return scope.geometry;
+  }
+
+  @override
+  bool updateShouldNotify(LayoutGeometryScope oldWidget) =>
+      geometry != oldWidget.geometry;
 }

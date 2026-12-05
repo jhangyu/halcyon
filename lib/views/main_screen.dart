@@ -1,5 +1,6 @@
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +11,7 @@ import 'layout/common/app_actions_menu.dart';
 import 'layout/common/layout_geometry.dart';
 import 'layout/common/photo_viewport.dart';
 import 'layout/layout_registry.dart';
+import 'layout/layout_theme.dart' show LayoutGeometryScope;
 import 'layout/main_surface.dart';
 import 'status_line.dart';
 import 'zoom_controller.dart';
@@ -28,6 +30,32 @@ class _MainScreenState extends State<MainScreen> {
   // on photo switches and the zoom level must survive those (handover §11).
   final ZoomController _zoom = ZoomController();
 
+  /// The kind of the most recent pointer-down, or null before the first one
+  /// (then [startInputKind] decides). One rule on every platform.
+  InputKind? _observedInputKind;
+
+  void _notePointerDown(PointerDownEvent event) {
+    final kind = event.kind == PointerDeviceKind.touch
+        ? InputKind.touch
+        : InputKind.pointer;
+    if (kind != _observedInputKind) setState(() => _observedInputKind = kind);
+  }
+
+  /// The window area that is safe to draw in (safe-area insets removed for
+  /// every theme), its device pixel ratio and the current input kind.
+  LayoutGeometry _layoutGeometryOf(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final width = size.width - padding.horizontal;
+    final height = size.height - padding.vertical;
+    return LayoutGeometry(
+      logicalWidth: width,
+      logicalHeight: height,
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+      inputKind: _observedInputKind ?? startInputKind(width, height),
+    );
+  }
+
   @override
   void dispose() {
     _focusNode.dispose();
@@ -43,7 +71,10 @@ class _MainScreenState extends State<MainScreen> {
     // cheaper than instrumenting each scrollable individually and it cannot
     // miss a new one added later.
     return Listener(
-      onPointerDown: (_) => context.read<AppState>().noteInputActivity(),
+      onPointerDown: (event) {
+        context.read<AppState>().noteInputActivity();
+        _notePointerDown(event);
+      },
       onPointerMove: (_) => context.read<AppState>().noteInputActivity(),
       onPointerSignal: (_) => context.read<AppState>().noteInputActivity(),
       child: _buildDropTarget(context),
@@ -85,17 +116,14 @@ class _MainScreenState extends State<MainScreen> {
     final index = item == null
         ? 0
         : state.items.indexWhere((i) => i.id == item.id) + 1;
-    // The one geometry input for the theme. Its compact flag is still the
-    // PLATFORM decision (Android/iOS only, three-round contract round 3).
-    final geometry = LayoutGeometry.fromMediaQuery(context);
+    // Layout is chosen by geometry only (INVARIANTS.md INV-27); the theme
+    // switches on the size class inside `buildSurface`.
+    final geometry = _layoutGeometryOf(context);
     // Round 4: the active layout theme is a persisted user setting, not a
     // constant. `state` is already watched above, so changing it in Settings
     // rebuilds this surface.
     final theme = layoutThemeFor(state.layoutThemeId);
-    final build = geometry.compactSurface
-        ? theme.buildMobileSurface
-        : theme.buildMainSurface;
-    return build(
+    final themeSurface = theme.buildSurface(
       context,
       MainSurface(
         viewport: RepaintBoundary(
@@ -134,6 +162,11 @@ class _MainScreenState extends State<MainScreen> {
         ),
       ),
       geometry,
+    );
+    // SafeArea draws the surface inside the same insets [geometry] removed
+    // and clears them from MediaQuery below, so nothing pads twice.
+    return SafeArea(
+      child: LayoutGeometryScope(geometry: geometry, child: themeSurface),
     );
   }
 

@@ -1,6 +1,12 @@
 import 'dart:async';
 
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
+
+import '../layout_theme.dart' show LayoutGeometryScope;
+import 'adaptive_geometry.dart' show columnWidthMinimum, touchTarget;
+import 'layout_geometry.dart';
 
 /// THE drag-stall delay, identical across the three desktop themes.
 /// [ResizableColumnDrag.dragActive] stays true until this long after the last
@@ -26,6 +32,16 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
   double get columnMinWidth;
   double get columnMaxWidth;
 
+  /// The drag floor actually applied: the theme minimum, but never below
+  /// max(40, button size), so 48 on touch input (INVARIANTS.md INV-31, D7).
+  double get _effectiveMinWidth {
+    final buttonFloor =
+        LayoutGeometryScope.of(context).inputKind == InputKind.touch
+        ? touchTarget
+        : columnWidthMinimum;
+    return math.max(columnMinWidth, buttonFloor);
+  }
+
   /// Where the column rests before any drag. Paper overrides (its resting
   /// width is not its minimum).
   double get initialColumnWidth => columnMinWidth;
@@ -37,7 +53,11 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
   /// The width actually handed to layout: whole pixels, so the gutter never
   /// paints on a subpixel seam. Rounding happens HERE, at the consumer, never
   /// in the accumulator.
-  double get columnWidth => _rawColumnWidth.roundToDouble();
+  /// Clamped on read as well, so a switch to touch input lifts a column
+  /// resting below the touch floor without a drag.
+  double get columnWidth => _rawColumnWidth
+      .clamp(_effectiveMinWidth, columnMaxWidth)
+      .roundToDouble();
 
   /// True from the first width delta until [kColumnDragStallDelay] after the
   /// last one: drives the width badge and `DecodeSizeFreeze`.
@@ -50,7 +70,7 @@ mixin ResizableColumnDrag<T extends StatefulWidget> on State<T> {
     _dragStallTimer?.cancel();
     setState(() {
       _rawColumnWidth = (_rawColumnWidth + dx)
-          .clamp(columnMinWidth, columnMaxWidth)
+          .clamp(_effectiveMinWidth, columnMaxWidth)
           .toDouble();
       _dragActive = true;
     });

@@ -5,6 +5,7 @@ import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../../../providers/app_state.dart';
 import '../../zoom_controller.dart';
+import 'adaptive_geometry.dart' show LayoutRect;
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
 import '../darkroom/darkroom_empty_state.dart';
@@ -323,12 +324,67 @@ class _PhotoViewportState extends State<PhotoViewport>
             minScale: 1.0,
             maxScale: 5.0,
             trackpadScrollCausesScale: true,
-            child: Center(child: image),
+            child: Align(
+              alignment: PhotoPlacement.alignmentOf(context),
+              child: image,
+            ),
           ),
         );
       },
     );
   }
+}
+
+/// Where the contained photo sits inside the viewport. A surface whose
+/// layout places the photo off the viewport centre (the photo is centred on
+/// the whole window beside a narrow column, INVARIANTS.md INV-29, D4) wraps
+/// its viewport in this. Without one the photo is centred in the viewport,
+/// which is the layout's own answer whenever the photo rect is centred there.
+class PhotoPlacement extends InheritedWidget {
+  const PhotoPlacement({
+    super.key,
+    required this.alignment,
+    required super.child,
+  });
+
+  /// From the layout's rectangles: `layout['viewport']` and `layout['photo']`.
+  PhotoPlacement.fromLayout({
+    Key? key,
+    required LayoutRect viewport,
+    required LayoutRect photo,
+    required Widget child,
+  }) : this(
+         key: key,
+         alignment: photoAlignmentWithin(viewport, photo),
+         child: child,
+       );
+
+  final Alignment alignment;
+
+  static Alignment alignmentOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PhotoPlacement>()?.alignment ??
+      Alignment.center;
+
+  @override
+  bool updateShouldNotify(PhotoPlacement oldWidget) =>
+      alignment != oldWidget.alignment;
+}
+
+/// The [Alignment] that puts [photo] at its rectangle inside [viewport]:
+/// -1 at the leading edge, +1 at the trailing edge, per axis. An axis the
+/// photo fills has no free space and stays centred (0).
+Alignment photoAlignmentWithin(LayoutRect viewport, LayoutRect photo) {
+  double axis(double viewportStart, double viewportExtent, double photoStart,
+      double photoExtent) {
+    final free = viewportExtent - photoExtent;
+    if (free <= 0) return 0;
+    return (photoStart - viewportStart) / free * 2 - 1;
+  }
+
+  return Alignment(
+    axis(viewport.x, viewport.width, photo.x, photo.width),
+    axis(viewport.y, viewport.height, photo.y, photo.height),
+  );
 }
 
 /// Marks the frames during which the decode target must be held steady.

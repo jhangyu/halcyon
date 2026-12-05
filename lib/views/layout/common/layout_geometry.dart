@@ -1,46 +1,49 @@
-import 'dart:io' show Platform;
+import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/widgets.dart';
+import 'adaptive_geometry.dart' show InputKind;
 
-/// How the user mainly points at the screen.
-enum LayoutInputKind { pointer, touch }
+export 'adaptive_geometry.dart' show InputKind;
 
-/// The one geometry input every layout theme receives: built once per
-/// `MainScreen` build from `MediaQuery`, then handed to the theme.
-///
-/// [compactSurface] selects the phone arrangement. It is still a PLATFORM
-/// decision (Android/iOS only, three-round contract round 3), exactly as
-/// `main_screen.dart` decided it before this type existed; the adaptive-layout
-/// stage replaces only this classifier. [inputKind] follows the same platform
-/// rule until then.
-@immutable
+// Pure Dart, like `adaptive_geometry.dart`: no Flutter import. The Flutter
+// side that fills it from `MediaQuery` lives in `main_screen.dart`.
+
+/// PROVISIONAL (INVARIANTS.md INV-27, STAGE3-PLAN §6): before the first
+/// pointer-down is seen, a window whose short side is at most this many
+/// logical px starts as [InputKind.touch]. A geometry rule, not a platform
+/// name. Pending a device probe on Android and a Windows touch device.
+const double touchStartShortSideMaximum = 600.0;
+
+/// The input kind to use before any pointer-down has been seen.
+InputKind startInputKind(double logicalWidth, double logicalHeight) =>
+    math.min(logicalWidth, logicalHeight) <= touchStartShortSideMaximum
+    ? InputKind.touch
+    : InputKind.pointer;
+
+/// The one geometry input every layout theme receives: the window area that
+/// is safe to draw in (safe-area insets already removed), the device pixel
+/// ratio and the current input kind.
 class LayoutGeometry {
   const LayoutGeometry({
     required this.logicalWidth,
     required this.logicalHeight,
     required this.devicePixelRatio,
     required this.inputKind,
-    required this.compactSurface,
   });
-
-  factory LayoutGeometry.fromMediaQuery(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final phonePlatform = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    return LayoutGeometry(
-      logicalWidth: size.width,
-      logicalHeight: size.height,
-      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-      inputKind: phonePlatform
-          ? LayoutInputKind.touch
-          : LayoutInputKind.pointer,
-      compactSurface: phonePlatform,
-    );
-  }
 
   final double logicalWidth;
   final double logicalHeight;
   final double devicePixelRatio;
-  final LayoutInputKind inputKind;
-  final bool compactSurface;
+  final InputKind inputKind;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LayoutGeometry &&
+      other.logicalWidth == logicalWidth &&
+      other.logicalHeight == logicalHeight &&
+      other.devicePixelRatio == devicePixelRatio &&
+      other.inputKind == inputKind;
+
+  @override
+  int get hashCode =>
+      Object.hash(logicalWidth, logicalHeight, devicePixelRatio, inputKind);
 }
