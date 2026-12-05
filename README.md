@@ -982,7 +982,9 @@ two `MethodChannel`s registered in `AppDelegate.swift` (system Trash and
   the pipeline and the native decoder —
   `lib/services/image_pipeline/dng_decode_contract.dart:135,151`.
 - The Ceyx adapter implementing that seam imports `package:ceyx/ceyx.dart` —
-  `lib/services/image_pipeline/dng_decode_service.dart:1,43`.
+  `lib/services/image_pipeline/dng_decode_service.dart:1,43`. That library is Flutter-only:
+  plain-Dart tools under `scripts/` import `package:ceyx/supported_formats.dart` instead,
+  and a check in `scripts/run_tests.py` fails if any `scripts/**/*.dart` tool reaches Flutter.
 - `PhotoExportService` also takes an optional `DngFullDecoder` for its own
   RAW export path — `lib/services/library/photo_export_service.dart:184,232`.
 - `PhotoFileActions` defaults to `TrashService.trashFile` —
@@ -1294,10 +1296,13 @@ compiles from source instead. If a pin entry doesn't carry a digest for every as
 a platform, the mismatch check degrades to absent-only-plus-a-warning rather than
 silently trusting whatever is on disk, and the warning it prints points at
 `--native always` as the way to keep a locally built library instead of the fetched one.
-To move the pin itself to a newer Ceyx release, run
-`python3 scripts/build_apps.py --ceyx-release latest`: it resolves the latest tag and
-rewrites the pin's digests, then stops without building, so the diff can be reviewed
-before committing.
+The current pin is Ceyx v0.1.36 (commit `9220a856`). It lives in four places: the two Ceyx
+checkouts in `.github/workflows/ci.yml`, the one in `.github/workflows/release.yml`, and
+`scripts/ceyx_release_pin.json`. To move the pin to a newer Ceyx release, update the
+checkout `ref` in the workflows, then run
+`python3 scripts/build_apps.py --ceyx-release <tag>` (or `latest`): it rewrites the pin
+file's tag and digests, then stops without building, so the diff can be reviewed before
+committing.
 
 <!-- evidence: scripts/build_apps.py:1661-1756 (fetch-due decision, checksum-mismatch re-fetch, degrade branches), scripts/build_apps.py:2025-2231 (--ceyx-release latest), scripts/ceyx_release_pin.json -->
 

@@ -875,7 +875,9 @@ flowchart TD
   `lib/services/image_pipeline/photo_source.dart:225`。
 - `DngFullDecoder`／`DngSizedDecoder` 是管線與原生解碼器之間凍結的整合接縫 —
   `lib/services/image_pipeline/dng_decode_contract.dart:135,151`。
-- 實作這個接縫的 Ceyx 轉接器匯入 `package:ceyx/ceyx.dart` —
+- 實作這個接縫的 Ceyx 轉接器匯入 `package:ceyx/ceyx.dart`（此函式庫僅限 Flutter 使用；`scripts/` 下的純 Dart 工具改匯入
+`package:ceyx/supported_formats.dart`，`scripts/run_tests.py` 的檢查會擋下任何碰到 Flutter 的
+`scripts/**/*.dart` 工具）—
   `lib/services/image_pipeline/dng_decode_service.dart:1,43`。
 - `PhotoExportService` 也接受一個可選的 `DngFullDecoder`，用於自己的 RAW 匯出路徑 —
   `lib/services/library/photo_export_service.dart:184,232`。
@@ -1156,9 +1158,12 @@ Silicon 上，真正卡住下限的是隨附 OpenMP runtime 要求的 macOS 15�
 always` 則改成從原始碼編譯。如果某個平台的釘定項目沒有替每個檔案都附上雜湊值，
 校驗和不符的檢查會退化成「只在檔案不存在時才下載＋印出警告」，而不是默默相信磁碟
 上現有的檔案，這時印出的警告會指向 `--native always`，作為想保留本機編譯版本時的
-逃生出口。若要把釘定版本本身移到較新的 Ceyx release，執行
-`python3 scripts/build_apps.py --ceyx-release latest`：它會解析最新的 tag 並重寫
-釘定檔裡的雜湊值，然後在建置前就停下來，讓這份 diff 可以先被審閱再提交。
+逃生出口。目前釘定的版本是 Ceyx v0.1.36（commit `9220a856`），共記錄在四個地方：
+`.github/workflows/ci.yml` 的兩個 Ceyx 簽出步驟、`.github/workflows/release.yml` 的一個，
+以及 `scripts/ceyx_release_pin.json`。若要把釘定版本移到較新的 Ceyx release，先更新
+workflow 裡的簽出 `ref`，再執行 `python3 scripts/build_apps.py --ceyx-release <tag>`
+（或 `latest`）：它會重寫釘定檔裡的 tag 與雜湊值，然後在建置前就停下來，讓這份 diff
+可以先被審閱再提交。
 
 <!-- evidence: scripts/build_apps.py:1661-1756 (fetch-due decision, checksum-mismatch re-fetch, degrade branches), scripts/build_apps.py:2025-2231 (--ceyx-release latest), scripts/ceyx_release_pin.json -->
 
