@@ -82,19 +82,9 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
       viewport: surface.viewport,
       columnSlotKey: AdaptiveRegionStack.keyFor('column'),
       onWidthDelta: resize,
-      column: Stack(
-        children: [
-          ColoredBox(
-            color: Theme.of(context).colorScheme.surface,
-            child: const SizedBox.expand(),
-          ),
-          ColumnResizeHandle(
-            axis: layout.strip.axis,
-            hitWidth: layout.spacing.space1,
-            behavior: HitTestBehavior.opaque,
-            onWidthDelta: resize,
-          ),
-        ],
+      column: ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: const SizedBox.expand(),
       ),
       outerHandleHitWidth: layout.spacing.space1,
       overlaysAboveColumn: [
@@ -115,10 +105,8 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             'columnFooter.star': (context, region) => _starButton(layout),
             'columnFooter.trash': (context, region) => _trashButton(layout),
             'counter': (context, region) => _counterText(context, region),
-            'filmstrip': (context, region) => _PaperFilmstrip(
-              surface: surface,
-              layout: layout,
-            ),
+            'filmstrip': (context, region) =>
+                _PaperFilmstrip(surface: surface, layout: layout),
             'caption': (context, region) => _caption(layout),
             'cornerText': (context, region) => _overCount(region),
             'statusToast': (context, region) =>
@@ -126,6 +114,21 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             'widthBadge': (context, region) =>
                 _widthBadge(context, region, layout),
           },
+        ),
+        // Above the region overlay: the opaque controls column would cover a
+        // handle placed inside the column itself.
+        Positioned.fromRect(
+          rect: _rectOf(layout['column']),
+          child: Stack(
+            children: [
+              ColumnResizeHandle(
+                axis: layout.strip.axis,
+                hitWidth: layout.spacing.space1,
+                behavior: HitTestBehavior.opaque,
+                onWidthDelta: resize,
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -149,9 +152,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
       icon: Icon(icon, color: color),
       iconSize: layout.buttonSize * _iconSizeFraction,
       padding: EdgeInsets.zero,
-      constraints: BoxConstraints.tight(
-        Size.square(layout.buttonSize),
-      ),
+      constraints: BoxConstraints.tight(Size.square(layout.buttonSize)),
       onPressed: onPressed,
       tooltip: tooltip,
     );
@@ -278,7 +279,9 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
           borderRadius: BorderRadius.circular(
             region.rect.height * _badgeRadiusFraction,
           ),
-          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16)],
+          boxShadow: const [
+            BoxShadow(color: Color(0x33000000), blurRadius: 16),
+          ],
         ),
         child: Text(
           '${layout.columnWidth.round()} px',
@@ -297,10 +300,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
 /// the layout's size and gap; the first visible rows carry the layout's
 /// `layout.chip.<row>.<column>` keys.
 class _PaperFilmstrip extends StatefulWidget {
-  const _PaperFilmstrip({
-    required this.surface,
-    required this.layout,
-  });
+  const _PaperFilmstrip({required this.surface, required this.layout});
 
   final MainSurface surface;
   final AdaptiveLayout layout;
