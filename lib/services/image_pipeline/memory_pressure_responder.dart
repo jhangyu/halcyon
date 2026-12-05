@@ -42,6 +42,13 @@ abstract class MemoryPressureTarget {
 
   /// Drops full-resolution tier-2 pixels for items outside the tier-2 band.
   void dropFarBandTierTwoPixels();
+
+  /// Empties the sidebar thumbnail retention area and holds it empty until
+  /// [restoreThumbnailRetentionArea].
+  void emptyThumbnailRetentionArea();
+
+  /// Lets the sidebar thumbnail retention area fill again.
+  void restoreThumbnailRetentionArea();
 }
 
 /// Halves the payload cache and drops far-band tier-2 pixels under operating
@@ -105,6 +112,7 @@ class MemoryPressureResponder {
           _underPressure = true;
           final halved = _target.calmPayloadByteBudget ~/ 2;
           _target.setPayloadByteBudget(halved < 1 ? 1 : halved);
+          _target.emptyThumbnailRetentionArea();
         }
         // Repeated on every pressure signal, including escalation: far-band
         // tier-2 pixels are pure re-derivable cache, so dropping them again is
@@ -114,6 +122,7 @@ class MemoryPressureResponder {
         if (!_underPressure) return;
         _underPressure = false;
         _target.restorePayloadByteBudget();
+        _target.restoreThumbnailRetentionArea();
     }
   }
 

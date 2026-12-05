@@ -6,4 +6,4 @@ Exec=halcyon %U
 Icon=halcyon
 Terminal=false
 Categories=Graphics;Photography;
-MimeType=image/jpeg;image/png;image/webp;image/tiff;image/heic;image/heif;image/avif;image/jxl;image/x-adobe-dng;image/x-sony-arw;image/x-canon-cr3;image/x-canon-cr2;image/x-nikon-nef;image/x-fuji-raf;image/x-panasonic-rw2;image/x-olympus-orf;image/x-pentax-pef;image/x-sigma-x3f;
+MimeType=image/avif;image/heif;image/jpeg;image/jxl;image/png;image/tiff;image/webp;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-fuji-raf;image/x-nikon-nef;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;image/x-phaseone-iiq;image/x-samsung-srw;image/x-sigma-x3f;image/x-sony-arw;

@@ -35,6 +35,9 @@ only suite-level test gate. It enforces the test policy mechanically:
   * a tracked scripts/**/*.dart tool (outside scripts/tmp/) whose import
     closure reaches dart:ui, package:flutter* or package:sky_engine exits
     non-zero with the chain; the check runs before any group.
+  * `dart run scripts/gen_file_associations.dart --check` exits non-zero when a
+    platform file-association list drifts from SupportedPhotoFormats; the
+    check runs before any group.
   * the TOTAL line prints the skip count.
 
 USAGE
@@ -618,6 +621,15 @@ def main(argv=None):
     if chains:
         print(f"ERROR: {len(chains)} scripts/ tool(s) reach dart:ui or Flutter — "
               "plain `dart run` tools must stay Flutter-free", file=sys.stderr)
+        return 1
+
+    association_check = run.run_logged(
+        ["dart", "run", "scripts/gen_file_associations.dart", "--check"],
+        REPO_ROOT / "build" / "ci-logs" / "file-associations.txt", cwd=REPO_ROOT)
+    # run_logged already echoes a failing child's output.
+    if association_check.returncode != 0:
+        print("ERROR: file associations drifted from SupportedPhotoFormats — "
+              "run `dart run scripts/gen_file_associations.dart`", file=sys.stderr)
         return 1
 
     selected = select_groups(expansion, args.group)

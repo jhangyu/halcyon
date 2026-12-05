@@ -380,6 +380,13 @@ class ImagePreloadController {
   /// tier changed mid-episode is reflected at the next shrink.
   int get derivedPayloadByteBudget => _retention.payloadByteBudget;
 
+  /// Memory pressure: empties the sidebar tile retention area and holds it
+  /// empty until [restoreSidebarThumbnailRetentionArea].
+  void emptySidebarThumbnailRetentionArea() => _sidebar.emptyRetentionArea();
+
+  void restoreSidebarThumbnailRetentionArea() =>
+      _sidebar.restoreRetentionArea();
+
   /// Overrides the payload cache byte budget, or restores the derived value.
   ///
   /// A non-null [bytes] is pushed to [PhotoPayloadCache.setByteBudget], which
@@ -1250,13 +1257,11 @@ class ImagePreloadController {
   SourcePayload? thumbnailPayloadFor(String id) =>
       _sidebar.thumbnailPayloadFor(id);
 
-  @visibleForTesting
-  int get debugThumbnailCacheLength => _sidebar.cacheLength;
-
-  /// Sum of `byteCost` over the sidebar cache. Exists so INV-MEM is an
+  /// Bytes held by sidebar tiles outside the window. Exists so INV-MEM is an
   /// asserted acceptance condition (TC-374) rather than an estimate in prose.
   @visibleForTesting
-  int get debugThumbnailCacheByteCost => _sidebar.cacheByteCost;
+  int get debugThumbnailRetentionAreaByteCost =>
+      _sidebar.retentionAreaByteCost;
 
   /// True when [id] could not be produced by any source and never will be in
   /// this session. The view shows an error instead of a spinner.

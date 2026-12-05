@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="image/x-phaseone-iiq">
+    <comment>Phase One IIQ raw image</comment>
+    <sub-class-of type="image/x-dcraw"/>
+    <glob pattern="*.iiq"/>
+  </mime-type>
+  <mime-type type="image/x-samsung-srw">
+    <comment>Samsung SRW raw image</comment>
+    <sub-class-of type="image/x-dcraw"/>
+    <glob pattern="*.srw"/>
+  </mime-type>
+</mime-info>

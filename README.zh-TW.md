@@ -614,8 +614,9 @@ flowchart TD
 ### 側邊欄縮圖
 
 側邊那條縮圖膠捲是跟主圖分開載入的。Halcyon 只抓目前實際在畫面上的縮圖，外加
-上下各一小段邊界，讓捲動時預載能跑在你前面；一旦縮圖捲離視野夠遠就把它丟掉。
-只要做了會重新載入資料夾的動作——標星、丟垃圾桶、複製或搬移——縮圖都會自己
+上下各一小段邊界，讓捲動時預載能跑在你前面。捲出視野的縮圖不會馬上丟掉：最近看過的縮圖會留在
+最多 64 MiB 的保留區，捲回來時直接顯示，不必再讀檔或再縮一次。保留區滿了就先
+丟最舊的縮圖，切換資料夾時整個清空。只要做了會重新載入資料夾的動作——標星、丟垃圾桶、複製或搬移——縮圖都會自己
 重新出現，所以側邊欄不會卡在空白。小張的內嵌預覽會直接沿用；較大的影像則只縮成
 一張精簡縮圖並以這個輕量形式保存，因此即使是很大的資料夾，側邊欄也依然省資源。
 
@@ -642,15 +643,17 @@ flowchart TD
 前面三張），所以緊貼在解碼帶外的那一張照片，仍會被視為「還算接近」而受到保護，
 一併免於過早被淘汰。
 
-如果 macOS 或 Windows 回報整個系統記憶體吃緊，Halcyon 不會等到自己的預算被用完
-才反應，而是立刻行動：把手上保留的壓縮照片數量砍半，並丟掉解碼帶以外
-的任何已解碼全解析度影格，等壓力解除後再恢復正常預算。
+如果 macOS、Windows、Linux 或 Android 回報整個系統記憶體吃緊，Halcyon 不會等到自己
+的預算被用完才反應，而是立刻行動：把手上保留的壓縮照片數量砍半，丟掉解碼帶以外
+的任何已解碼全解析度影格，並清空側邊欄縮圖保留區，等壓力解除後再恢復正常預算。
+Android 不會發出「壓力已解除」訊號，所以每次 Android 記憶體精簡要求都只執行一次
+上述動作，並立刻恢復預算。
 
 ### 摘要
 
 | 通道 | 保留什麼 | 保留多少 | 何時釋放 |
 |---|---|---|---|
-| 側邊欄縮圖 | 膠捲用的小張縮圖 | 畫面上的列，加上上下各一段邊界 | 每次更新都修剪成目前實際所需 |
+| 側邊欄縮圖 | 膠捲用的小張縮圖 | 畫面上的列，加上上下各一段邊界，再加最多 64 MiB 最近看過的縮圖 | 保留區滿了先丟畫面範圍外最舊的縮圖；系統記憶體吃緊或切換資料夾時全部丟棄 |
 | 主圖，保留視窗 | 你正在看的那張附近照片的壓縮 JPEG 位元組 | 一個會移動的視窗，大小依機器記憶體而定（後面 3 張／前面 5–11 張） | 超出預算時先釋放離選取位置最遠的照片 |
 | 主圖，已解碼像素 | 實際正顯示在畫面上的全解析度影像 | 只有目前選取的照片、後面一張與前面兩張（共 4 個插槽） | 一旦照片離開這條帶狀範圍，或系統記憶體吃緊時立即丟棄 |
 
@@ -706,7 +709,7 @@ typedef DngFullDecoder = Future<DecodedRgba> Function(String path);
 
 與其搭配的 `image_source_types.dart` 宣告了一個恰好三個變體的 sealed class，描述任何影像位元組請求的結果：`NativeImageBytes`（已編碼位元組，正常路徑）、`NativeImageNeedsRawDecode`（無內嵌預覽圖的 DNG，需要跑真正的 RAW 解碼器）、`NativeImageFailure`（真正的失敗）。這個集合凍結在三個變體。
 
-**影像載入在每個平台上都是純 Dart。** `dartImageLoad`（`lib/services/image_pipeline/dart_image_loader.dart:119`）是影像位元組的唯一產生來源；沒有任何平台存在原生縮圖通道。照片相關行為——哪些檔案會被載入、畫面上出現什麼像素、刪除做了什麼、匯出產出什麼——只在 Dart 中實作一次，並在每個支援平台產生相同結果，只有三個封閉的原生橋接例外：系統垃圾桶（macOS/Windows 原生）、Open With 傳輸層（macOS/Windows/Android/iOS，不含 Linux）、檔案關聯註冊（Windows/macOS）。
+**影像載入在每個平台上都是純 Dart。** `dartImageLoad`（`lib/services/image_pipeline/dart_image_loader.dart:119`）是影像位元組的唯一產生來源；沒有任何平台存在原生縮圖通道。照片相關行為——哪些檔案會被載入、畫面上出現什麼像素、刪除做了什麼、匯出產出什麼——只在 Dart 中實作一次，並在每個支援平台產生相同結果，只有三個封閉的原生橋接例外：系統垃圾桶（macOS/Windows 原生）、Open With 傳輸層（macOS/Windows/Linux/Android/iOS）、檔案關聯註冊（Windows/macOS/iOS/Linux/Android）。
 
 **單一持有者不變量。** 兩個類別各自持有恰好一份第二層狀態，讓不變量能在單一位置推理與測試，不至於散落到各個呼叫點：
 
@@ -1090,9 +1093,9 @@ macOS、Windows、Android **以及 Linux** 上都能用，只有 iOS 與網頁�
 | 平台 | 可執行 | 介面 | 完整 RAW 解碼 | 系統垃圾桶／資源回收筒 | 從檔案管理員「開啟方式」 |
 |---|---|---|---|---|---|
 | macOS | ✅（arm64） | 為此平台設計 | ✅ 支援 | ✅ 支援 | ✅ 支援 |
-| Windows | ✅ | 桌面版面，測試較少 | ✅ 支援 | ✅ 支援 | ➖ 無 |
-| Linux | ✅ | 桌面版面，測試較少 | ✅ 支援 | ➖ 資料夾內回收模式 | ➖ 無 |
-| Android | ✅ | 可執行；未針對觸控適配 | ✅ 支援 | ➖ 資料夾內回收模式 | ➖ 無 |
+| Windows | ✅ | 桌面版面，測試較少 | ✅ 支援 | ✅ 支援 | ✅ 支援 |
+| Linux | ✅ | 桌面版面，測試較少 | ✅ 支援 | ➖ 資料夾內回收模式 | ✅ 支援 |
+| Android | ✅ | 可執行；未針對觸控適配 | ✅ 支援 | ➖ 資料夾內回收模式 | ✅ 支援 |
 | iOS | ✅ | 可執行；未針對觸控適配 | ⏳ 尚未支援 | ➖ 資料夾內回收模式 | ➖ 無 |
 | Web | ✅ | 可執行；未適配 | ⏳ 尚未支援 | ➖ 資料夾內回收模式 | ➖ 無 |
 
@@ -1111,8 +1114,10 @@ RAW 檔案完整解碼。Linux 比較特別：解碼器不在你的機器上編�
 上，刪除改用 Halcyon 的資料夾內回收模式，檔案會移到同一處的 `.trash` 子資料夾。
 這是完整功能，什麼都不會遺失，你也能手動把檔案救回來。
 
-**從檔案管理員「開啟方式」只有 macOS 支援。** 在 Finder 裡開啟一張照片就直接啟動
-Halcyon，這條路只在 macOS 上接好了；其他平台請改從 app 裡開啟資料夾。
+**從檔案管理員「開啟方式」在 macOS、Windows、Linux 與 Android 都能用。**
+在檔案管理員裡開啟一張照片，就會用 Halcyon 開啟它。每個平台都會對所有支援的格式
+（包含 WebP）列出 Halcyon，而且這些宣告來自同一份自動產生的清單
+（見[檔案關聯](#檔案關聯)）。iOS 與網頁版請改從 app 裡開啟資料夾。
 
 **macOS 建置只支援 arm64，** 原因是隨附的解碼器是為 Apple Silicon 建置的。要建置
 Intel Mac 版本，得先備妥 x86_64 的解碼器。
@@ -1223,6 +1228,31 @@ CI 會在發佈前斷言預期匯出的符號，並對建好的 DLL 跑一次功
 色彩閘門驗證過。
 
 同一個 Windows 建置還會以純 Dart 執行 `scripts/gen_windows_associations.dart`，重新產生檔案關聯的登錄檔（`scripts/build_apps.py` 的 `dart run` 步驟）。
+
+### 檔案關聯
+
+Halcyon 在「開啟方式」宣告的檔案類型都來自同一份清單：`lib/models/supported_photo_formats.dart`
+裡的支援副檔名。Windows 在建置時從這份清單重新產生登錄檔（見上）。macOS、iOS 與 Linux 的宣告是
+已提交的檔案，由 `scripts/gen_file_associations.dart`（純 Dart）寫出：
+
+```bash
+dart run scripts/gen_file_associations.dart          # 重寫自動產生的部分
+dart run scripts/gen_file_associations.dart --check  # 只比對；有差異時以 1 結束
+```
+
+- **macOS：** 產生器寫入 `macos/Runner/Info.plist` 的文件類型（在 `BEGIN`/`END generated`
+  註解之間）。每個支援的格式都以其確切的系統類型宣告，WebP 也包含在內。原本「任何相機
+  RAW」的籠統宣告已移除，所以 Halcyon 不會再出現在它打不開的 RAW 格式的「開啟方式」裡。
+  較舊 macOS 沒有宣告的類型（X3F、AVIF、JPEG XL）會在同一個檔案裡匯入。
+- **iOS：** 產生器用同一份表格，把相同的文件類型與匯入類型寫入 `ios/Runner/Info.plist`。
+  尚未在 iPhone 或模擬器上測試。
+- **Linux：** 產生器寫入 `linux/halcyon.desktop` 的 `MimeType=` 那一行，以及
+  `linux/halcyon-mime.xml`，後者宣告系統資料庫缺少的類型（SRW、IIQ）。bundle 只是一個
+  普通資料夾，所以請自行安裝，或由打包者安裝：`xdg-mime install linux/halcyon-mime.xml`，
+  再照常註冊 `halcyon.desktop`。
+- **守衛：** `scripts/run_tests.py` 在任何測試群組之前先執行 `--check`。產生的檔案過期時
+  會以 `ASSOCIATION-DRIFT <檔案>` 失敗；app 裡有某個格式、產生器表格卻沒有對應列時也會
+  失敗，所以新格式不可能漏宣告。修改格式清單後，請執行產生器並提交結果。
 
 <!-- evidence: scripts/ceyx_release_pin.json (tag v0.1.34, "windows" atomic three-DLL group
      with per-member sha256); scripts/build_apps.py:1723-1726 ("The runbook S4 colour gate is

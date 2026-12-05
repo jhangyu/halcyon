@@ -6,10 +6,34 @@ import '../../models/photo_item.dart';
 import 'decode_lane.dart';
 import 'lane_priority.dart';
 import 'derive_queue.dart';
+import '../../perf/perf_log.dart';
 import 'image_preload_controller.dart' show thumbnailPrefetchMargin;
 import 'photo_payload.dart';
 import 'pipeline_progress.dart';
 import 'thumbnail_derivation.dart';
+
+/// Upper bound on the bytes the sidebar keeps for tiles outside the window.
+const int kSidebarThumbnailRetentionAreaByteBudget = 64 * 1024 * 1024;
+
+/// Drops least-recently-seen tiles outside [windowIds] until the bytes held
+/// outside the window are <= [byteBudget]. Returns those bytes.
+@visibleForTesting
+int evictThumbnailRetentionArea(
+  Map<String, SourcePayload> tiles,
+  Set<String> windowIds,
+  int byteBudget,
+) {
+  var retainedBytes = 0;
+  for (final entry in tiles.entries) {
+    if (!windowIds.contains(entry.key)) retainedBytes += entry.value.byteCost;
+  }
+  tiles.removeWhere((id, tile) {
+    if (retainedBytes <= byteBudget || windowIds.contains(id)) return false;
+    retainedBytes -= tile.byteCost;
+    return true;
+  });
+  return retainedBytes;
+}
 
 /// Everything the sidebar thumbnail strip owns.
 ///
@@ -84,9 +108,9 @@ class SidebarThumbnailController {
   //
   // The sidebar is a CONSUMER now (USER RULING 2026-08-30, contract D5): it
   // registers interest instead of producing pixels of its own, and
-  // [onPayloadLanded] converts a landed payload into a tile. Pruned in the
-  // same statement that prunes `_cache`, so a waiter cannot outlive its
-  // viewport.
+  // [onPayloadLanded] converts a landed payload into a tile. Pruned by the
+  // same sweep that prunes `_cache` to the window, so a waiter cannot outlive
+  // its viewport.
   final Set<String> _waiters = {};
 
   // The sidebar's repaint callback, parked by the sweep so an asynchronous
@@ -109,10 +133,16 @@ class SidebarThumbnailController {
   //
   // USER RULING 2026-08-30 (contract D5, "捲動亦填充 payload"): scrolling fills
   // the payload cache too, so the sidebar is now a second contributor to WHAT
-  // IS RETAINED. It is deliberately NOT a second budget or a second eviction
+  // IS RETAINED. Superseded for RETAINED ids only (2026-12-05): a tile that
+  // left the window but still sits in the retention area is served from
+  // [_cache] on scroll-back and produces no payload; window ids without a
+  // tile fill payloads exactly as before. It is deliberately NOT a second budget or a second eviction
   // rule -- D4's "one retention rule for every file type" is untouched; only
   // the membership question gained a contributor.
   Set<String> _wantedIds = {};
+
+  // True from a memory-pressure empty until the matching restore.
+  bool _retentionAreaHeldEmpty = false;
 
   // Near-to-far eviction order, the sidebar's half. Kept split by contributor
   // for the same reason the sets are: republished whenever either changes.
@@ -179,11 +209,35 @@ class SidebarThumbnailController {
 
   SourcePayload? thumbnailPayloadFor(String id) => _cache[id];
 
-  int get cacheLength => _cache.length;
+  /// Sum of `byteCost` over the tiles outside the window (the retention
+  /// area). Exists so INV-MEM is an asserted acceptance condition (TC-374).
+  int get retentionAreaByteCost {
+    var bytes = 0;
+    for (final entry in _cache.entries) {
+      if (!_wantedIds.contains(entry.key)) bytes += entry.value.byteCost;
+    }
+    return bytes;
+  }
 
-  /// Sum of `byteCost` over the sidebar cache. Exists so INV-MEM is an
-  /// asserted acceptance condition (TC-374) rather than an estimate in prose.
-  int get cacheByteCost => _cache.values.fold(0, (sum, p) => sum + p.byteCost);
+  /// Memory pressure: empties the retention area now and keeps it empty
+  /// (every sweep evicts to zero) until [restoreRetentionArea]. Survives
+  /// [reset]: the hold is process-level, like the payload budget override.
+  void emptyRetentionArea() {
+    _retentionAreaHeldEmpty = true;
+    final releasedBytes = retentionAreaByteCost;
+    final entriesBefore = _cache.length;
+    evictThumbnailRetentionArea(_cache, _wantedIds, 0);
+    debugPrint(
+      'sidebar.retention|pressure=empty|releasedBytes=$releasedBytes|'
+      'releasedEntries=${entriesBefore - _cache.length}',
+    );
+  }
+
+  /// Ends the hold. No refill work: the area grows again as the window moves.
+  void restoreRetentionArea() {
+    _retentionAreaHeldEmpty = false;
+    debugPrint('sidebar.retention|pressure=restore');
+  }
 
   Set<String> get permanentMisses => Set<String>.unmodifiable(_permanentMisses);
 
@@ -483,6 +537,7 @@ class SidebarThumbnailController {
         if (safeStart - d >= 0) order.add(safeStart - d);
       }
 
+      final previousWantedIds = _wantedIds;
       _wantedIds = {for (final i in order) items[i].id};
       _priorityIds = [for (final i in order) items[i].id];
       // Populated for EVERY id in this sweep's order, not only the ones that
@@ -498,10 +553,39 @@ class SidebarThumbnailController {
           ),
       };
       _republishEvictionPriority();
-      _cache.removeWhere((key, _) => !_wantedIds.contains(key));
-      // A waiter cannot outlive its viewport: pruned in the same statement
-      // that prunes the tile cache, so [onPayloadLanded] can never write a
-      // tile for a row that scrolled away.
+      // Recency = last sweep that had the id in the window: re-insert every
+      // window tile so it moves to the most-recent end of the map.
+      var servedFromRetention = 0;
+      for (final id in _priorityIds) {
+        final tile = _cache.remove(id);
+        if (tile == null) continue;
+        _cache[id] = tile;
+        if (!previousWantedIds.contains(id)) servedFromRetention++;
+      }
+      final evictionTimer = PerfLog.enabled ? (Stopwatch()..start()) : null;
+      final entriesBeforeEviction = _cache.length;
+      final retainedBytes = evictThumbnailRetentionArea(
+        _cache,
+        _wantedIds,
+        _retentionAreaHeldEmpty ? 0 : kSidebarThumbnailRetentionAreaByteBudget,
+      );
+      if (evictionTimer != null) {
+        evictionTimer.stop();
+        final retainedEntries = _cache.keys
+            .where((id) => !_wantedIds.contains(id))
+            .length;
+        PerfLog.log(
+          'sidebar.retention|window=${_wantedIds.length}'
+          '|retainedEntries=$retainedEntries'
+          '|retainedBytes=$retainedBytes'
+          '|evicted=${entriesBeforeEviction - _cache.length}'
+          '|servedFromRetention=$servedFromRetention'
+          '|microseconds=${evictionTimer.elapsedMicroseconds}',
+        );
+      }
+      // A waiter cannot outlive its viewport: pruned in the same sweep that
+      // evicts tiles, so [onPayloadLanded] can never write a tile for a row
+      // that scrolled away.
       _waiters.removeWhere((key) => !_wantedIds.contains(key));
       // Parked once per sweep: a payload landing AFTER this sweep returns
       // still has to repaint the sidebar, and no sweep is awaiting it.

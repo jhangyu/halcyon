@@ -38,15 +38,30 @@ class MainActivity : FlutterActivity() {
     private val openWithChannelName = "halcyon/open_with"
     private var openWithChannel: MethodChannel? = null
     private var pendingPath: String? = null
+    private val memoryPressureChannelName = "halcyon/memory_pressure"
+    private val memoryPressureMethodName = "memoryPressureLevelChanged"
+    private var memoryPressureChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, openWithChannelName)
         openWithChannel = channel
+        memoryPressureChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, memoryPressureChannelName)
         pendingPath?.let { path ->
             pendingPath = null
             channel.invokeMethod("openFile", path)
         }
+    }
+
+    // Android has no "pressure cleared" callback, so every trim is one
+    // warning -> normal pulse: Dart empties its caches once, then restores.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val channel = memoryPressureChannel ?: return
+        Log.i(logTag, "memory pressure -> warning, normal (trim level $level)")
+        channel.invokeMethod(memoryPressureMethodName, "warning")
+        channel.invokeMethod(memoryPressureMethodName, "normal")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

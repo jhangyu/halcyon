@@ -298,6 +298,13 @@ class AppState extends ChangeNotifier {
   void setPayloadByteBudgetOverride(int? bytes) =>
       _preloadController.setPayloadByteBudgetOverride(bytes);
 
+  /// Empties the sidebar tile retention area and holds it empty.
+  void emptySidebarThumbnailRetentionArea() =>
+      _preloadController.emptySidebarThumbnailRetentionArea();
+
+  void restoreSidebarThumbnailRetentionArea() =>
+      _preloadController.restoreSidebarThumbnailRetentionArea();
+
   /// Drops full-resolution pixels for items outside the full-resolution band.
   void dropBeyondBandTierTwoPixels() =>
       _preloadController.dropBeyondBandTierTwoPixels();

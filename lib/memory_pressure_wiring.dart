@@ -29,6 +29,14 @@ class AppStateMemoryPressureTarget implements MemoryPressureTarget {
 
   @override
   void dropFarBandTierTwoPixels() => _appState.dropBeyondBandTierTwoPixels();
+
+  @override
+  void emptyThumbnailRetentionArea() =>
+      _appState.emptySidebarThumbnailRetentionArea();
+
+  @override
+  void restoreThumbnailRetentionArea() =>
+      _appState.restoreSidebarThumbnailRetentionArea();
 }
 
 /// Starts listening for pressure and wires the response to [appState].

@@ -698,8 +698,11 @@ flowchart TD
 
 The filmstrip of thumbnails down the side is loaded separately from the main
 image. Halcyon only fetches the thumbnails that are actually on screen, plus a
-margin just above and below so scrolling stays ahead of you, and it drops
-thumbnails once they scroll well out of view. Thumbnails re-appear on their own
+margin just above and below so scrolling stays ahead of you. A thumbnail that
+scrolls out of view is not dropped at once: the most recently seen ones stay in
+a retention area of up to 64 MiB, so scrolling back shows them again without
+reading or shrinking the file a second time. The oldest thumbnails leave the
+area first when it is full, and switching folders empties it. Thumbnails re-appear on their own
 after any action that reloads the folder — starring, trashing, copying or
 moving — so the sidebar never gets stuck blank. Small embedded previews are
 used as-is; larger images are shrunk to a compact thumbnail once and kept in
@@ -734,17 +737,19 @@ the decode band itself (one photo behind, three ahead), so the photo just
 outside the decode band is treated as still-close and protected from early
 eviction along with it.
 
-If macOS or Windows reports that the system as a whole is low on memory,
-Halcyon reacts immediately rather than waiting for you to hit its own budget:
-it halves how many compressed photos it's holding and drops any decoded
-full-resolution frames outside the decode band, then restores the normal
-budget once the pressure clears.
+If macOS, Windows, Linux or Android reports that the system as a whole is low
+on memory, Halcyon reacts immediately rather than waiting for you to hit its own
+budget: it halves how many compressed photos it's holding, drops any decoded
+full-resolution frames outside the decode band, and empties the sidebar
+retention area, then restores the normal budget once the pressure clears.
+Android sends no "pressure cleared" signal, so each Android memory-trim request
+does this once and restores the budget straight away.
 
 ### Summary
 
 | Lane | What it holds | How much is kept | When it's released |
 |---|---|---|---|
-| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below | Trimmed to what's currently needed on every update |
+| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below, plus up to 64 MiB of the most recently seen thumbnails | Oldest thumbnail outside the screen range first when the 64 MiB is full, all of them under OS memory pressure or on a folder switch |
 | Main image, retention window | Compressed JPEG bytes for photos near the one you're viewing | A moving window, sized to the machine's memory (3 behind / 5–11 ahead) | Farthest-from-selection photo released first when the budget is exceeded |
 | Main image, decoded pixels | The full-resolution images actually on screen | Only the selected photo, one behind and two ahead (4 slots) | Dropped the moment a photo leaves that band, or under OS memory pressure |
 
@@ -800,7 +805,7 @@ This seam is what lets the image pipeline be unit-tested against a fake decoder 
 
 Paired with it, `image_source_types.dart` declares a sealed class with exactly three variants describing the outcome of any image-bytes request: `NativeImageBytes` (encoded bytes, the happy path), `NativeImageNeedsRawDecode` (a DNG with no embedded preview — not a failure, a signal to run the real RAW decoder), and `NativeImageFailure` (a genuine failure). This set is frozen at three variants.
 
-**Image loading is pure Dart on every platform.** `dartImageLoad` (`lib/services/image_pipeline/dart_image_loader.dart:119`) is the sole producer of image bytes; there is no native thumbnail channel on any platform. Photo behaviour — which files load, what pixels appear, what deletion does, what export produces — is implemented once in Dart and behaves the same on every platform, with exactly three closed native-bridge exceptions: system Trash (macOS/Windows native), the Open With transport layer (macOS/Windows/Android/iOS, excluding Linux), and file association registration (Windows/macOS).
+**Image loading is pure Dart on every platform.** `dartImageLoad` (`lib/services/image_pipeline/dart_image_loader.dart:119`) is the sole producer of image bytes; there is no native thumbnail channel on any platform. Photo behaviour — which files load, what pixels appear, what deletion does, what export produces — is implemented once in Dart and behaves the same on every platform, with exactly three closed native-bridge exceptions: system Trash (macOS/Windows native), the Open With transport layer (macOS/Windows/Linux/Android/iOS), and file association registration (Windows/macOS/iOS/Linux/Android).
 
 **Single-owner invariants.** Two classes each hold exactly one piece of tier-2 state, so it can be reasoned about and tested in one place instead of drifting across call sites:
 
@@ -1218,9 +1223,9 @@ and web builds run but haven't been adapted for touch.
 | Platform | Runs | Interface | Full RAW decode | System Trash / Recycle Bin | "Open With" from the file manager |
 |---|---|---|---|---|---|
 | macOS | ✅ (arm64) | Designed for this | ✅ Yes | ✅ Yes | ✅ Yes |
-| Windows | ✅ | Desktop layout, less exercised | ✅ Yes | ✅ Yes | ➖ No |
-| Linux | ✅ | Desktop layout, less exercised | ✅ Yes | ➖ In-folder recycle mode | ➖ No |
-| Android | ✅ | Runs; not adapted for touch | ✅ Yes | ➖ In-folder recycle mode | ➖ No |
+| Windows | ✅ | Desktop layout, less exercised | ✅ Yes | ✅ Yes | ✅ Yes |
+| Linux | ✅ | Desktop layout, less exercised | ✅ Yes | ➖ In-folder recycle mode | ✅ Yes |
+| Android | ✅ | Runs; not adapted for touch | ✅ Yes | ➖ In-folder recycle mode | ✅ Yes |
 | iOS | ✅ | Runs; not adapted for touch | ⏳ Not yet | ➖ In-folder recycle mode | ➖ No |
 | Web | ✅ | Runs; not adapted | ⏳ Not yet | ➖ In-folder recycle mode | ➖ No |
 
@@ -1242,9 +1247,11 @@ iOS and web, delete uses Halcyon's in-folder recycle mode instead — files move
 `.trash` subfolder in the same place. It's a complete feature, not a degraded fallback:
 nothing is lost, and you can recover files by hand.
 
-**"Open With" from the file manager is macOS only.** Launching Halcyon by opening a photo
-from Finder is wired up on macOS; on the other platforms you open the folder from inside
-the app.
+**"Open With" from the file manager works on macOS, Windows, Linux and Android.**
+Opening a photo from the file manager launches Halcyon on it. Each platform lists Halcyon
+for every supported format — including WebP — and the claim comes from one generated list
+(see [File associations](#file-associations)). On iOS and the web build you open the
+folder from inside the app.
 
 **macOS builds are arm64 only,** because the bundled decoder is built for Apple Silicon. An
 Intel Mac build would need an x86_64 decoder first.
@@ -1380,6 +1387,35 @@ capabilities Halcyon needs, but its colour output has not been gated on Windows 
 
 The same Windows build also regenerates the file-association registry file by running
 `scripts/gen_windows_associations.dart` on plain Dart (`dart run` step in `scripts/build_apps.py`).
+
+### File associations
+
+The file types that Halcyon claims for "Open With" come from one list: the supported
+extensions in `lib/models/supported_photo_formats.dart`. Windows regenerates its registry
+file from that list at build time (see above). For macOS, iOS and Linux the claims are committed
+files, written by `scripts/gen_file_associations.dart` (plain Dart):
+
+```bash
+dart run scripts/gen_file_associations.dart          # rewrite the generated parts
+dart run scripts/gen_file_associations.dart --check  # compare only; exit 1 on a difference
+```
+
+- **macOS:** the generator writes the document types in `macos/Runner/Info.plist` (between
+  its `BEGIN`/`END generated` comments). Every supported format is claimed by its exact
+  system type, WebP included. The general "any camera RAW" claim is gone, so Halcyon no
+  longer appears in "Open With" for RAW formats it cannot open. Types that older macOS
+  versions do not declare (X3F, AVIF, JPEG XL) are imported in the same file.
+- **iOS:** the generator writes the same document types and imported types into
+  `ios/Runner/Info.plist`, from the same table as macOS. This is untested on an iPhone or
+  simulator.
+- **Linux:** the generator writes the `MimeType=` line in `linux/halcyon.desktop` and the
+  file `linux/halcyon-mime.xml`, which declares the types the system database lacks (SRW,
+  IIQ). The bundle is a plain directory, so install them yourself or in your package:
+  `xdg-mime install linux/halcyon-mime.xml`, then register `halcyon.desktop` as usual.
+- **Guard:** `scripts/run_tests.py` runs `--check` before any test group. It fails with
+  `ASSOCIATION-DRIFT <file>` when a generated file is stale. It also fails when a format
+  in the app has no row in the generator table, so a new format cannot ship unclaimed.
+  After you change the format list, run the generator and commit the result.
 
 <!-- evidence: scripts/ceyx_release_pin.json (tag v0.1.34, "windows" atomic three-DLL group
      with per-member sha256); scripts/build_apps.py:1723-1726 ("The runbook S4 colour gate is

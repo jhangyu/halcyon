@@ -69,7 +69,9 @@ class MemoryPressureMonitor {
     : _channel = channel ?? const MethodChannel(channelName);
 
   /// The channel the native side pushes on. Must match
-  /// `macos/Runner/AppDelegate.swift` and `windows/runner/halcyon_channels.cpp`.
+  /// `macos/Runner/AppDelegate.swift`, `windows/runner/halcyon_channels.cpp`,
+  /// `linux/runner/halcyon_channels.cc` and
+  /// `android/app/src/main/kotlin/com/example/halcyon/MainActivity.kt`.
   static const String channelName = 'halcyon/memory_pressure';
 
   /// The one method the native side invokes. Argument is a bare String, one of

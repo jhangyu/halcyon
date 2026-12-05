@@ -346,3 +346,28 @@ release contains it yet.
   closure reaches Flutter, green otherwise.
 - **對應測試名**: `flutter_reach_violations` pre-group check in `scripts/run_tests.py`.
 - **裁決出處**: user ruling 2026-12-05 R4 (Halcyon part).
+
+## INV-25 Sidebar thumbnails that leave the window stay in a 64 MiB retention area
+
+- **行為**: Sidebar thumbnails inside the visible range ±20 photos are always kept. Thumbnails that leave that window
+  stay in a retention area capped at 64 MiB (`kSidebarThumbnailRetentionAreaByteBudget`), evicted
+  least-recently-seen first; scrolling back to a retained thumbnail does no file re-read and no re-derive. Retained
+  thumbnails never keep a full-size payload alive (the payload retention set counts only the window). Memory pressure
+  empties the area and holds it empty until the level returns to normal; a folder switch clears it. This supersedes
+  user ruling 2026-08-30 ("scrolling fills the payload cache") for thumbnails served from the retention area only.
+- **適用平台**: all.
+- **驗證方式**: `python3 scripts/run_tests.py` RC=0; macOS perf log `sidebar.retention|...|servedFromRetention=` > 0 on
+  scroll-back with no repeated production request (`docs/logs/2026-12-05/sidebar-cache-impl-test-evidence.md`, ceyx).
+- **對應測試名**: `TC-374` in `test/services/image_pipeline/sidebar_test.dart`.
+- **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap).
+
+## INV-26 Android reports memory pressure as a warning-then-normal pulse
+
+- **行為**: `MainActivity.onTrimMemory` sends `warning` then `normal` on `halcyon/memory_pressure` for every trim
+  signal, because Android has no "pressure cleared" callback. Each app switch therefore empties the sidebar thumbnail
+  retention area and sweeps the payload budget at half once, then restores it.
+- **適用平台**: Android (the other platforms send their operating system's level changes on the same channel).
+- **驗證方式**: phone logcat after the app goes to the background shows `memory pressure -> warning, normal` followed by
+  Dart `sidebar.retention|pressure=empty` and `pressure=restore` (`docs/logs/2026-12-05/sidebar-cache-impl-android-evidence.md`, ceyx).
+- **對應測試名**: none (live check only).
+- **裁決出處**: user ruling 2026-12-05.
