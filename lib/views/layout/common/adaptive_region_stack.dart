@@ -3,8 +3,10 @@ import 'package:flutter/widgets.dart';
 import 'adaptive_geometry.dart';
 
 /// Builds the widget for one layout region.
-typedef RegionWidgetBuilder =
-    Widget Function(BuildContext context, LayoutRegion region);
+typedef RegionWidgetBuilder = Widget Function(
+  BuildContext context,
+  LayoutRegion region,
+);
 
 /// Places one [Positioned] per region of an [AdaptiveLayout], straight from its
 /// rectangle, so a surface holds no hand-written offsets.
@@ -19,14 +21,10 @@ class AdaptiveRegionStack extends StatelessWidget {
     super.key,
     required this.layout,
     required this.builders,
-    this.includeSummoned = false,
   });
 
   final AdaptiveLayout layout;
   final Map<String, RegionWidgetBuilder> builders;
-
-  /// Also place the regions that show only after a centre tap.
-  final bool includeSummoned;
 
   static ValueKey<String> keyFor(String regionName) =>
       ValueKey('layout.$regionName');
@@ -44,14 +42,11 @@ class AdaptiveRegionStack extends StatelessWidget {
       }
       return true;
     }());
-    final regions = includeSummoned
-        ? [...layout.regions, ...layout.summonedRegions]
-        : layout.regions;
     return Stack(
       fit: StackFit.expand,
       clipBehavior: Clip.none,
       children: [
-        for (final region in regions)
+        for (final region in layout.regions)
           if (builders[region.name] case final builder?)
             Positioned(
               key: keyFor(region.name),

@@ -1,22 +1,29 @@
 /// The single shared geometry module of the adaptive layout: a line-for-line
 /// port of `adaptive-geometry.js` (spec-scaling.md §2–§8).
 ///
-/// Pure Dart: `dart:math` only, so a plain `dart run` script can compare it
-/// with the JavaScript module. It holds no theme names: each theme passes its
-/// own [ThemeGeometryParameters]. Coordinates are logical px, origin top-left.
+/// Pure Dart: `dart:math` only, so a plain `dart` script can compare it with
+/// the JavaScript module. It holds no theme names: each theme passes its own
+/// [ThemeGeometryParameters]. Coordinates are logical px, origin top-left.
+/// The thumbnail source size is an input ([computeLayout]'s
+/// `thumbnailSourceLongEdge`), so the one definition of 200 stays in
+/// `kSidebarThumbnailLongEdge` (`thumbnail_derivation.dart`, not pure Dart).
 library;
 
 import 'dart:math' as math;
 
 // --- constants (§3, §6, §9) --------------------------------------------------
 
-/// Drag range of the column (user ruling: 40–200, rest 90). Never scaled.
+/// Drag range of the column at chrome scale 1.0 (user ruling: 40–200, rest 90).
+/// Every layout length, including this range, is multiplied by the chrome scale.
 const double columnWidthMinimum = 40.0;
 const double columnWidthRest = 90.0;
 const double columnWidthMaximum = 200.0;
 
 /// Minimum touch target on touch input; also the touch column floor (D7).
 const double touchTarget = 48.0;
+
+/// Fewest chips the strip shows at rest (design lead 2026-12-06).
+const int minimumChipsAtRest = 3;
 
 /// Smallest window the column layout is specified for (§9).
 const ({double width, double height}) minimumWindow = (
@@ -27,19 +34,20 @@ const ({double width, double height}) minimumWindow = (
 /// The photo the layout is designed around (frozen spec rule 1: 3:2).
 const double referencePhotoAspect = 3 / 2;
 
-/// Logical short edge of the frozen 1440x900 contract window.
-const double referenceShortEdge = 900.0;
+/// Logical short edge that maps to chrome scale 1.0 (user ruling 2026-12-06).
+const double referenceShortEdge = 1080.0;
 
-/// Chrome never shrinks below today's sizes and grows at most 25 %.
+/// Never smaller than today; the cap 2.0 keeps the resting chip under the
+/// thumbnail source size.
 const double minimumChromeScale = 1.0;
-const double maximumChromeScale = 1.25;
+const double maximumChromeScale = 2.0;
 
 const double _lineHeightFactor = 1.3;
 
 /// Text width estimate: average glyph advance as a fraction of font size.
 const double _averageGlyphWidthFactor = 0.55;
 
-/// Smallest side padding a button row may leave inside the column.
+/// Smallest side padding a button row may leave inside the column (at scale 1).
 const double _columnRowSidePadding = 4.0;
 
 /// Base spacing scale (logical px at chrome scale 1.0).
@@ -65,7 +73,7 @@ const Map<String, String> _sampleText = {
 
 enum InputKind { pointer, touch }
 
-/// width >= height -> column; otherwise stack (D1).
+/// width >= height -> column; otherwise stack, the persistent bottom bar (D1).
 enum LayoutMode { column, stack }
 
 enum RegionRole {
@@ -82,15 +90,13 @@ enum RegionRole {
 
 enum TypeRole { title, detail, meta }
 
-enum TextAlignment { left, right, centre }
+enum TextAlignment { left, right }
 
 enum StripAxis { vertical, horizontal }
 
 enum CaptionCorner { bottomLeft, bottomRight }
 
 enum FooterPart { texts, buttons }
-
-enum StackBand { wallLabel, centredLabel, pictureRow }
 
 class LayoutRect {
   const LayoutRect(this.x, this.y, this.width, this.height);
@@ -200,12 +206,13 @@ class LayoutRegion {
     this.lines,
     this.arrangement,
     this.selected,
+    this.tapCell,
   });
 
-  /// Stable id, e.g. `viewport`, `photo`, `column`, `filmstrip`,
-  /// `columnHeader.openFolder`, `caption`, `cornerText`, `verdict.star`,
-  /// `statusToast`, `widthBadge`, `band`, `label`, `stackActions.menu`,
-  /// `pictureRow`, `summonedStrip`.
+  /// Stable id, e.g. `viewport`, `photo`, `column`, `controlsColumn`,
+  /// `filmstrip`, `chip.<row>.<index>`, `columnHeader.openFolder`,
+  /// `columnFooter.menu`, `caption`, `cornerText`, `verdict.star`,
+  /// `statusToast`, `widthBadge`, `bar`, `stripRow`, `controlsRow`.
   final String name;
   final RegionRole role;
   final LayoutRect rect;
@@ -227,6 +234,10 @@ class LayoutRegion {
   /// `row` or `stack` for a button container.
   final String? arrangement;
   final bool? selected;
+
+  /// A chip's tap area: the cell around the chip (line pitch, outer lines
+  /// extended to the strip edge).
+  final LayoutRect? tapCell;
 }
 
 class StripGeometry {
@@ -238,8 +249,8 @@ class StripGeometry {
     required this.chipHeight,
     required this.padding,
     required this.gap,
+    required this.capped,
     required this.visibleCount,
-    required this.summoned,
   });
 
   final StripAxis axis;
@@ -249,8 +260,26 @@ class StripGeometry {
   final double chipHeight;
   final double padding;
   final double gap;
+
+  /// The chip hit the thumbnail-source cap (extra room adds lines, not size).
+  final bool capped;
   final int visibleCount;
-  final bool summoned;
+}
+
+/// The portrait bottom bar: the strip row plus, when the controls do not fit
+/// beside the strip, a controls row.
+class BarGeometry {
+  const BarGeometry({
+    required this.height,
+    required this.stripRowHeight,
+    required this.controlsRowHeight,
+    required this.controlsInline,
+  });
+
+  final double height;
+  final double stripRowHeight;
+  final double controlsRowHeight;
+  final bool controlsInline;
 }
 
 class ChipLawResult {
@@ -259,12 +288,18 @@ class ChipLawResult {
     required this.columns,
     required this.chipWidth,
     required this.chipHeight,
+    required this.padding,
+    required this.gap,
+    required this.capped,
   });
 
   final double width;
   final int columns;
   final double chipWidth;
   final double chipHeight;
+  final double padding;
+  final double gap;
+  final bool capped;
 }
 
 class HeaderText {
@@ -296,7 +331,7 @@ class ColumnFooter {
   final bool rowOnlyAboveRest;
 }
 
-/// One caption or label line. A null [typeRole] draws the thin rule.
+/// One caption line. A null [typeRole] draws the thin rule.
 class CaptionLine {
   const CaptionLine(this.name, this.typeRole);
 
@@ -324,6 +359,8 @@ class CornerSpec {
 }
 
 /// The only per-theme data (spec §6 table). Every formula is shared.
+/// Lengths are the scale-1.0 values; the module multiplies them by the chrome
+/// scale.
 class ThemeGeometryParameters {
   const ThemeGeometryParameters({
     required this.chromeInsetStep,
@@ -341,8 +378,6 @@ class ThemeGeometryParameters {
     required this.caption,
     required this.corner,
     required this.verdict,
-    required this.stackBand,
-    required this.summonedTopStrip,
   });
 
   /// Index into the six-step spacing scale.
@@ -363,8 +398,6 @@ class ThemeGeometryParameters {
   final CaptionSpec caption;
   final CornerSpec? corner;
   final List<String>? verdict;
-  final StackBand stackBand;
-  final bool summonedTopStrip;
 }
 
 class AdaptiveLayout {
@@ -374,32 +407,44 @@ class AdaptiveLayout {
     required this.windowWidth,
     required this.windowHeight,
     required this.columnWidth,
+    required this.dragMinimum,
+    required this.dragMaximum,
+    required this.sideWidth,
+    required this.controlsInline,
+    required this.bar,
     required this.spacing,
     required this.type,
     required this.buttonSize,
     required this.strip,
     required this.regions,
-    required this.summonedRegions,
-  }) : _byName = {
-         for (final region in [...regions, ...summonedRegions])
-           region.name: region,
-       };
+  }) : _byName = {for (final region in regions) region.name: region};
 
   final SizeClass sizeClass;
   final double devicePixelRatio;
   final double windowWidth;
   final double windowHeight;
 
+  /// The dragged strip size: the column width in column mode, the strip-row
+  /// height in stack mode (same drag range).
+  final double columnWidth;
+
+  /// Drag floor and ceiling at this chrome scale (the floor rises to the touch
+  /// target on touch input).
+  final double dragMinimum;
+  final double dragMaximum;
+
+  /// Column mode: everything left of the viewport (controls column + strip).
   /// Null in stack mode.
-  final double? columnWidth;
+  final double? sideWidth;
+  final bool controlsInline;
+
+  /// Null in column mode.
+  final BarGeometry? bar;
   final Spacing spacing;
   final TypeScale type;
   final double buttonSize;
-  final StripGeometry? strip;
+  final StripGeometry strip;
   final List<LayoutRegion> regions;
-
-  /// Shown only after a centre tap (stack mode, themes with a summoned strip).
-  final List<LayoutRegion> summonedRegions;
   final Map<String, LayoutRegion> _byName;
 
   bool has(String name) => _byName.containsKey(name);
@@ -431,8 +476,12 @@ double _roundTo(double value, int places) {
   return _roundHalfUp(value * factor) / factor;
 }
 
-LayoutRect _box(double x, double y, double width, double height) =>
-    LayoutRect(_roundTo(x, 3), _roundTo(y, 3), _roundTo(width, 3), _roundTo(height, 3));
+LayoutRect _box(double x, double y, double width, double height) => LayoutRect(
+  _roundTo(x, 3),
+  _roundTo(y, 3),
+  _roundTo(width, 3),
+  _roundTo(height, 3),
+);
 
 double _textWidth(String text, double fontSize) =>
     text.length * fontSize * _averageGlyphWidthFactor;
@@ -463,6 +512,7 @@ LayoutRegion _region(
   List<TextLine>? lines,
   String? arrangement,
   bool? selected,
+  LayoutRect? tapCell,
 }) => LayoutRegion(
   name: name,
   role: role,
@@ -481,10 +531,13 @@ LayoutRegion _region(
   lines: lines,
   arrangement: arrangement,
   selected: selected,
+  tapCell: tapCell,
 );
 
 // --- §4 size class ---------------------------------------------------------------
 
+/// The size class of a window: layout mode, short edge and the one chrome scale
+/// `clamp(shortEdge / 1080, 1, 2)` that multiplies every layout length.
 SizeClass sizeClassFor(double width, double height, InputKind input) {
   final shortEdge = math.min(width, height);
   return SizeClass(
@@ -492,7 +545,11 @@ SizeClass sizeClassFor(double width, double height, InputKind input) {
     aspect: _roundTo(width / height, 4),
     shortEdge: shortEdge,
     chromeScale: _roundTo(
-      _clamp(shortEdge / referenceShortEdge, minimumChromeScale, maximumChromeScale),
+      _clamp(
+        shortEdge / referenceShortEdge,
+        minimumChromeScale,
+        maximumChromeScale,
+      ),
       4,
     ),
     input: input,
@@ -548,29 +605,73 @@ _Tokens _tokensFor(
 
 // --- §6 chip law: ONE law for every theme (D6) ------------------------------------
 
-/// The one chip rule. Above the rest width chips fill the strip; below it they
-/// shrink linearly from the rest chip to [ThemeGeometryParameters.floorChipWidth].
-ChipLawResult chipLaw(double stripWidth, ThemeGeometryParameters theme) {
-  final width = _clamp(stripWidth, columnWidthMinimum, columnWidthMaximum);
-  final columns = width >= theme.twoColumnWidth ? 2 : 1;
+/// The column range at one chrome scale.
+({double minimum, double rest, double maximum}) columnRange(
+  double chromeScale,
+) => (
+  minimum: columnWidthMinimum * chromeScale,
+  rest: columnWidthRest * chromeScale,
+  maximum: columnWidthMaximum * chromeScale,
+);
+
+/// The one chip rule. Every length is multiplied by [chromeScale], so the law
+/// at scale s is the scale-1 law drawn s times larger. Above the rest width
+/// chips fill the strip; below it they shrink linearly from the rest chip to
+/// the floor chip. A [crossCap] limits the cross-axis size: extra room adds
+/// lines, never size.
+ChipLawResult chipLaw(
+  double stripWidth,
+  ThemeGeometryParameters theme, {
+  double chromeScale = 1.0,
+  double? crossCap,
+}) {
+  final range = columnRange(chromeScale);
+  final padding = theme.stripPadding * chromeScale;
+  final gap = theme.stripGap * chromeScale;
+  final twoColumnWidth = theme.twoColumnWidth * chromeScale;
+  final floorChipWidth = theme.floorChipWidth * chromeScale;
+  final width = _clamp(stripWidth, range.minimum, range.maximum);
+  var columns = width >= twoColumnWidth ? 2 : 1;
   double chipWidth;
-  if (width >= columnWidthRest) {
-    chipWidth =
-        (width - 2 * theme.stripPadding - theme.stripGap * (columns - 1)) /
-        columns;
+  if (width >= range.rest) {
+    chipWidth = (width - 2 * padding - gap * (columns - 1)) / columns;
   } else {
-    final restChipWidth = columnWidthRest - 2 * theme.stripPadding;
-    final progress =
-        (width - columnWidthMinimum) / (columnWidthRest - columnWidthMinimum);
-    chipWidth =
-        theme.floorChipWidth + progress * (restChipWidth - theme.floorChipWidth);
+    final restChipWidth = range.rest - 2 * padding;
+    final progress = (width - range.minimum) / (range.rest - range.minimum);
+    chipWidth = floorChipWidth + progress * (restChipWidth - floorChipWidth);
+  }
+  var capped = false;
+  if (crossCap != null && chipWidth > crossCap) {
+    chipWidth = crossCap;
+    columns = math.max(
+      columns,
+      ((width - 2 * padding + gap) / (crossCap + gap)).floor(),
+    );
+    capped = true;
   }
   return ChipLawResult(
     width: width,
     columns: columns,
     chipWidth: chipWidth,
     chipHeight: chipWidth / referencePhotoAspect,
+    padding: padding,
+    gap: gap,
+    capped: capped,
   );
+}
+
+/// The cap on the strip's cross axis: a chip's long edge is at most the
+/// thumbnail source long edge divided by the device pixel ratio. The column's
+/// cross axis is the chip width (long edge); the bar's is the chip height.
+double crossAxisCap(
+  double devicePixelRatio,
+  StripAxis axis,
+  int thumbnailSourceLongEdge,
+) {
+  final longEdge = thumbnailSourceLongEdge / devicePixelRatio;
+  return axis == StripAxis.horizontal
+      ? longEdge / referencePhotoAspect
+      : longEdge;
 }
 
 ({double width, double height}) _fitPhoto(double boxWidth, double boxHeight) {
@@ -585,7 +686,13 @@ class _Context {
     required this.width,
     required this.height,
     required this.theme,
+    required this.inputKind,
+    required this.devicePixelRatio,
+    required this.thumbnailSourceLongEdge,
     required this.chromeScale,
+    required this.columnFloor,
+    required this.restColumnWidth,
+    required this.columnWidthExplicit,
     required this.columnWidth,
     required this.tokens,
   });
@@ -593,7 +700,13 @@ class _Context {
   final double width;
   final double height;
   final ThemeGeometryParameters theme;
+  final InputKind inputKind;
+  final double devicePixelRatio;
+  final int thumbnailSourceLongEdge;
   final double chromeScale;
+  final double columnFloor;
+  final double restColumnWidth;
+  final bool columnWidthExplicit;
   final double columnWidth;
   final _Tokens tokens;
 
@@ -601,6 +714,7 @@ class _Context {
   TypeScale get type => tokens.type;
   double get buttonSize => tokens.buttonSize;
   double get buttonGap => tokens.buttonGap;
+  bool get touch => inputKind == InputKind.touch;
 }
 
 class _ButtonRow {
@@ -626,7 +740,6 @@ _ButtonRow _buttonRow(
   bool floating = false,
   String? align,
   String? alignGroup,
-  int? hierarchyRank,
 }) {
   final buttonSize = context.buttonSize;
   final effectiveGap = gap ?? context.buttonGap;
@@ -650,7 +763,6 @@ _ButtonRow _buttonRow(
     arrangement: asRow ? 'row' : 'stack',
     align: align,
     alignGroup: alignGroup,
-    hierarchyRank: hierarchyRank,
   );
   final buttons = [
     for (var index = 0; index < actions.length; index++)
@@ -694,8 +806,8 @@ class _BuiltLine {
   final double height;
 }
 
-/// A text block (caption / label): lines laid top-down, aligned left, right or
-/// centre inside the block.
+/// A text block (caption): lines laid top-down, aligned left or right inside
+/// the block.
 class _TextBlock {
   _TextBlock._(
     this.width,
@@ -760,7 +872,13 @@ class _TextBlock {
       cursor += _lineHeight(fontSize);
       blockWidth = math.max(blockWidth, width);
     }
-    return _TextBlock._(blockWidth, cursor, largestFont, built, horizontalAlign);
+    return _TextBlock._(
+      blockWidth,
+      cursor,
+      largestFont,
+      built,
+      horizontalAlign,
+    );
   }
 
   final double width;
@@ -781,7 +899,6 @@ class _TextBlock {
         rect: _box(
           switch (_horizontalAlign) {
             TextAlignment.right => x + width - line.width,
-            TextAlignment.centre => x + (width - line.width) / 2,
             TextAlignment.left => x,
           },
           y + line.relativeY,
@@ -825,239 +942,126 @@ LayoutRegion _textRegion(
   );
 }
 
-class _PlacedChips {
-  const _PlacedChips(this.rows, this.chips, [this.chipWidth = 0]);
+/// A strip's rectangle as the chip placers read it (a region's rounded values,
+/// or an unrounded probe box).
+class _StripBox {
+  const _StripBox(this.name, this.x, this.y, this.width, this.height);
+
+  final String name;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+}
+
+_StripBox _stripBoxOf(LayoutRegion region) => _StripBox(
+  region.name,
+  region.rect.x,
+  region.rect.y,
+  region.rect.width,
+  region.rect.height,
+);
+
+/// Tap cell on the cross axis for line [index] of [lines]: the line pitch
+/// (chip + gap) around the chip, the outer lines extended to the strip edge.
+({double start, double size}) _crossCell(
+  int index,
+  int lines,
+  double chipStart,
+  double chipSize,
+  double gap,
+  double stripStart,
+  double stripSize,
+) {
+  final start = index == 0 ? stripStart : chipStart - gap / 2;
+  final end = index == lines - 1
+      ? stripStart + stripSize
+      : chipStart + chipSize + gap / 2;
+  return (start: start, size: end - start);
+}
+
+/// Main-axis gap: on touch the pitch is at least the touch target (the tap area
+/// is the cell, so a small capped chip still gets >= 48).
+double _mainAxisGap(double chipMain, double gap, bool touch) =>
+    touch ? math.max(gap, touchTarget - chipMain) : gap;
+
+class _PlacedVerticalChips {
+  const _PlacedVerticalChips(this.rows, this.chips);
 
   final int rows;
   final List<LayoutRegion> chips;
-  final double chipWidth;
 }
 
-_PlacedChips _verticalChips(
-  LayoutRegion filmstrip,
+_PlacedVerticalChips _verticalChips(
+  _StripBox filmstrip,
   ChipLawResult law,
-  ThemeGeometryParameters theme,
+  bool touch,
 ) {
-  final strip = filmstrip.rect;
-  final usableHeight = strip.height - 2 * theme.stripPadding;
+  final usableHeight = filmstrip.height - 2 * law.padding;
+  final rowGap = _mainAxisGap(law.chipHeight, law.gap, touch);
   final rows = math.max(
     0,
-    ((usableHeight + theme.stripGap) / (law.chipHeight + theme.stripGap))
-        .floor(),
+    ((usableHeight + rowGap) / (law.chipHeight + rowGap)).floor(),
   );
   final contentWidth =
-      law.columns * law.chipWidth + (law.columns - 1) * theme.stripGap;
-  final left = strip.x + (strip.width - contentWidth) / 2;
+      law.columns * law.chipWidth + (law.columns - 1) * law.gap;
+  final left = filmstrip.x + (filmstrip.width - contentWidth) / 2;
   final chips = <LayoutRegion>[];
   for (var row = 0; row < rows; row++) {
     for (var column = 0; column < law.columns; column++) {
+      final y = filmstrip.y + law.padding + row * (law.chipHeight + rowGap);
+      final x = left + column * (law.chipWidth + law.gap);
+      final cross = _crossCell(
+        column,
+        law.columns,
+        x,
+        law.chipWidth,
+        law.gap,
+        filmstrip.x,
+        filmstrip.width,
+      );
       chips.add(
         _region(
           'chip.$row.$column',
           RegionRole.chip,
-          left + column * (law.chipWidth + theme.stripGap),
-          strip.y + theme.stripPadding + row * (law.chipHeight + theme.stripGap),
+          x,
+          y,
           law.chipWidth,
           law.chipHeight,
           parent: filmstrip.name,
           siblingGroup: 'chips',
-          floating: filmstrip.floating,
           selected: row == 0 && column == 0,
+          tapCell: _box(
+            cross.start,
+            y - rowGap / 2,
+            cross.size,
+            law.chipHeight + rowGap,
+          ),
         ),
       );
     }
   }
-  return _PlacedChips(rows, chips);
+  return _PlacedVerticalChips(rows, chips);
 }
 
-_PlacedChips _horizontalChips(
-  LayoutRegion strip,
-  double chipHeight,
-  double gap,
-  double padding,
-  String prefix,
+/// Chrome floating over the viewport (photo or letterbox), identical in column
+/// mode and in the portrait bar mode: caption at the theme corner, corner
+/// counter, darkroom verdict row top-right, toast top centre, width badge
+/// top-left. All insets are measured from the viewport.
+void _addViewportChrome(
+  _Context context,
+  LayoutRegion viewportRegion,
+  List<LayoutRegion> regions,
 ) {
-  final bounds = strip.rect;
-  final chipWidth = chipHeight * referencePhotoAspect;
-  final count = math.max(
-    0,
-    ((bounds.width - 2 * padding + gap) / (chipWidth + gap)).floor(),
-  );
-  final chips = <LayoutRegion>[
-    for (var index = 0; index < count; index++)
-      _region(
-        '$prefix$index',
-        RegionRole.chip,
-        bounds.x + padding + index * (chipWidth + gap),
-        bounds.y + (bounds.height - chipHeight) / 2,
-        chipWidth,
-        chipHeight,
-        parent: strip.name,
-        siblingGroup: '${prefix}chips',
-        floating: strip.floating,
-        selected: index == 0,
-      ),
-  ];
-  return _PlacedChips(1, chips, chipWidth);
-}
-
-// --- §7 column mode (landscape) -------------------------------------------------------
-
-class _Body {
-  const _Body(this.regions, this.summonedRegions, this.strip);
-
-  final List<LayoutRegion> regions;
-  final List<LayoutRegion> summonedRegions;
-  final StripGeometry? strip;
-}
-
-_Body _buildColumnLayout(_Context context) {
-  final width = context.width;
-  final height = context.height;
   final theme = context.theme;
   final spacing = context.spacing;
   final type = context.type;
   final chromeScale = context.chromeScale;
-  final columnWidth = context.columnWidth;
-  final regions = <LayoutRegion>[];
-  final column = _region(
-    'column',
-    RegionRole.gutterChrome,
-    0,
-    0,
-    columnWidth,
-    height,
-  );
-  final viewport = _region(
-    'viewport',
-    RegionRole.viewport,
-    columnWidth,
-    0,
-    width - columnWidth,
-    height,
-  );
-  final fitted = _fitPhoto(viewport.rect.width, height);
-  final photo = _region(
-    'photo',
-    RegionRole.photo,
-    math.max(columnWidth, (width - fitted.width) / 2),
-    (height - fitted.height) / 2,
-    fitted.width,
-    fitted.height,
-    parent: 'viewport',
-    hierarchyRank: 1,
-  );
-  regions.addAll([column, viewport, photo]);
-
-  final centreX = columnWidth / 2;
-  final innerWidth = columnWidth - 2 * _columnRowSidePadding;
-  _Placer centred(double top) =>
-      (w, _) => (x: centreX - w / 2, y: top);
-
-  // header, from the top
-  var cursor = spacing.space3;
-  for (final text in theme.columnHeader.texts) {
-    final line = _textRegion(
-      text.name,
-      text.role,
-      _sampleText[text.name]!,
-      type.of(text.typeRole),
-      innerWidth,
-      centred(cursor),
-      parent: 'column',
-      align: 'centerX',
-    );
-    regions.add(line);
-    cursor += line.rect.height;
-  }
-  if (theme.columnHeader.buttons.isNotEmpty) {
-    final row = _buttonRow(
-      'columnHeader',
-      theme.columnHeader.buttons,
-      context,
-      parent: 'column',
-      availableWidth: innerWidth,
-      place: centred(cursor),
-      align: 'centerX',
-    );
-    regions.addAll(row.all);
-    cursor += row.height;
-  }
-  final filmstripTop = cursor + spacing.space2;
-
-  // footer: measure every part, then place from the bottom up
-  final footer = theme.columnFooter;
-  final rowAllowed = footer.rowOnlyAboveRest
-      ? columnWidth > columnWidthRest
-      : true;
-  final parts = <({List<LayoutRegion> regions, double height}) Function(double)>[
-    for (final part in footer.order)
-      if (part == FooterPart.texts
-          ? footer.texts.isNotEmpty
-          : footer.buttons.isNotEmpty)
-        (double top) {
-          if (part == FooterPart.buttons) {
-            final row = _buttonRow(
-              'columnFooter',
-              footer.buttons,
-              context,
-              parent: 'column',
-              availableWidth: innerWidth,
-              rowAllowed: rowAllowed,
-              place: centred(top),
-              align: 'centerX',
-            );
-            return (regions: row.all, height: row.height);
-          }
-          var lineTop = top;
-          final lines = <LayoutRegion>[];
-          for (final text in footer.texts) {
-            final line = _textRegion(
-              text.name,
-              text.role,
-              _sampleText[text.name]!,
-              type.of(text.typeRole),
-              innerWidth,
-              centred(lineTop),
-              parent: 'column',
-              align: 'centerX',
-            );
-            lineTop += line.rect.height;
-            lines.add(line);
-          }
-          return (regions: lines, height: lineTop - top);
-        },
-  ];
-  final footerHeight =
-      parts.fold<double>(0, (sum, place) => sum + place(0).height) +
-      math.max(0, parts.length - 1) * spacing.space2;
-  var footerCursor = height - spacing.space3 - footerHeight;
-  final filmstripBottom = footerCursor - spacing.space2;
-  for (var index = 0; index < parts.length; index++) {
-    if (index > 0) footerCursor += spacing.space2;
-    final placed = parts[index](footerCursor);
-    regions.addAll(placed.regions);
-    footerCursor += placed.height;
-  }
-
-  final filmstrip = _region(
-    'filmstrip',
-    RegionRole.strip,
-    0,
-    filmstripTop,
-    columnWidth,
-    math.max(0, filmstripBottom - filmstripTop),
-    parent: 'column',
-  );
-  final law = chipLaw(columnWidth, theme);
-  final placedChips = _verticalChips(filmstrip, law, theme);
-  regions
-    ..add(filmstrip)
-    ..addAll(placedChips.chips);
-
-  // chrome floating over the viewport (photo or letterbox)
+  final viewport = viewportRegion.rect;
+  final viewportRight = viewport.x + viewport.width;
+  final viewportBottom = viewport.y + viewport.height;
   final inset = spacing.chromeInset;
-  final halfWidth = (viewport.rect.width - 3 * inset) / 2;
+  final halfWidth = (viewport.width - 3 * inset) / 2;
   final captionAlign = theme.caption.corner == CaptionCorner.bottomRight
       ? TextAlignment.right
       : TextAlignment.left;
@@ -1069,9 +1073,9 @@ _Body _buildColumnLayout(_Context context) {
     spacing.space1,
   );
   final captionX = captionAlign == TextAlignment.right
-      ? width - inset - caption.width
-      : viewport.rect.x + inset;
-  final captionY = height - inset - caption.height;
+      ? viewportRight - inset - caption.width
+      : viewport.x + inset;
+  final captionY = viewportBottom - inset - caption.height;
   regions.add(
     _region(
       'caption',
@@ -1091,7 +1095,7 @@ _Body _buildColumnLayout(_Context context) {
 
   final corner = theme.corner;
   if (corner != null) {
-    var bottomEdge = height - inset;
+    var bottomEdge = viewportBottom - inset;
     if (corner.buttons.isNotEmpty) {
       final row = _buttonRow(
         'corner',
@@ -1101,7 +1105,7 @@ _Body _buildColumnLayout(_Context context) {
         floating: true,
         role: RegionRole.overlay,
         availableWidth: halfWidth,
-        place: (w, h) => (x: width - inset - w, y: bottomEdge - h),
+        place: (w, h) => (x: viewportRight - inset - w, y: bottomEdge - h),
         align: 'right',
         alignGroup: 'corner',
       );
@@ -1116,7 +1120,7 @@ _Body _buildColumnLayout(_Context context) {
         _sampleText[corner.text]!,
         type.of(corner.typeRole),
         halfWidth,
-        (w, h) => (x: width - inset - w, y: edge - h),
+        (w, h) => (x: viewportRight - inset - w, y: edge - h),
         parent: 'viewport',
         floating: true,
         align: 'right',
@@ -1126,7 +1130,6 @@ _Body _buildColumnLayout(_Context context) {
     );
   }
 
-  // top-right verdict row (darkroom), top-left width badge, top-centre toast
   var topRightWidth = 0.0;
   final verdict = theme.verdict;
   if (verdict != null) {
@@ -1138,7 +1141,7 @@ _Body _buildColumnLayout(_Context context) {
       floating: true,
       role: RegionRole.overlay,
       availableWidth: halfWidth,
-      place: (w, _) => (x: width - inset - w, y: inset),
+      place: (w, _) => (x: viewportRight - inset - w, y: viewport.y + inset),
     );
     regions.addAll(row.all);
     topRightWidth = row.width;
@@ -1147,15 +1150,15 @@ _Body _buildColumnLayout(_Context context) {
   final sideReserve = 2 * inset + math.max(badgeWidth, topRightWidth);
   final toastWidth = math.min(
     _toastBaseWidth * chromeScale,
-    viewport.rect.width - 2 * sideReserve,
+    viewport.width - 2 * sideReserve,
   );
   regions
     ..add(
       _region(
         'statusToast',
         RegionRole.overlay,
-        viewport.rect.x + (viewport.rect.width - toastWidth) / 2,
-        inset,
+        viewport.x + (viewport.width - toastWidth) / 2,
+        viewport.y + inset,
         toastWidth,
         _toastBaseHeight * chromeScale,
         parent: 'viewport',
@@ -1168,8 +1171,8 @@ _Body _buildColumnLayout(_Context context) {
       _region(
         'widthBadge',
         RegionRole.overlay,
-        viewport.rect.x + inset,
-        inset,
+        viewport.x + inset,
+        viewport.y + inset,
         badgeWidth,
         _widthBadgeBaseHeight * chromeScale,
         parent: 'viewport',
@@ -1177,25 +1180,447 @@ _Body _buildColumnLayout(_Context context) {
         transient: true,
       ),
     );
+}
 
+class _Body {
+  const _Body({
+    required this.regions,
+    required this.strip,
+    required this.controlsInline,
+    required this.dragValue,
+    this.sideWidth,
+    this.bar,
+  });
+
+  final List<LayoutRegion> regions;
+  final StripGeometry strip;
+  final bool controlsInline;
+
+  /// Column width (column mode) or strip-row height (stack mode).
+  final double dragValue;
+  final double? sideWidth;
+  final BarGeometry? bar;
+}
+
+// --- §7 column mode (landscape) -------------------------------------------------------
+
+/// Places the column's header group at [top] and its footer group so it ends at
+/// [bottom], centred on [centreX] within [laneWidth]. Returns the free span.
+({double headerBottom, double footerTop}) _placeColumnControls(
+  _Context context,
+  List<LayoutRegion> regions,
+  String parent,
+  double centreX,
+  double laneWidth,
+  double top,
+  double bottom,
+  bool rowAllowedForFooter,
+) {
+  final theme = context.theme;
+  final spacing = context.spacing;
+  final type = context.type;
+  final innerWidth =
+      laneWidth - 2 * _columnRowSidePadding * context.chromeScale;
+  _Placer centred(double y) =>
+      (w, _) => (x: centreX - w / 2, y: y);
+  var cursor = top;
+  for (final text in theme.columnHeader.texts) {
+    final line = _textRegion(
+      text.name,
+      text.role,
+      _sampleText[text.name]!,
+      type.of(text.typeRole),
+      innerWidth,
+      centred(cursor),
+      parent: parent,
+      align: 'centerX',
+    );
+    regions.add(line);
+    cursor += line.rect.height;
+  }
+  if (theme.columnHeader.buttons.isNotEmpty) {
+    final row = _buttonRow(
+      'columnHeader',
+      theme.columnHeader.buttons,
+      context,
+      parent: parent,
+      availableWidth: innerWidth,
+      place: centred(cursor),
+      align: 'centerX',
+    );
+    regions.addAll(row.all);
+    cursor += row.height;
+  }
+  final footer = theme.columnFooter;
+  final parts =
+      <({List<LayoutRegion> regions, double height}) Function(double)>[
+        for (final part in footer.order)
+          if (part == FooterPart.texts
+              ? footer.texts.isNotEmpty
+              : footer.buttons.isNotEmpty)
+            (double y) {
+              if (part == FooterPart.buttons) {
+                final row = _buttonRow(
+                  'columnFooter',
+                  footer.buttons,
+                  context,
+                  parent: parent,
+                  availableWidth: innerWidth,
+                  rowAllowed: rowAllowedForFooter,
+                  place: centred(y),
+                  align: 'centerX',
+                );
+                return (regions: row.all, height: row.height);
+              }
+              var lineTop = y;
+              final lines = <LayoutRegion>[];
+              for (final text in footer.texts) {
+                final line = _textRegion(
+                  text.name,
+                  text.role,
+                  _sampleText[text.name]!,
+                  type.of(text.typeRole),
+                  innerWidth,
+                  centred(lineTop),
+                  parent: parent,
+                  align: 'centerX',
+                );
+                lineTop += line.rect.height;
+                lines.add(line);
+              }
+              return (regions: lines, height: lineTop - y);
+            },
+      ];
+  final footerHeight =
+      parts.fold<double>(0, (sum, place) => sum + place(0).height) +
+      math.max(0, parts.length - 1) * spacing.space2;
+  var footerCursor = bottom - footerHeight;
+  final footerTop = footerCursor;
+  for (var index = 0; index < parts.length; index++) {
+    if (index > 0) footerCursor += spacing.space2;
+    final placed = parts[index](footerCursor);
+    regions.addAll(placed.regions);
+    footerCursor += placed.height;
+  }
+  return (headerBottom: cursor, footerTop: footerTop);
+}
+
+/// Column mode. Rule (b): when fewer than [minimumChipsAtRest] chips fit in the
+/// column at rest, the controls leave the strip for a laid-out controls column
+/// at the window edge (button + 2·space2 wide); the photo yields.
+_Body _buildColumnLayout(_Context context) {
+  final width = context.width;
+  final height = context.height;
+  final theme = context.theme;
+  final spacing = context.spacing;
+  final chromeScale = context.chromeScale;
+  final stripWidth = context.columnWidth;
+  final cap = crossAxisCap(
+    context.devicePixelRatio,
+    StripAxis.vertical,
+    context.thumbnailSourceLongEdge,
+  );
+  bool rowAllowedFor(double w) => theme.columnFooter.rowOnlyAboveRest
+      ? w > columnWidthRest * chromeScale
+      : true;
+
+  int inlineChipsAt(double w) {
+    final span = _placeColumnControls(
+      context,
+      <LayoutRegion>[],
+      'column',
+      w / 2,
+      w,
+      spacing.space3,
+      height - spacing.space3,
+      rowAllowedFor(w),
+    );
+    final law = chipLaw(w, theme, chromeScale: chromeScale, crossCap: cap);
+    final top = span.headerBottom + spacing.space2;
+    final strip = _StripBox(
+      'filmstrip',
+      0,
+      top,
+      w,
+      math.max(0, span.footerTop - spacing.space2 - top),
+    );
+    return _verticalChips(strip, law, context.touch).chips.length;
+  }
+
+  final controlsInline =
+      inlineChipsAt(columnWidthRest * chromeScale) >= minimumChipsAtRest;
+  final controlsWidth = controlsInline
+      ? 0.0
+      : context.buttonSize + 2 * spacing.space2;
+  final sideWidth = controlsWidth + stripWidth;
+
+  final regions = <LayoutRegion>[];
+  final column = _region(
+    'column',
+    RegionRole.gutterChrome,
+    0,
+    0,
+    sideWidth,
+    height,
+  );
+  final viewport = _region(
+    'viewport',
+    RegionRole.viewport,
+    sideWidth,
+    0,
+    width - sideWidth,
+    height,
+  );
+  final fitted = _fitPhoto(viewport.rect.width, height);
+  final photo = _region(
+    'photo',
+    RegionRole.photo,
+    math.max(sideWidth, (width - fitted.width) / 2),
+    (height - fitted.height) / 2,
+    fitted.width,
+    fitted.height,
+    parent: 'viewport',
+    hierarchyRank: 1,
+  );
+  regions.addAll([column, viewport, photo]);
+
+  LayoutRegion filmstrip;
+  if (controlsInline) {
+    final span = _placeColumnControls(
+      context,
+      regions,
+      'column',
+      stripWidth / 2,
+      stripWidth,
+      spacing.space3,
+      height - spacing.space3,
+      rowAllowedFor(stripWidth),
+    );
+    final top = span.headerBottom + spacing.space2;
+    filmstrip = _region(
+      'filmstrip',
+      RegionRole.strip,
+      0,
+      top,
+      stripWidth,
+      math.max(0, span.footerTop - spacing.space2 - top),
+      parent: 'column',
+    );
+  } else {
+    regions.add(
+      _region(
+        'controlsColumn',
+        RegionRole.gutterChrome,
+        0,
+        0,
+        controlsWidth,
+        height,
+        parent: 'column',
+      ),
+    );
+    _placeColumnControls(
+      context,
+      regions,
+      'controlsColumn',
+      controlsWidth / 2,
+      controlsWidth,
+      spacing.space3,
+      height - spacing.space3,
+      false,
+    );
+    filmstrip = _region(
+      'filmstrip',
+      RegionRole.strip,
+      controlsWidth,
+      0,
+      stripWidth,
+      height,
+      parent: 'column',
+    );
+  }
+  final law = chipLaw(
+    stripWidth,
+    theme,
+    chromeScale: chromeScale,
+    crossCap: cap,
+  );
+  final placedChips = _verticalChips(
+    _stripBoxOf(filmstrip),
+    law,
+    context.touch,
+  );
+  regions
+    ..add(filmstrip)
+    ..addAll(placedChips.chips);
+
+  _addViewportChrome(context, viewport, regions);
   return _Body(
-    regions,
-    const [],
-    StripGeometry(
+    regions: regions,
+    sideWidth: sideWidth,
+    controlsInline: controlsInline,
+    dragValue: stripWidth,
+    strip: StripGeometry(
       axis: StripAxis.vertical,
+      padding: _roundTo(law.padding, 3),
+      gap: _roundTo(law.gap, 3),
       columns: law.columns,
       rows: placedChips.rows,
       chipWidth: _roundTo(law.chipWidth, 3),
       chipHeight: _roundTo(law.chipHeight, 3),
-      padding: theme.stripPadding,
-      gap: theme.stripGap,
+      capped: law.capped,
       visibleCount: placedChips.chips.length,
-      summoned: false,
     ),
   );
 }
 
-// --- §8 stack mode (portrait) ---------------------------------------------------------
+// --- §8 portrait mode: the column turned 90° into a persistent bottom bar --------------
+
+class _ControlGroup {
+  const _ControlGroup(this.regions, this.width);
+
+  final List<LayoutRegion> regions;
+  final double width;
+}
+
+/// Lays out one control group (optional label text, then buttons) as a row of
+/// regions starting at [x] (ending at [x] when [rightAligned]), vertically
+/// centred on [centreY].
+_ControlGroup _controlGroupRow(
+  String name,
+  List<HeaderText> texts,
+  List<String> buttons,
+  _Context context,
+  double x,
+  double centreY,
+  String parent,
+  bool rightAligned,
+) {
+  final type = context.type;
+  final buttonSize = context.buttonSize;
+  final buttonGap = context.buttonGap;
+  final spacing = context.spacing;
+  // Each part: a text (with its measured size) or the button row.
+  final parts =
+      <({HeaderText? text, double width, double height, double fontSize})>[
+        for (final text in texts)
+          (
+            text: text,
+            width: _textWidth(_sampleText[text.name]!, type.of(text.typeRole)),
+            height: _lineHeight(type.of(text.typeRole)),
+            fontSize: type.of(text.typeRole),
+          ),
+        if (buttons.isNotEmpty)
+          (
+            text: null,
+            width:
+                buttons.length * buttonSize + (buttons.length - 1) * buttonGap,
+            height: buttonSize,
+            fontSize: 0.0,
+          ),
+      ];
+  final width =
+      parts.fold<double>(0, (sum, part) => sum + part.width) +
+      math.max(0, parts.length - 1) * spacing.space2;
+  final regions = <LayoutRegion>[];
+  var cursor = rightAligned ? x - width : x;
+  for (final part in parts) {
+    final text = part.text;
+    if (text != null) {
+      regions.add(
+        _region(
+          text.name,
+          text.role,
+          cursor,
+          centreY - part.height / 2,
+          part.width,
+          part.height,
+          parent: parent,
+          fontSize: part.fontSize,
+          text: _sampleText[text.name],
+          align: 'centerY',
+        ),
+      );
+    } else {
+      final left = cursor;
+      final row = _buttonRow(
+        name,
+        buttons,
+        context,
+        parent: parent,
+        availableWidth: double.infinity,
+        place: (w, h) => (x: left, y: centreY - h / 2),
+        align: 'centerY',
+      );
+      regions.addAll(row.all);
+    }
+    cursor += part.width + spacing.space2;
+  }
+  return _ControlGroup(regions, width);
+}
+
+class _PlacedBarChips {
+  const _PlacedBarChips(this.chips, this.perRow, this.rows, this.chipWidth);
+
+  final List<LayoutRegion> chips;
+  final int perRow;
+  final int rows;
+  final double chipWidth;
+}
+
+_PlacedBarChips _horizontalStripChips(
+  LayoutRegion filmstripRegion,
+  ChipLawResult law,
+  double chipHeight,
+  bool touch,
+) {
+  final filmstrip = filmstripRegion.rect;
+  final chipWidth = chipHeight * referencePhotoAspect;
+  final indexGap = _mainAxisGap(chipWidth, law.gap, touch);
+  final perRow = math.max(
+    0,
+    ((filmstrip.width - 2 * law.padding + indexGap) / (chipWidth + indexGap))
+        .floor(),
+  );
+  final rows = law.columns; // the law's cross-axis count = rows in the bar
+  final contentHeight = rows * chipHeight + (rows - 1) * law.gap;
+  final top = filmstrip.y + (filmstrip.height - contentHeight) / 2;
+  final chips = <LayoutRegion>[];
+  for (var row = 0; row < rows; row++) {
+    for (var index = 0; index < perRow; index++) {
+      final x = filmstrip.x + law.padding + index * (chipWidth + indexGap);
+      final y = top + row * (chipHeight + law.gap);
+      final cross = _crossCell(
+        row,
+        rows,
+        y,
+        chipHeight,
+        law.gap,
+        filmstrip.y,
+        filmstrip.height,
+      );
+      chips.add(
+        _region(
+          'chip.$row.$index',
+          RegionRole.chip,
+          x,
+          y,
+          chipWidth,
+          chipHeight,
+          parent: 'filmstrip',
+          siblingGroup: 'chips',
+          selected: row == 0 && index == 0,
+          tapCell: _box(
+            x - indexGap / 2,
+            cross.start,
+            chipWidth + indexGap,
+            cross.size,
+          ),
+        ),
+      );
+    }
+  }
+  return _PlacedBarChips(chips, perRow, rows, chipWidth);
+}
 
 _Body _buildStackLayout(_Context context) {
   final width = context.width;
@@ -1206,120 +1631,92 @@ _Body _buildStackLayout(_Context context) {
   final chromeScale = context.chromeScale;
   final inset = spacing.chromeInset;
   final regions = <LayoutRegion>[];
-  final bandRegions = <LayoutRegion>[];
-  const stackActions = ['star', 'trash', 'menu'];
-  double bandHeight;
-  StripGeometry? strip;
+  final cap = crossAxisCap(
+    context.devicePixelRatio,
+    StripAxis.horizontal,
+    context.thumbnailSourceLongEdge,
+  );
 
-  if (theme.stackBand == StackBand.wallLabel ||
-      theme.stackBand == StackBand.centredLabel) {
-    final centredBand = theme.stackBand == StackBand.centredLabel;
-    const fileName = CaptionLine('fileName', TypeRole.title);
-    const counter = CaptionLine('counter', TypeRole.meta);
-    const exposure = CaptionLine('exposure', TypeRole.detail);
-    final lines = centredBand
-        ? const [fileName, exposure, counter]
-        : const [fileName, counter, exposure];
-    final padding = centredBand ? spacing.space3 : inset;
-    final label = _TextBlock(
-      lines,
-      context,
-      width - 2 * inset,
-      centredBand ? TextAlignment.centre : TextAlignment.left,
-      spacing.space1,
-    );
-    bandHeight = padding + label.height + spacing.space2 + buttonSize + padding;
-    final bandTop = height - bandHeight;
-    final labelX = centredBand ? (width - label.width) / 2 : inset;
-    final labelY = bandTop + padding;
-    bandRegions.add(
-      _region(
-        'label',
-        RegionRole.caption,
-        labelX,
-        labelY,
-        label.width,
-        label.height,
-        parent: 'band',
-        hierarchyRank: 1,
-        fontSize: label.fontSize,
-        textAlign: centredBand ? TextAlignment.centre : TextAlignment.left,
-        lines: label.linesAt(labelX, labelY),
-        align: centredBand ? 'centerX' : 'left',
-        alignGroup: centredBand ? null : 'bandLeft',
-      ),
-    );
-    final row = _buttonRow(
-      'stackActions',
-      stackActions,
-      context,
-      parent: 'band',
-      gap: spacing.space2,
-      availableWidth: width - 2 * inset,
-      place: (w, _) => (
-        x: centredBand ? (width - w) / 2 : inset,
-        y: labelY + label.height + spacing.space2,
-      ),
-      hierarchyRank: 2,
-      align: centredBand ? 'centerX' : 'left',
-      alignGroup: centredBand ? null : 'bandLeft',
-    );
-    bandRegions.addAll(row.all);
-  } else {
-    // pictureRow: the persistent darkroom strip band
-    final padding = spacing.space3;
-    final chipHeight = chipLaw(columnWidthRest, theme).chipHeight * chromeScale;
-    bandHeight = padding + buttonSize + spacing.space2 + chipHeight + padding;
-    final bandTop = height - bandHeight;
-    final start = _buttonRow(
-      'stackActions',
-      const ['star', 'trash'],
-      context,
-      parent: 'band',
-      availableWidth: width / 2 - padding,
-      place: (_, _) => (x: padding, y: bandTop + padding),
-    );
-    final end = _buttonRow(
-      'stackActionsEnd',
-      const ['menu'],
-      context,
-      parent: 'band',
-      availableWidth: width / 2 - padding,
-      place: (w, _) => (x: width - padding - w, y: bandTop + padding),
-    );
-    final pictureRow = _region(
-      'pictureRow',
-      RegionRole.strip,
-      0,
-      bandTop + padding + buttonSize + spacing.space2,
-      width,
-      chipHeight,
-      parent: 'band',
-    );
-    final placed = _horizontalChips(
-      pictureRow,
-      chipHeight,
-      theme.stripGap,
-      padding,
-      'chip.',
-    );
-    bandRegions
-      ..addAll(start.all)
-      ..addAll(end.all)
-      ..add(pictureRow)
-      ..addAll(placed.chips);
-    strip = StripGeometry(
-      axis: StripAxis.horizontal,
-      columns: placed.chips.length,
-      rows: 1,
-      chipWidth: _roundTo(placed.chipWidth, 3),
-      chipHeight: _roundTo(chipHeight, 3),
-      padding: padding,
-      gap: theme.stripGap,
-      visibleCount: placed.chips.length,
-      summoned: false,
-    );
+  /// Chips that fit in a strip row of height [row] across [stripWidth] (all lines).
+  int chipsAt(double row, double stripWidth) {
+    final law = chipLaw(row, theme, chromeScale: chromeScale, crossCap: cap);
+    final chipWidth =
+        law.chipWidth *
+        referencePhotoAspect; // law.chipWidth is the chip HEIGHT in the bar
+    final indexGap = _mainAxisGap(chipWidth, law.gap, context.touch);
+    return law.columns *
+        math.max(
+          0,
+          ((stripWidth - 2 * law.padding + indexGap) / (chipWidth + indexGap))
+              .floor(),
+        );
   }
+
+  final headerTexts = theme.columnHeader.texts;
+  final headerButtons = theme.columnHeader.buttons;
+  // footer mirrored: the counter sits left of the footer buttons
+  final footerTexts = theme.columnFooter.texts;
+  final footerButtons = theme.columnFooter.buttons;
+
+  // Measure both groups once (positions do not matter for the width).
+  final headerWidth = _controlGroupRow(
+    'columnHeader',
+    headerTexts,
+    headerButtons,
+    context,
+    0,
+    0,
+    'bar',
+    false,
+  ).width;
+  final footerWidth = _controlGroupRow(
+    'columnFooter',
+    footerTexts,
+    footerButtons,
+    context,
+    0,
+    0,
+    'bar',
+    true,
+  ).width;
+
+  // Controls stay inline unless fewer than minimumChipsAtRest chips fit at
+  // REST (decided at rest so a drag never moves the controls between rows).
+  final inlineStripWidth =
+      width -
+      2 * inset -
+      headerWidth -
+      footerWidth -
+      (headerWidth > 0 ? spacing.space2 : 0) -
+      (footerWidth > 0 ? spacing.space2 : 0);
+  final controlsInline =
+      chipsAt(context.restColumnWidth, inlineStripWidth) >= minimumChipsAtRest;
+  final stripWidthAvailable = controlsInline ? inlineStripWidth : width;
+  // Rule (a): at rest, the strip row lowers to the tallest height at which
+  // minimumChipsAtRest capped chips fit, never below the drag floor.
+  var stripRowHeight =
+      context.columnWidth; // the column width, mirrored onto the vertical axis
+  if (!context.columnWidthExplicit &&
+      chipsAt(stripRowHeight, stripWidthAvailable) < minimumChipsAtRest) {
+    var low = context.columnFloor;
+    var high = stripRowHeight;
+    for (var step = 0; step < 40; step++) {
+      final middle = (low + high) / 2;
+      if (chipsAt(middle, stripWidthAvailable) >= minimumChipsAtRest) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    stripRowHeight = math.max(context.columnFloor, low.floorToDouble());
+  }
+  final controlsRowHeight = controlsInline
+      ? 0.0
+      : buttonSize + 2 * spacing.space2;
+  final barHeight = stripRowHeight + controlsRowHeight;
+  final barTop =
+      height -
+      barHeight; // the caller's size already excludes the safe-area insets
 
   final viewport = _region(
     'viewport',
@@ -1327,7 +1724,7 @@ _Body _buildStackLayout(_Context context) {
     0,
     0,
     width,
-    height - bandHeight,
+    barTop,
   );
   final fitted = _fitPhoto(width, viewport.rect.height);
   final photo = _region(
@@ -1340,122 +1737,150 @@ _Body _buildStackLayout(_Context context) {
     parent: 'viewport',
     hierarchyRank: 1,
   );
-  final band = _region(
-    'band',
+  final bar = _region(
+    'bar',
     RegionRole.gutterChrome,
     0,
-    height - bandHeight,
+    barTop,
     width,
-    bandHeight,
+    barHeight,
   );
-  regions
-    ..addAll([viewport, photo, band])
-    ..addAll(bandRegions);
+  final stripRow = _region(
+    'stripRow',
+    RegionRole.gutterChrome,
+    0,
+    barTop,
+    width,
+    stripRowHeight,
+    parent: 'bar',
+  );
+  regions.addAll([viewport, photo, bar, stripRow]);
 
-  if (theme.stackBand == StackBand.pictureRow) {
-    final caption = _TextBlock(
-      theme.caption.lines,
-      context,
-      width - 2 * inset,
-      TextAlignment.left,
-      spacing.space1,
-    );
-    final captionY = viewport.rect.height - inset - caption.height;
+  var filmstripLeft = 0.0;
+  var filmstripRight = width;
+  var controlsParent = 'stripRow';
+  var controlsCentreY = barTop + stripRowHeight / 2;
+  if (!controlsInline) {
     regions.add(
       _region(
-        'caption',
-        RegionRole.caption,
-        inset,
-        captionY,
-        caption.width,
-        caption.height,
-        parent: 'viewport',
-        floating: true,
-        hierarchyRank: 2,
-        fontSize: caption.fontSize,
-        textAlign: TextAlignment.left,
-        lines: caption.linesAt(inset, captionY),
+        'controlsRow',
+        RegionRole.gutterChrome,
+        0,
+        barTop + stripRowHeight,
+        width,
+        controlsRowHeight,
+        parent: 'bar',
       ),
     );
+    controlsParent = 'controlsRow';
+    controlsCentreY = barTop + stripRowHeight + controlsRowHeight / 2;
+  } else {
+    filmstripLeft =
+        inset + headerWidth + (headerWidth > 0 ? spacing.space2 : 0);
+    filmstripRight =
+        width - inset - footerWidth - (footerWidth > 0 ? spacing.space2 : 0);
   }
-  // The toast keeps clear of the summoned top strip: bottom of the viewport
-  // when the theme summons a top strip, top otherwise.
-  final toastWidth = math.min(
-    _toastBaseWidth * chromeScale,
-    viewport.rect.width - 2 * inset,
-  );
-  final toastHeight = _toastBaseHeight * chromeScale;
-  final toastY = theme.summonedTopStrip
-      ? viewport.rect.height - inset - toastHeight
-      : inset;
-  regions.add(
-    _region(
-      'statusToast',
-      RegionRole.overlay,
-      (width - toastWidth) / 2,
-      toastY,
-      toastWidth,
-      toastHeight,
-      parent: 'viewport',
-      floating: true,
-      align: 'centerX',
-      transient: true,
-    ),
-  );
+  if (headerWidth > 0) {
+    regions.addAll(
+      _controlGroupRow(
+        'columnHeader',
+        headerTexts,
+        headerButtons,
+        context,
+        inset,
+        controlsCentreY,
+        controlsParent,
+        false,
+      ).regions,
+    );
+  }
+  if (footerWidth > 0) {
+    regions.addAll(
+      _controlGroupRow(
+        'columnFooter',
+        footerTexts,
+        footerButtons,
+        context,
+        width - inset,
+        controlsCentreY,
+        controlsParent,
+        true,
+      ).regions,
+    );
+  }
 
-  final summonedRegions = <LayoutRegion>[];
-  if (theme.summonedTopStrip) {
-    final chipHeight = chipLaw(columnWidthRest, theme).chipHeight * chromeScale;
-    final summoned = _region(
-      'summonedStrip',
-      RegionRole.strip,
-      0,
-      0,
-      width,
-      chipHeight + 2 * spacing.space3,
-      parent: 'viewport',
-      floating: true,
-      transient: true,
-    );
-    final placed = _horizontalChips(
-      summoned,
-      chipHeight,
-      theme.stripGap,
-      spacing.space3,
-      'summonedChip.',
-    );
-    summonedRegions
-      ..add(summoned)
-      ..addAll(placed.chips);
-    strip = StripGeometry(
+  final filmstrip = _region(
+    'filmstrip',
+    RegionRole.strip,
+    filmstripLeft,
+    barTop,
+    filmstripRight - filmstripLeft,
+    stripRowHeight,
+    parent: 'stripRow',
+  );
+  final law = chipLaw(
+    stripRowHeight,
+    theme,
+    chromeScale: chromeScale,
+    crossCap: cap,
+  );
+  final chipHeight = law.chipWidth; // cross-axis size of the turned law
+  final placed = _horizontalStripChips(
+    filmstrip,
+    law,
+    chipHeight,
+    context.touch,
+  );
+  regions
+    ..add(filmstrip)
+    ..addAll(placed.chips);
+
+  _addViewportChrome(context, viewport, regions);
+  return _Body(
+    regions: regions,
+    controlsInline: controlsInline,
+    dragValue: stripRowHeight,
+    bar: BarGeometry(
+      height: barHeight,
+      stripRowHeight: stripRowHeight,
+      controlsRowHeight: controlsRowHeight,
+      controlsInline: controlsInline,
+    ),
+    strip: StripGeometry(
       axis: StripAxis.horizontal,
-      columns: placed.chips.length,
-      rows: 1,
+      padding: _roundTo(law.padding, 3),
+      gap: _roundTo(law.gap, 3),
+      columns: placed.perRow,
+      rows: placed.rows,
+      capped: law.capped,
       chipWidth: _roundTo(placed.chipWidth, 3),
       chipHeight: _roundTo(chipHeight, 3),
-      padding: spacing.space3,
-      gap: theme.stripGap,
       visibleCount: placed.chips.length,
-      summoned: true,
-    );
-  }
-  return _Body(regions, summonedRegions, strip);
+    ),
+  );
 }
 
 // --- public entry -----------------------------------------------------------------------
 
 /// Computes every region rectangle for one theme, window size and input kind.
 ///
-/// Throws [ArgumentError] on a non-positive size or device pixel ratio: the
-/// caller parses at the boundary, inner code trusts the result.
-/// [columnWidth] is the dragged column width (column mode only); the rest width
-/// is used when null. On touch input the drag floor rises to the button size.
+/// The caller passes the window size minus the safe-area insets, so the module
+/// subtracts no inset itself. Throws [ArgumentError] on a non-positive size,
+/// device pixel ratio or thumbnail source size: the caller parses at the
+/// boundary, inner code trusts the result.
+///
+/// [columnWidth] is the dragged strip size: the column width (column mode) or
+/// the strip-row height (stack mode); null = rest. The drag range is
+/// 40–200 × chrome scale, and its floor rises to the touch target on touch
+/// input. [thumbnailSourceLongEdge] is the sidebar thumbnail source long edge
+/// in physical px (`kSidebarThumbnailLongEdge`).
 AdaptiveLayout computeLayout(
   ThemeGeometryParameters theme, {
   required double logicalWidth,
   required double logicalHeight,
   required double devicePixelRatio,
   required InputKind inputKind,
+  required int thumbnailSourceLongEdge,
   double? columnWidth,
 }) {
   if (!(logicalWidth > 0 && logicalHeight > 0 && devicePixelRatio > 0)) {
@@ -1464,36 +1889,57 @@ AdaptiveLayout computeLayout(
       'got $logicalWidth, $logicalHeight, $devicePixelRatio',
     );
   }
+  if (thumbnailSourceLongEdge <= 0) {
+    throw ArgumentError(
+      'computeLayout: expected a positive thumbnailSourceLongEdge, '
+      'got $thumbnailSourceLongEdge',
+    );
+  }
   final sizeClass = sizeClassFor(logicalWidth, logicalHeight, inputKind);
-  final tokens = _tokensFor(theme, sizeClass.chromeScale, inputKind);
+  final scale = sizeClass.chromeScale;
+  final tokens = _tokensFor(theme, scale, inputKind);
+  // §6: range 40s-200s, rest 90s; on touch the floor is max(48, 40s, button size).
+  final columnFloor = math.max(
+    columnWidthMinimum * scale,
+    inputKind == InputKind.touch
+        ? math.max(touchTarget, tokens.buttonSize)
+        : 0.0,
+  );
+  final columnCeiling = columnWidthMaximum * scale;
+  double clampColumn(double value) =>
+      _roundHalfUp(_clamp(value, columnFloor, columnCeiling));
   final context = _Context(
     width: logicalWidth,
     height: logicalHeight,
     theme: theme,
-    chromeScale: sizeClass.chromeScale,
-    // §6: on touch the drag floor rises to the button size so a 48 px target fits the column.
-    columnWidth: _roundHalfUp(
-      _clamp(
-        columnWidth ?? columnWidthRest,
-        math.max(columnWidthMinimum, tokens.buttonSize),
-        columnWidthMaximum,
-      ),
-    ),
+    inputKind: inputKind,
+    devicePixelRatio: devicePixelRatio,
+    thumbnailSourceLongEdge: thumbnailSourceLongEdge,
+    chromeScale: scale,
+    columnFloor: columnFloor,
+    restColumnWidth: clampColumn(columnWidthRest * scale),
+    columnWidthExplicit: columnWidth != null,
+    columnWidth: clampColumn(columnWidth ?? columnWidthRest * scale),
     tokens: tokens,
   );
-  final column = sizeClass.mode == LayoutMode.column;
-  final body = column ? _buildColumnLayout(context) : _buildStackLayout(context);
+  final body = sizeClass.mode == LayoutMode.column
+      ? _buildColumnLayout(context)
+      : _buildStackLayout(context);
   return AdaptiveLayout(
     sizeClass: sizeClass,
     devicePixelRatio: devicePixelRatio,
     windowWidth: logicalWidth,
     windowHeight: logicalHeight,
-    columnWidth: column ? context.columnWidth : null,
+    columnWidth: body.dragValue,
+    dragMinimum: columnFloor,
+    dragMaximum: columnCeiling,
+    sideWidth: body.sideWidth,
+    controlsInline: body.controlsInline,
+    bar: body.bar,
     spacing: tokens.spacing,
     type: tokens.type,
     buttonSize: tokens.buttonSize,
     strip: body.strip,
     regions: body.regions,
-    summonedRegions: body.summonedRegions,
   );
 }
