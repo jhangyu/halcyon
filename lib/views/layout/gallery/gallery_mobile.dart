@@ -75,6 +75,7 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
       ),
       columnSlotKey: kGalleryBarSlotKey,
       onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+      innerHandleHitWidth: handleHitWidth,
       outerHandleHitWidth: GalleryGeometryTokens.handleOverhang * chromeScale,
       outerHandleKey: kGalleryBarHandleDeadZoneKey,
       overlaysAboveColumn: [
@@ -120,22 +121,11 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
           },
         ),
       ],
-      column: Stack(
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface,
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
-              ),
-            ),
-          ),
-          ColumnResizeHandle(
-            axis: layout.strip.axis,
-            hitWidth: handleHitWidth,
-            onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
-          ),
-        ],
+      column: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
       ),
     );
   }
