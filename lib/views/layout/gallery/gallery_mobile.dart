@@ -2,36 +2,28 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import '../../../services/image_pipeline/thumbnail_derivation.dart'
+    show kSidebarThumbnailLongEdge;
+import '../common/adaptive_geometry.dart';
+import '../common/adaptive_region_stack.dart';
 import '../common/exif_caption.dart';
-import '../common/photo_thumbnail.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_strip_row.dart';
+import '../common/resizable_column.dart';
 import '../gallery/gallery_palette.dart';
+import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
+import 'gallery_column.dart';
 import 'gallery_geometry.dart';
 
-/// The `gallery` theme's mobile arrangement (round 3), from
-/// `docs/logs/2026-09-01/mockup/gallery/c3-mobile-{light,dark}.html`.
+/// The `gallery` theme in a portrait window: the photo above a persistent
+/// bottom bar (ruling T5). Every rectangle comes from `computeLayout`; this
+/// widget only draws the regions the module returns.
 ///
-/// Presentational only, like [GalleryDesktopSurface]: everything this needs
-/// arrives already resolved inside [MainSurface]. Stateful only for the one
-/// piece of UI state the mockup itself introduces — whether the "chrome"
-/// (filmstrip + gesture cues) is summoned (R3: tap centre toggles it).
-///
-/// Reproduced from the mockup (frames 1/2/4):
-/// - Frame 1/2 (triage, rest / chrome-on): the photo unaccompanied at rest;
-///   a centre tap reveals a top-edge filmstrip and the wall label always
-///   shown (the mockup's `.label` is NOT gated by chrome — only `.strip`
-///   and `.gestures` are, via `.phone.resting .contact,.strip{display:none}`
-///   and `.phone.resting .gestures{display:none}`).
-/// - Frame 4 (welcome): reproduced separately as [_GalleryMobileWelcome],
-///   gated on `surface.identity == null` (no folder loaded) rather than by
-///   reading `AppState` directly — [MainSurface] already carries that signal.
-///
-/// NOT reproduced this round (see the task report for the full list):
-/// swipe-to-navigate/star/trash gestures, the four gesture gesture-cue
-/// glyphs + centre tap ring, and the Settings "unfold from the wall label"
-/// sheet (frame 3) — Settings stays reachable via the existing `Options`
-/// entry in [PhotoActions.menu] for this round.
+/// The bar holds the strip row (the filmstrip, scrolling sideways) and the
+/// controls (folder caption, counter, star, trash, open folder, menu). Rule
+/// (a) of the module lowers the strip row so that three capped chips fit. The
+/// caption, status toast and width badge float over the photo.
 class GalleryMobileSurface extends StatefulWidget {
   const GalleryMobileSurface({super.key, required this.surface});
 
@@ -41,236 +33,169 @@ class GalleryMobileSurface extends StatefulWidget {
   State<GalleryMobileSurface> createState() => _GalleryMobileSurfaceState();
 }
 
-/// Test key on the summoned filmstrip (`.strip`, only present while the
-/// chrome is on).
-const ValueKey<String> kGalleryMobileStripKey = ValueKey<String>(
-  'gallery.mobile.strip',
+/// Key on the bar's slot in the stack: the bar region's own layout key.
+final ValueKey<String> kGalleryBarSlotKey = AdaptiveRegionStack.keyFor('bar');
+
+/// Test key on the resize handle's outer dead zone above the bar.
+const ValueKey<String> kGalleryBarHandleDeadZoneKey = ValueKey<String>(
+  'gallery.bar.handle.deadzone',
 );
 
-/// Test key on the wall label (`.label`).
-const ValueKey<String> kGalleryMobileLabelKey = ValueKey<String>(
-  'gallery.mobile.label',
-);
-
-/// Test key on the centre-tap target that toggles the chrome.
-const ValueKey<String> kGalleryMobileTapZoneKey = ValueKey<String>(
-  'gallery.mobile.tapzone',
-);
-
-class _GalleryMobileSurfaceState extends State<GalleryMobileSurface> {
-  bool _chromeOn = false;
-
+class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
+    with StripSizeDrag<GalleryMobileSurface> {
   @override
   Widget build(BuildContext context) {
     final surface = widget.surface;
-    if (surface.identity == null) {
-      return const _GalleryMobileWelcome();
-    }
-
-    final palette = GalleryPalette.of(context);
+    final geometry = LayoutGeometryScope.of(context);
+    final layout = computeLayout(
+      galleryGeometryParameters,
+      logicalWidth: geometry.logicalWidth,
+      logicalHeight: geometry.logicalHeight,
+      devicePixelRatio: geometry.devicePixelRatio,
+      inputKind: geometry.inputKind,
+      thumbnailSourceLongEdge: kSidebarThumbnailLongEdge,
+      columnWidth: draggedStripSize,
+    );
     final colors = Theme.of(context).colorScheme;
-    final identity = surface.identity;
-
-    return Stack(
-      children: [
-        // The photo, unaccompanied. A centre tap toggles the chrome (R3).
-        Positioned.fill(
-          child: GestureDetector(
-            key: kGalleryMobileTapZoneKey,
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _chromeOn = !_chromeOn),
-            child: surface.viewport,
-          ),
-        ),
-        // Filmstrip, summoned at the top edge only while the chrome is on
-        // (`.phone.resting .strip{display:none}`).
-        if (_chromeOn)
-          Positioned(
-            key: kGalleryMobileStripKey,
-            left: 0,
-            right: 0,
-            top: 0,
-            height: GalleryGeometryTokens.mobileStripHeight,
-            child: _buildStrip(context, surface, colors),
-          ),
-        // Wall label — always shown (not chrome-gated in the mockup).
-        Positioned(
-          key: kGalleryMobileLabelKey,
-          left: GalleryGeometryTokens.mobileLabelLeft,
-          bottom: GalleryGeometryTokens.mobileLabelBottom,
-          width: GalleryGeometryTokens.mobileLabelWidth,
-          child: Container(
-            padding: const EdgeInsets.only(
-              left: GalleryGeometryTokens.mobileLabelLeftPadding,
-            ),
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(color: colors.outline), // --hair-strong
+    final chromeScale = layout.sizeClass.chromeScale;
+    if (surface.identity == null) {
+      return _GalleryMobileWelcome(scale: chromeScale);
+    }
+    final handleHitWidth = GalleryGeometryTokens.handleHitWidth * chromeScale;
+    return GutterScaffold(
+      axis: layout.strip.axis,
+      columnWidth: layout.columnWidth,
+      columnRect: _rectOf(layout['bar']),
+      viewportRect: _rectOf(layout['viewport']),
+      viewport: surface.viewport,
+      columnSlotKey: kGalleryBarSlotKey,
+      onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+      outerHandleHitWidth: GalleryGeometryTokens.handleOverhang * chromeScale,
+      outerHandleKey: kGalleryBarHandleDeadZoneKey,
+      overlaysAboveColumn: [
+        AdaptiveRegionStack(
+          layout: layout,
+          builders: {
+            'stripRow': (context, region) => const SizedBox.shrink(),
+            'controlsRow': (context, region) => const SizedBox.shrink(),
+            'columnFooter': (context, region) => const SizedBox.shrink(),
+            'filmstrip': (context, region) => PhotoStripRow(
+              strip: surface.strip,
+              geometry: PhotoStripRowGeometry.fromLayout(layout),
+              chipBuilder: (context, item, selected) => GalleryChip(
+                strip: surface.strip,
+                item: item,
+                selected: selected,
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  identity?.displayName ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: GalleryGeometryTokens.mobileLabelNameFontSize,
-                    letterSpacing:
-                        GalleryGeometryTokens.mobileLabelNameLetterSpacingEm *
-                        GalleryGeometryTokens.mobileLabelNameFontSize,
-                    color: colors.onSurface,
-                  ),
-                ),
-                const SizedBox(
-                  height: GalleryGeometryTokens.mobileLabelLineGap,
-                ),
-                Text(
-                  identity == null
-                      ? ''
-                      : '${identity.indexInFolder} of ${identity.folderCount}',
-                  style: TextStyle(
-                    fontSize: GalleryGeometryTokens.mobileLabelCountFontSize,
-                    letterSpacing:
-                        GalleryGeometryTokens.mobileLabelCountLetterSpacingEm *
-                        GalleryGeometryTokens.mobileLabelCountFontSize,
-                    color: palette.textFaint,
-                  ),
-                ),
-                const SizedBox(
-                  height: GalleryGeometryTokens.mobileLabelLineGap,
-                ),
-                // R4: EXIF caption, mobile compact path.
-                ExifCaption(exif: identity?.exif, compact: true),
-                const SizedBox(
-                  height: GalleryGeometryTokens.mobileLabelMarksGap,
-                ),
-                _buildMarksRow(context, surface, palette, colors),
-              ],
+            'folderCap': (context, region) => _label(
+              context,
+              region,
+              'FOLDER',
+              GalleryPalette.of(context).textFaint,
             ),
-          ),
-        ),
-        // Transient status toast, unchanged position semantics (left-anchored
-        // above the label).
-        Positioned(
-          left: GalleryGeometryTokens.mobileToastLeft,
-          bottom: GalleryGeometryTokens.mobileToastBottom,
-          right: GalleryGeometryTokens.mobileToastRight,
-          child: surface.statusOverlay,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMarksRow(
-    BuildContext context,
-    MainSurface surface,
-    GalleryPalette palette,
-    ColorScheme colors,
-  ) {
-    final actions = surface.actions;
-    final identity = surface.identity;
-    final isStarred = identity?.status.name == 'starred';
-    final isTrashed = identity?.status.name == 'trashed';
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          key: const ValueKey<String>('gallery-mobile-star'),
-          onTap: actions.onStar,
-          child: Icon(
-            isStarred ? Icons.star : Icons.star_border,
-            size: GalleryGeometryTokens.mobileMarkIconSize,
-            color: isStarred ? palette.star : palette.textFaint,
-          ),
-        ),
-        const SizedBox(width: GalleryGeometryTokens.mobileMarkGap),
-        GestureDetector(
-          key: const ValueKey<String>('gallery-mobile-trash'),
-          onTap: actions.onTrash,
-          child: Icon(
-            isTrashed ? Icons.delete : Icons.delete_outline,
-            size: GalleryGeometryTokens.mobileMarkIconSize,
-            color: isTrashed ? colors.error : palette.textFaint,
-          ),
-        ),
-        const SizedBox(width: GalleryGeometryTokens.mobileMarkGap),
-        Text(
-          'Options',
-          style: TextStyle(
-            fontSize: GalleryGeometryTokens.mobileLabelCountFontSize,
-            letterSpacing:
-                GalleryGeometryTokens.mobileLabelCountLetterSpacingEm *
-                GalleryGeometryTokens.mobileLabelCountFontSize,
-            color: palette.textFaint,
-          ),
+            'counter': (context, region) {
+              final identity = surface.identity!;
+              return _label(
+                context,
+                region,
+                '${identity.indexInFolder} / ${identity.folderCount}',
+                colors.onSurfaceVariant,
+              );
+            },
+            for (final action in galleryGeometryParameters.columnFooter.buttons)
+              'columnFooter.$action': (context, region) => GalleryActionButton(
+                surface: surface,
+                action: GalleryAction.values.byName(action),
+                size: region.rect.width,
+              ),
+            'caption': (context, region) => Align(
+              alignment: Alignment.bottomRight,
+              child: ExifCaption(
+                fileName: surface.identity!.displayName,
+                exif: surface.identity!.exif,
+                titleFontSize: layout.type.title,
+                detailFontSize: layout.type.detail,
+                metaFontSize: layout.type.meta,
+              ),
+            ),
+            'statusToast': (context, region) =>
+                Center(child: surface.statusOverlay),
+            'widthBadge': (context, region) => IgnorePointer(
+              child: dragActive
+                  ? _widthBadge(context, region, layout)
+                  : const SizedBox.shrink(),
+            ),
+          },
         ),
       ],
-    );
-  }
-
-  Widget _buildStrip(
-    BuildContext context,
-    MainSurface surface,
-    ColorScheme colors,
-  ) {
-    final strip = surface.strip;
-    return Container(
-      color: colors.surface.withValues(alpha: 0.92), // --edge-veil
-      padding: const EdgeInsets.symmetric(
-        horizontal: GalleryGeometryTokens.mobileStripHorizontalPadding,
-      ),
-      alignment: Alignment.center,
-      child: PhotoStripRow(
-        strip: strip,
-        reportVisibleRange: true,
-        chipBuilder: (context, item, selected) {
-          final width = selected
-              ? GalleryGeometryTokens.mobileChipWidthSelected
-              : GalleryGeometryTokens.mobileChipWidth;
-          final height = selected
-              ? GalleryGeometryTokens.mobileChipHeightSelected
-              : GalleryGeometryTokens.mobileChipHeight;
-          return GestureDetector(
-            key: ValueKey<String>('gallery-mobile-chip-tap-${item.id}'),
-            onTap: () => strip.onSelect(item.id),
-            child: Container(
-              key: ValueKey<String>('gallery-mobile-chip-${item.id}'),
-              width: width,
-              height: height,
+      column: Stack(
+        children: [
+          Positioned.fill(
+            child: DecoratedBox(
               decoration: BoxDecoration(
-                border: Border.all(
-                  color: selected ? colors.primary : colors.outlineVariant,
-                  width: selected
-                      ? GalleryGeometryTokens.mobileChipSelectedBorderWidth
-                      : GalleryGeometryTokens.mobileChipBorderWidth,
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: FittedBox(
-                fit: BoxFit.cover,
-                clipBehavior: Clip.hardEdge,
-                child: SizedBox(
-                  width: GalleryGeometryTokens.mobileChipDecodeWidth,
-                  height: GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
-                  child: StripTile(
-                    strip: strip,
-                    id: item.id,
-                    builder: (context, payload) => PhotoThumbnail(
-                      payload: payload,
-                      width: GalleryGeometryTokens.mobileChipDecodeWidth,
-                      height:
-                          GalleryGeometryTokens.mobileChipDecodeWidth * 2 / 3,
-                      borderRadius: 0,
-                    ),
-                  ),
-                ),
+                color: colors.surface,
+                border: Border(top: BorderSide(color: colors.outlineVariant)),
               ),
             ),
-          );
-        },
+          ),
+          ColumnResizeHandle(
+            axis: layout.strip.axis,
+            hitWidth: handleHitWidth,
+            onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Rect _rectOf(LayoutRegion region) => Rect.fromLTWH(
+    region.rect.x,
+    region.rect.y,
+    region.rect.width,
+    region.rect.height,
+  );
+
+  Widget _label(
+    BuildContext context,
+    LayoutRegion region,
+    String text,
+    Color color,
+  ) {
+    return Center(
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: region.fontSize,
+          fontFeatures: const [FontFeature.tabularFigures()],
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _widthBadge(
+    BuildContext context,
+    LayoutRegion region,
+    AdaptiveLayout layout,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(region.rect.height / 2),
+      ),
+      child: Center(
+        child: Text(
+          '${layout.columnWidth.round()} px',
+          style: TextStyle(
+            fontSize: layout.type.meta,
+            color: colors.onSurfaceVariant,
+          ),
+        ),
       ),
     );
   }
@@ -285,7 +210,10 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface> {
 /// Test handles mirror the desktop welcome's naming so a reviewer can find
 /// them the same way.
 class _GalleryMobileWelcome extends StatelessWidget {
-  const _GalleryMobileWelcome();
+  const _GalleryMobileWelcome({required this.scale});
+
+  /// The layout's chrome scale: every length below is multiplied by it.
+  final double scale;
 
   static const Key mountKey = Key('galleryMobileEmptyMount');
   static const Key buttonKey = Key('galleryMobileEmptyOpenFolder');
@@ -300,8 +228,8 @@ class _GalleryMobileWelcome extends StatelessWidget {
       color: palette.mat, // --mat
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: GalleryGeometryTokens.welcomeHorizontalPadding,
+          padding: EdgeInsets.symmetric(
+            horizontal: GalleryGeometryTokens.welcomeHorizontalPadding * scale,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -312,15 +240,15 @@ class _GalleryMobileWelcome extends StatelessWidget {
               // scales).
               Container(
                 key: mountKey,
-                width: GalleryGeometryTokens.welcomeMountWidth,
-                height: GalleryGeometryTokens.welcomeMountHeight,
+                width: GalleryGeometryTokens.welcomeMountWidth * scale,
+                height: GalleryGeometryTokens.welcomeMountHeight * scale,
                 decoration: BoxDecoration(
                   color: theme.scaffoldBackgroundColor,
                   border: Border.all(color: colors.outline),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(
-                    GalleryGeometryTokens.welcomeMountInset,
+                  padding: EdgeInsets.all(
+                    GalleryGeometryTokens.welcomeMountInset * scale,
                   ),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -329,53 +257,56 @@ class _GalleryMobileWelcome extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(
-                height: GalleryGeometryTokens.welcomeAfterMountGap,
+              SizedBox(
+                height: GalleryGeometryTokens.welcomeAfterMountGap * scale,
               ),
               Text(
                 'Halcyon'.toUpperCase(),
                 style: TextStyle(
-                  fontSize: GalleryGeometryTokens.welcomeBrandFontSize,
+                  fontSize: GalleryGeometryTokens.welcomeBrandFontSize * scale,
                   letterSpacing:
                       GalleryGeometryTokens.welcomeBrandLetterSpacingEm *
-                      GalleryGeometryTokens.welcomeBrandFontSize,
+                      GalleryGeometryTokens.welcomeBrandFontSize *
+                      scale,
                   color: palette.textFaint,
                 ),
               ),
-              const SizedBox(height: GalleryGeometryTokens.welcomeBrandGap),
+              SizedBox(height: GalleryGeometryTokens.welcomeBrandGap * scale),
               Text(
                 'No folder open',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: GalleryGeometryTokens.welcomeTitleFontSize,
+                  fontSize: GalleryGeometryTokens.welcomeTitleFontSize * scale,
                   fontWeight: FontWeight.w500,
                   letterSpacing:
                       GalleryGeometryTokens.welcomeTitleLetterSpacingEm *
-                      GalleryGeometryTokens.welcomeTitleFontSize,
+                      GalleryGeometryTokens.welcomeTitleFontSize *
+                      scale,
                   color: colors.onSurface,
                 ),
               ),
-              const SizedBox(height: GalleryGeometryTokens.welcomeTitleGap),
+              SizedBox(height: GalleryGeometryTokens.welcomeTitleGap * scale),
               Text(
                 'Open a folder of RAW or JPEG files to browse it, star the '
                 'keepers, mark the rejects, then copy or move what you kept.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: GalleryGeometryTokens.welcomeBodyFontSize,
+                  fontSize: GalleryGeometryTokens.welcomeBodyFontSize * scale,
                   height: GalleryGeometryTokens.welcomeBodyLineHeight,
                   letterSpacing:
                       GalleryGeometryTokens.welcomeBodyLetterSpacingEm *
-                      GalleryGeometryTokens.welcomeBodyFontSize,
+                      GalleryGeometryTokens.welcomeBodyFontSize *
+                      scale,
                   color: colors.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: GalleryGeometryTokens.welcomeRuleGap),
+              SizedBox(height: GalleryGeometryTokens.welcomeRuleGap * scale),
               Container(
-                width: GalleryGeometryTokens.welcomeRuleWidth,
+                width: GalleryGeometryTokens.welcomeRuleWidth * scale,
                 height: 1,
                 color: colors.outline,
               ),
-              const SizedBox(height: GalleryGeometryTokens.welcomeRuleGap),
+              SizedBox(height: GalleryGeometryTokens.welcomeRuleGap * scale),
               // Alone on its row (same axis rule as the desktop welcome): no
               // drop-hint / keyboard-shortcut line follows it on mobile.
               Row(
@@ -387,23 +318,25 @@ class _GalleryMobileWelcome extends StatelessWidget {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: colors.primary,
                       foregroundColor: palette.onAccent,
-                      minimumSize: const Size(
+                      minimumSize: Size(
                         0,
-                        GalleryGeometryTokens.welcomeButtonMinHeight,
+                        GalleryGeometryTokens.welcomeButtonMinHeight * scale,
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: GalleryGeometryTokens
-                            .welcomeButtonHorizontalPadding,
+                      padding: EdgeInsets.symmetric(
+                        horizontal:
+                            GalleryGeometryTokens
+                                .welcomeButtonHorizontalPadding *
+                            scale,
                       ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(
-                          GalleryGeometryTokens.welcomeButtonRadius,
+                          GalleryGeometryTokens.welcomeButtonRadius * scale,
                         ),
                       ),
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.folder_open,
-                      size: GalleryGeometryTokens.welcomeButtonIconSize,
+                      size: GalleryGeometryTokens.welcomeButtonIconSize * scale,
                     ),
                     label: const Text('Open Folder'),
                   ),
