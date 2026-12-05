@@ -2,7 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../../models/photo_item.dart';
 import '../main_surface.dart';
-import 'adaptive_geometry.dart' show AdaptiveLayout;
+import 'adaptive_geometry.dart' show AdaptiveLayout, StripAxis;
+import 'anchored_scroll.dart';
 import 'visible_range_reporter.dart';
 
 /// Builds one chip of a [PhotoStripRow]. [selected] is true for the strip's
@@ -13,105 +14,111 @@ typedef PhotoStripChipBuilder = Widget Function(
   bool selected,
 );
 
-/// The horizontal strip's chip geometry, read once from the layout
-/// (`layout.strip` plus the first chip's tap cell).
+/// The strip's chip geometry, read once from the layout (`layout.strip` plus
+/// the first chip's tap cell). The main axis is the scroll direction: down
+/// the column (vertical) or along the bar (horizontal). Lines run across it:
+/// the column's chip columns, the bar's chip rows.
 class PhotoStripRowGeometry {
   const PhotoStripRowGeometry({
+    required this.axis,
     required this.chipWidth,
     required this.chipHeight,
     required this.mainAxisPitch,
     required this.crossAxisGap,
     required this.padding,
-    required this.rowCount,
-    required this.chipsPerRow,
+    required this.lineCount,
+    required this.visibleMainAxisCount,
   });
 
-  /// Reads the bar strip of [layout]. The main-axis pitch is the width of the
-  /// first chip's tap cell: chip + gap, grown on touch so each cell is at
-  /// least the touch target (the module's rule, not repeated here). Throws
-  /// [StateError] when the layout places no chip.
-  factory PhotoStripRowGeometry.fromLayout(AdaptiveLayout layout) {
+  /// Reads the strip of [layout]. The main-axis pitch is the first chip's tap
+  /// cell along the main axis: chip + gap, grown on touch so each cell is at
+  /// least the touch target (the module's rule, not repeated here). Null when
+  /// the layout places no chip (the strip is too short for one).
+  static PhotoStripRowGeometry? fromLayout(AdaptiveLayout layout) {
+    if (!layout.has('chip.0.0')) return null;
     final strip = layout.strip;
-    final firstChip = layout['chip.0.0'];
+    final tapCell = layout['chip.0.0'].tapCell!;
+    final vertical = strip.axis == StripAxis.vertical;
     return PhotoStripRowGeometry(
+      axis: strip.axis,
       chipWidth: strip.chipWidth,
       chipHeight: strip.chipHeight,
-      mainAxisPitch: firstChip.tapCell!.width,
+      mainAxisPitch: vertical ? tapCell.height : tapCell.width,
       crossAxisGap: strip.gap,
       padding: strip.padding,
-      rowCount: strip.rows,
-      chipsPerRow: strip.columns,
+      lineCount: vertical ? strip.columns : strip.rows,
+      visibleMainAxisCount: vertical ? strip.rows : strip.columns,
     );
   }
 
+  final StripAxis axis;
   final double chipWidth;
   final double chipHeight;
 
-  /// Distance from one chip's left edge to the next chip's left edge.
+  /// Distance from one chip's start to the next chip's start along the main
+  /// axis; also the tap cell's main-axis extent.
   final double mainAxisPitch;
 
-  /// Space between two rows of chips: `layout.strip.gap`.
+  /// Space between two lines of chips: `layout.strip.gap`.
   final double crossAxisGap;
 
-  /// Space before the first chip: `layout.strip.padding`.
+  /// Space before the first chip on the main axis: `layout.strip.padding`.
   final double padding;
 
-  /// Rows of chips: `layout.strip.rows`.
-  final int rowCount;
+  /// Lines of chips across the main axis (`layout.strip.columns` in the
+  /// column, `layout.strip.rows` in the bar).
+  final int lineCount;
 
-  /// Chips that fit in one row at rest: `layout.strip.columns`. Only these
-  /// carry a `layout.chip.<row>.<index>` key, so the keys match the layout's
-  /// chip regions at scroll offset 0.
-  final int chipsPerRow;
+  /// Chip positions along the main axis that the layout places at scroll
+  /// offset 0 (`layout.strip.rows` in the column, `layout.strip.columns` in
+  /// the bar). Only these carry a `layout.chip.<row>.<index>` key, so the keys
+  /// match the layout's chip regions.
+  final int visibleMainAxisCount;
+
+  bool get _vertical => axis == StripAxis.vertical;
+
+  double get _chipMainExtent => _vertical ? chipHeight : chipWidth;
+
+  /// Where the first tap cell starts on the main axis, from the strip edge:
+  /// the padding less half the main-axis gap. Negative on touch when the gap
+  /// grew past twice the padding; the cell then starts outside the strip, as
+  /// in the layout.
+  double get _leadingOffset =>
+      padding - (mainAxisPitch - _chipMainExtent) / 2;
 }
 
-/// The horizontal photo strip (the portrait bottom bar's strip row).
+/// The one photo strip: the side column's chip grid ([StripAxis.vertical])
+/// and the portrait bottom bar's strip row ([StripAxis.horizontal]).
 ///
-/// With [geometry]: chips are [PhotoStripRowGeometry.chipWidth] ×
-/// `chipHeight`, laid out column by column (item k sits in row k % rowCount,
-/// column k ~/ rowCount), each column one main-axis pitch wide, the rows
-/// centred in the strip height. Each chip sits at the left of its cell, as in
-/// the layout; the whole cell (see `_buildCell`) is the tap area, so a capped
-/// chip on touch still gets a cell of at least the touch target. A tap selects
-/// the item through `strip.onSelect`.
+/// Item k sits on line k % lineCount at main-axis position k ~/ lineCount
+/// (row by row in the column, column by column in the bar). Every chip is
+/// [PhotoStripRowGeometry.chipWidth] × `chipHeight`. Each chip's tap cell is
+/// the layout's `tapCell` exactly: along the main axis one pitch, the chip
+/// centred in it; across, the line pitch around the chip, the outer lines
+/// extended to the strip edges. A tap anywhere in the cell selects the item
+/// through `strip.onSelect`, so a capped chip on touch still gets a cell of
+/// at least the touch target. Chip builders do no tap handling of their own.
 ///
-/// Without [geometry] (transitional, removed when every caller passes it): one
-/// row of chips, [gap] apart, each centred in the row's height.
+/// [geometry] null (the layout places no chip) draws an empty strip.
 ///
-/// Each chip is wrapped in `Center`/`Align`: a horizontal `ListView` hands its
-/// children TIGHT cross-axis constraints (the full row height), which would
-/// otherwise stretch the chip past its own explicit height.
-///
-/// With [reportVisibleRange], the built indices are reported through
-/// [VisibleRangeReporter] (built-index mode: a horizontal row has no uniform
-/// vertical pitch), which drives thumbnail preloading.
+/// The visible range is reported from viewport geometry (main-axis pitch ×
+/// lines), the selected item is kept in view (keyboard follow-scroll), and a
+/// change of pitch or line count re-anchors the selected line inside the
+/// next layout pass, so a resize drag does not drift off the current photo.
 class PhotoStripRow extends StatefulWidget {
   const PhotoStripRow({
     super.key,
     required this.strip,
     required this.chipBuilder,
-    this.reportVisibleRange = true,
+    required this.geometry,
     this.listKey,
-    this.gap = defaultChipGap,
-    this.geometry,
   });
-
-  /// The chip spacing used when the caller passes no `layout.strip.gap`.
-  static const double defaultChipGap = 6;
-
-  /// Space between chips: `layout.strip.gap`.
-  final double gap;
 
   /// `PhotoStripRowGeometry.fromLayout(layout)`.
   final PhotoStripRowGeometry? geometry;
 
   final PhotoStripModel strip;
   final PhotoStripChipBuilder chipBuilder;
-
-  /// Read once, when the row's state is created. Every phone strip reports
-  /// (thumbnail preloading); darkroom's former `false` is retired, callers drop
-  /// the argument.
-  final bool reportVisibleRange;
 
   /// Key on the inner `ListView`.
   final Key? listKey;
@@ -122,17 +129,11 @@ class PhotoStripRow extends StatefulWidget {
 
 class _PhotoStripRowState extends State<PhotoStripRow>
     with VisibleRangeReporter<PhotoStripRow> {
-  ScrollController? _scrollController;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.reportVisibleRange) _scrollController = ScrollController();
-  }
+  final AnchoredScrollController _scrollController = AnchoredScrollController();
 
   @override
   void dispose() {
-    _scrollController?.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -143,134 +144,142 @@ class _PhotoStripRowState extends State<PhotoStripRow>
   PhotoStripModel get rangeStrip => widget.strip;
 
   @override
+  int get rangeColumns => widget.geometry?.lineCount ?? 1;
+
+  @override
+  double? get rangeRowExtent => widget.geometry?.mainAxisPitch;
+
+  @override
+  void didUpdateWidget(covariant PhotoStripRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldGeometry = oldWidget.geometry;
+    final newGeometry = widget.geometry;
+    if (oldGeometry == null || newGeometry == null) return;
+    if (oldGeometry.mainAxisPitch == newGeometry.mainAxisPitch &&
+        oldGeometry.lineCount == newGeometry.lineCount) {
+      return;
+    }
+    final strip = widget.strip;
+    final index = strip.items.indexWhere((item) => item.id == strip.selectedId);
+    if (index == -1) return;
+    _scrollController.anchorRowByPixelOffset(
+      oldRow: index ~/ oldGeometry.lineCount,
+      oldRowExtent: oldGeometry.mainAxisPitch,
+      newRow: () => index ~/ newGeometry.lineCount,
+      newRowExtent: () => newGeometry.mainAxisPitch,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final geometry = widget.geometry;
+    if (geometry == null) return const SizedBox.expand();
+    followSelection();
+    final items = widget.strip.items;
+    final lineCount = geometry.lineCount;
+    final vertical = geometry._vertical;
+    final leading = geometry._leadingOffset;
+    // The list starts at the first tap cell, which may lie outside the strip;
+    // the stack clips painting to the strip and its hit test stays inside it.
     return RepaintBoundary(
-      child: geometry == null
-          ? _buildSingleRow(context)
-          : _buildGrid(context, geometry),
-    );
-  }
-
-  Widget _buildSingleRow(BuildContext context) {
-    final strip = widget.strip;
-    final items = strip.items;
-    return ListView.builder(
-      key: widget.listKey,
-      controller: _scrollController,
-      scrollDirection: Axis.horizontal,
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        if (widget.reportVisibleRange) noteBuiltIndex(index);
-        final item = items[index];
-        return Padding(
-          padding: EdgeInsets.only(right: widget.gap),
-          child: Center(
-            child: widget.chipBuilder(
-              context,
-              item,
-              item.id == strip.selectedId,
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: [
+          Positioned(
+            left: vertical ? 0 : leading,
+            top: vertical ? leading : 0,
+            right: 0,
+            bottom: 0,
+            child: ListView.builder(
+              key: widget.listKey,
+              controller: _scrollController,
+              scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
+              clipBehavior: Clip.none,
+              itemExtent: geometry.mainAxisPitch,
+              itemCount: (items.length + lineCount - 1) ~/ lineCount,
+              itemBuilder: (context, position) => Flex(
+                direction: vertical ? Axis.horizontal : Axis.vertical,
+                children: [
+                  for (var line = 0; line < lineCount; line++)
+                    _buildCell(context, line, position, geometry),
+                ],
+              ),
             ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
-  Widget _buildGrid(BuildContext context, PhotoStripRowGeometry geometry) {
-    final strip = widget.strip;
-    final items = strip.items;
-    final rowCount = geometry.rowCount;
-    final columnCount = (items.length + rowCount - 1) ~/ rowCount;
-    return ListView.builder(
-      key: widget.listKey,
-      controller: _scrollController,
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.only(left: geometry.padding),
-      itemExtent: geometry.mainAxisPitch,
-      itemCount: columnCount,
-      itemBuilder: (context, column) {
-        return Column(
-          children: [
-            for (var row = 0; row < rowCount; row++)
-              _buildCell(context, row, column, geometry),
-          ],
-        );
-      },
-    );
-  }
-
-  /// One tap cell, pitch wide. Across the strip the cells follow the layout's
-  /// tap cells: the chips are centred as one block, inner cells are chip +
-  /// row gap tall, and the first and last cells extend to the strip edges
-  /// (they share the rest equally, the block being centred). Each chip sits
-  /// at the left of its cell. A slot past the last item stays empty.
+  /// One tap cell across the main axis: inner lines are chip + line gap, the
+  /// first and last lines extend to the strip edges (sharing the rest
+  /// equally, the chip block being centred). A slot past the last item stays
+  /// empty.
   Widget _buildCell(
     BuildContext context,
-    int row,
-    int column,
+    int line,
+    int position,
     PhotoStripRowGeometry geometry,
   ) {
     final items = widget.strip.items;
-    final index = column * geometry.rowCount + row;
-    final halfGap = geometry.crossAxisGap / 2;
-    final first = row == 0;
-    final last = row == geometry.rowCount - 1;
-    final chipPadding = EdgeInsets.only(
-      top: first ? 0 : halfGap,
-      bottom: last ? 0 : halfGap,
+    final index = position * geometry.lineCount + line;
+    final first = line == 0;
+    final last = line == geometry.lineCount - 1;
+    final vertical = geometry._vertical;
+    final cell = index < items.length
+        ? _buildChip(context, items[index], index, line, position, geometry)
+        : null;
+    if (first || last) return Expanded(child: SizedBox.expand(child: cell));
+    final crossExtent =
+        (vertical ? geometry.chipWidth : geometry.chipHeight) +
+        geometry.crossAxisGap;
+    return SizedBox(
+      width: vertical ? crossExtent : null,
+      height: vertical ? null : crossExtent,
+      child: cell,
     );
-    final alignment = first && last
-        ? Alignment.centerLeft
-        : first
-        ? Alignment.bottomLeft
-        : last
-        ? Alignment.topLeft
-        : Alignment.centerLeft;
-    final cell = SizedBox(
-      width: geometry.mainAxisPitch,
-      height: first || last
-          ? null
-          : geometry.chipHeight + geometry.crossAxisGap,
-      child: index < items.length
-          ? _buildChip(
-              context,
-              items[index],
-              index,
-              row,
-              column,
-              geometry,
-              chipPadding,
-              alignment,
-            )
-          : null,
-    );
-    return first || last ? Expanded(child: cell) : cell;
   }
 
   Widget _buildChip(
     BuildContext context,
     PhotoItem item,
     int index,
-    int row,
-    int column,
+    int line,
+    int position,
     PhotoStripRowGeometry geometry,
-    EdgeInsets chipPadding,
-    Alignment alignment,
   ) {
     final strip = widget.strip;
-    if (widget.reportVisibleRange) noteBuiltIndex(index);
+    noteBuiltIndex(index);
+    final vertical = geometry._vertical;
+    final first = line == 0;
+    final last = line == geometry.lineCount - 1;
+    // Across: the first line's chip sits at its cell's far end, the last
+    // line's at its near end, each half a line gap from the inner edge; inner
+    // and single lines are centred. Along the main axis the chip is centred.
+    final halfGap = geometry.crossAxisGap / 2;
+    final crossStartGap = last && !first ? halfGap : 0.0;
+    final crossEndGap = first && !last ? halfGap : 0.0;
+    final crossAlignment = first == last ? 0.0 : (first ? 1.0 : -1.0);
+    final key = position < geometry.visibleMainAxisCount
+        ? ValueKey<String>(
+            vertical
+                ? 'layout.chip.$position.$line'
+                : 'layout.chip.$line.$position',
+          )
+        : null;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => strip.onSelect(item.id),
       child: Padding(
-        padding: chipPadding,
+        padding: vertical
+            ? EdgeInsets.only(left: crossStartGap, right: crossEndGap)
+            : EdgeInsets.only(top: crossStartGap, bottom: crossEndGap),
         child: Align(
-          alignment: alignment,
+          alignment: vertical
+              ? Alignment(crossAlignment, 0)
+              : Alignment(0, crossAlignment),
           child: SizedBox(
-            key: column < geometry.chipsPerRow
-                ? ValueKey<String>('layout.chip.$row.$column')
-                : null,
+            key: key,
             width: geometry.chipWidth,
             height: geometry.chipHeight,
             child: widget.chipBuilder(
