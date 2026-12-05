@@ -76,6 +76,12 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
         AdaptiveRegionStack(
           layout: layout,
           builders: {
+            // Containers: keyed boxes that carry no drawing, so every region
+            // the module returns has a widget (their children are siblings).
+            'stripRow': (context, region) => const SizedBox.shrink(),
+            if (layout.has('controlsRow'))
+              'controlsRow': (context, region) => const SizedBox.shrink(),
+            'columnFooter': (context, region) => const SizedBox.shrink(),
             'filmstrip': (context, region) => PhotoStripRow(
               strip: surface.strip,
               geometry: PhotoStripRowGeometry.fromLayout(layout),
