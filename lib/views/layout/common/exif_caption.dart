@@ -55,6 +55,8 @@ class ExifCaption extends StatelessWidget {
     this.titleStyle,
     this.detailStyle,
     this.detailGap = 4,
+    this.lineGap,
+    this.chromeScale,
     required this.titleFontSize,
     required this.detailFontSize,
     required this.metaFontSize,
@@ -98,6 +100,16 @@ class ExifCaption extends StatelessWidget {
   /// (darkroom `padding-top:4px`, paper `margin-top:5px`).
   /// [ExifCaptionVariant.joined] only.
   final double detailGap;
+
+  /// `layout.spacing.space1`: the gap between every two caption lines (the
+  /// rule counts as a line), as the layout module stacks the caption block.
+  /// Transitional: becomes required and replaces [detailGap] once every
+  /// surface passes it.
+  final double? lineGap;
+
+  /// `layout.sizeClass.chromeScale`: the rule is the layout module's caption
+  /// rule width times this. Transitional: becomes required.
+  final double? chromeScale;
 
   @override
   Widget build(BuildContext context) {
@@ -155,7 +167,8 @@ class ExifCaption extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: titleBase.merge(titleStyle),
             ),
-          if (name != null && line != null) SizedBox(height: detailGap),
+          if (name != null && line != null)
+            SizedBox(height: lineGap ?? detailGap),
           if (line != null)
             Text(
               line,

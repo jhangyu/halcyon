@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/app_state.dart';
 import '../models/status_message.dart';
+import 'layout/common/adaptive_geometry.dart' show statusToastBaseHeight;
 
 /// The transient status toast, replacing SnackBar. It fills the layout's
 /// `statusToast` region (top centre of the viewport): the surface places it
@@ -42,10 +43,6 @@ class StatusLine extends StatefulWidget {
   /// file name plus an OS error such as `No such file or directory (errno 2)`.
   static const failureVisibleDuration = Duration(seconds: 5);
   static const fadeDuration = Duration(milliseconds: 500);
-
-  /// The `statusToast` region height at chrome scale 1 (the layout module's
-  /// toast height). The toast reads its scale as region height / this.
-  static const double barBaseHeight = 32;
 
   /// Lengths at chrome scale 1, multiplied by the scale.
   static const double textBaseSize = 13;
@@ -126,7 +123,7 @@ class _StatusLineState extends State<StatusLine> {
         );
         // Every length is its s = 1 value times the layout's chrome scale,
         // which is the region height over its s = 1 height.
-        final scale = barHeight / StatusLine.barBaseHeight;
+        final scale = barHeight / statusToastBaseHeight;
         final fontSize = StatusLine.textBaseSize * scale;
         final gap = StatusLine.gapBase * scale;
         final buttonStyle = TextButton.styleFrom(
