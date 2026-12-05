@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import '../common/adaptive_geometry.dart';
 import 'paper_geometry.dart';
 import 'paper_palette.dart';
 
@@ -34,6 +35,13 @@ class PaperEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final palette = PaperPalette.of(context);
+    final windowSize = MediaQuery.sizeOf(context);
+    // The chrome scale does not depend on the input kind.
+    final scale = sizeClassFor(
+      windowSize.width,
+      windowSize.height,
+      InputKind.pointer,
+    ).chromeScale;
 
     return Center(
       child: Column(
@@ -42,16 +50,22 @@ class PaperEmptyState extends StatelessWidget {
           // Empty mount at the photo's own 3:2 (mockup `.mount`, 432x288).
           Container(
             key: mountKey,
-            width: PaperGeometryTokens.welcomeMountWidth,
-            height: PaperGeometryTokens.welcomeMountHeight,
+            width: PaperGeometryTokens.welcomeMountWidth * scale,
+            height: PaperGeometryTokens.welcomeMountHeight * scale,
             decoration: BoxDecoration(
               color: colors.surface,
-              boxShadow: const [
-                BoxShadow(color: Color(0x38000000), blurRadius: 34, offset: Offset(0, 12)),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0x38000000),
+                  blurRadius: 34 * scale,
+                  offset: Offset(0, 12 * scale),
+                ),
               ],
             ),
             child: Padding(
-              padding: const EdgeInsets.all(PaperGeometryTokens.welcomeMountInnerPadding),
+              padding: EdgeInsets.all(
+                PaperGeometryTokens.welcomeMountInnerPadding * scale,
+              ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: Border.all(
@@ -62,35 +76,35 @@ class PaperEmptyState extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: PaperGeometryTokens.welcomeTitleTopGap),
+          SizedBox(height: PaperGeometryTokens.welcomeTitleTopGap * scale),
           Text(
             'No folder open',
             style: TextStyle(
               fontFamily: 'serif',
-              fontSize: PaperGeometryTokens.welcomeTitleFontSize,
+              fontSize: PaperGeometryTokens.welcomeTitleFontSize * scale,
               fontWeight: FontWeight.w600,
               color: colors.onSurface,
             ),
           ),
-          const SizedBox(height: PaperGeometryTokens.welcomeBodyTopGap),
+          SizedBox(height: PaperGeometryTokens.welcomeBodyTopGap * scale),
           SizedBox(
-            width: PaperGeometryTokens.welcomeBodyWidth,
+            width: PaperGeometryTokens.welcomeBodyWidth * scale,
             child: Text(
               'Open a folder of RAW or JPEG files to browse it, star the '
               'keepers, mark the rejects, then copy or move what you kept.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: PaperGeometryTokens.welcomeBodyFontSize,
+                fontSize: PaperGeometryTokens.welcomeBodyFontSize * scale,
                 height: PaperGeometryTokens.welcomeBodyLineHeight,
                 color: colors.onSurfaceVariant,
               ),
             ),
           ),
           Container(
-            width: PaperGeometryTokens.welcomeRuleWidth,
-            height: PaperGeometryTokens.ruleHeight,
-            margin: const EdgeInsets.symmetric(
-              vertical: PaperGeometryTokens.welcomeRuleVerticalMargin,
+            width: PaperGeometryTokens.welcomeRuleWidth * scale,
+            height: PaperGeometryTokens.ruleHeight * scale,
+            margin: EdgeInsets.symmetric(
+              vertical: PaperGeometryTokens.welcomeRuleVerticalMargin * scale,
             ),
             color: colors.outlineVariant,
           ),
@@ -102,10 +116,10 @@ class PaperEmptyState extends StatelessWidget {
               backgroundColor: colors.primary,
               foregroundColor: palette.accentInk,
             ),
-            icon: const Icon(Icons.folder_open, size: 16),
+            icon: Icon(Icons.folder_open, size: 16 * scale),
             label: const Text('Open Folder'),
           ),
-          const SizedBox(height: PaperGeometryTokens.welcomeHintTopGap),
+          SizedBox(height: PaperGeometryTokens.welcomeHintTopGap * scale),
           // The keyboard shortcut, on its own centred line — never sharing a
           // row with the button (see class doc).
           Text.rich(
@@ -122,9 +136,9 @@ class PaperEmptyState extends StatelessWidget {
               ],
             ),
             key: hintKey,
-            style: const TextStyle(
-              fontSize: PaperGeometryTokens.welcomeHintFontSize,
-              letterSpacing: 0.5,
+            style: TextStyle(
+              fontSize: PaperGeometryTokens.welcomeHintFontSize * scale,
+              letterSpacing: 0.5 * scale,
             ),
           ),
         ],
