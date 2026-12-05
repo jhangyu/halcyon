@@ -5,7 +5,7 @@ import '../common/adaptive_geometry.dart';
 import '../common/adaptive_region_stack.dart';
 import '../common/gutter_scaffold.dart';
 import '../common/photo_viewport.dart';
-import '../common/resizable_column.dart';
+import '../common/resizable_column.dart' show StripSizeDrag;
 import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'darkroom_column.dart' show DarkroomFilmstrip, DarkroomRailButton;
@@ -60,6 +60,8 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
     );
     final palette = DarkroomPalette.of(context);
     final colors = Theme.of(context).colorScheme;
+    final handleHitWidth =
+        DarkroomGeometryTokens.handleHitWidth * layout.sizeClass.chromeScale;
     void resize(double delta) => onStripSizeDelta(delta, layout);
 
     return GutterScaffold(
@@ -81,6 +83,8 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
       ),
       columnSlotKey: AdaptiveRegionStack.keyFor('bar'),
       onWidthDelta: resize,
+      innerHandleHitWidth: handleHitWidth,
+      outerHandleHitWidth: handleHitWidth,
       column: DecoratedBox(
         decoration: BoxDecoration(
           color: colors.surface,
@@ -142,20 +146,6 @@ class _DarkroomMobileSurfaceState extends State<DarkroomMobileSurface>
                   )
                 : const SizedBox.shrink(),
           },
-        ),
-        // Above the filmstrip, which spans the bar's top edge and would
-        // otherwise swallow the grip.
-        Positioned.fromRect(
-          rect: _rectOf(layout['bar']),
-          child: Stack(
-            children: [
-              ColumnResizeHandle(
-                axis: layout.strip.axis,
-                hitWidth: DarkroomGeometryTokens.handleHitWidth,
-                onWidthDelta: resize,
-              ),
-            ],
-          ),
         ),
       ],
     );
