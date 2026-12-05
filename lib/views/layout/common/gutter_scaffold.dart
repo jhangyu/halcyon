@@ -11,13 +11,14 @@ import 'adaptive_region_stack.dart';
 /// - [StripAxis.horizontal]: the portrait bottom bar; the viewport ends where
 ///   the bar starts, and the bar is resized by dragging its top edge.
 ///
-/// An optional outer handle strip extends the resize hit region past the
-/// column's right edge (or above the bar's top edge).
+/// The resize hit region straddles the dragged edge: [innerHandleHitWidth]
+/// over the column (or bar), [outerHandleHitWidth] past it, painted above
+/// everything else.
 ///
 /// The viewport slot is the one widget keyed `layout.viewport`.
 ///
 /// Stack order (load-bearing for hit testing; later children win):
-/// viewport, [overlays], column slot, [overlaysAboveColumn], outer handle.
+/// viewport, [overlays], column slot, [overlaysAboveColumn], resize handle.
 /// The column slot is keyed by [columnSlotKey]: an unkeyed `Positioned` can be
 /// reconciled against a sibling and silently destroy the live pan recognizer.
 class GutterScaffold extends StatelessWidget {
@@ -33,6 +34,7 @@ class GutterScaffold extends StatelessWidget {
     this.overlays = const <Widget>[],
     this.overlaysAboveColumn = const <Widget>[],
     this.outerHandleHitWidth,
+    this.innerHandleHitWidth,
     this.outerHandleKey,
   });
 
@@ -64,11 +66,18 @@ class GutterScaffold extends StatelessWidget {
   /// Thickness of the outer half of the resize hit region, right of the
   /// column (or above the bar). Null: no outer half.
   final double? outerHandleHitWidth;
+
+  /// Thickness of the inner half, over the column's right edge (or the bar's
+  /// top edge). Null: no inner half.
+  final double? innerHandleHitWidth;
+
+  /// Key on the resize hit region.
   final Key? outerHandleKey;
 
   @override
   Widget build(BuildContext context) {
-    final outerWidth = outerHandleHitWidth;
+    final outerWidth = outerHandleHitWidth ?? 0;
+    final innerWidth = innerHandleHitWidth ?? 0;
     return Stack(
       children: [
         Positioned.fromRect(
@@ -83,18 +92,21 @@ class GutterScaffold extends StatelessWidget {
           child: column,
         ),
         ...overlaysAboveColumn,
-        if (outerWidth != null)
-          // The column clips, so it cannot hit-test past its own edge;
-          // without this strip a pointer-down just outside the grip lands in
-          // the viewport and becomes an image pan instead of a resize. It
-          // paints nothing and forwards the same deltas the grip does.
+        // The resize hit region straddles the dragged edge and is the LAST
+        // child, so it paints and hit-tests above every region the column or
+        // bar draws (a filmstrip at the bar's top edge would otherwise take
+        // every pointer). The column clips, so its own children cannot
+        // hit-test past its edge; without the outer half a pointer-down just
+        // outside the grip lands in the viewport and becomes an image pan.
+        // It paints nothing and forwards the drag deltas.
+        if (outerWidth + innerWidth > 0)
           switch (axis) {
             StripAxis.vertical => Positioned(
               key: outerHandleKey,
-              left: columnRect.right,
+              left: columnRect.right - innerWidth,
               top: columnRect.top,
               height: columnRect.height,
-              width: outerWidth,
+              width: innerWidth + outerWidth,
               child: _ColumnResizeHitRegion(
                 axis: axis,
                 behavior: HitTestBehavior.opaque,
@@ -106,7 +118,7 @@ class GutterScaffold extends StatelessWidget {
               left: columnRect.left,
               top: columnRect.top - outerWidth,
               width: columnRect.width,
-              height: outerWidth,
+              height: outerWidth + innerWidth,
               child: _ColumnResizeHitRegion(
                 axis: axis,
                 behavior: HitTestBehavior.opaque,
