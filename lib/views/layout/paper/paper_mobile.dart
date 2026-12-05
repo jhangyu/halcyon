@@ -245,13 +245,20 @@ class PaperMobileEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final palette = PaperPalette.of(context);
+    final windowSize = MediaQuery.sizeOf(context);
+    // The chrome scale does not depend on the input kind.
+    final scale = sizeClassFor(
+      windowSize.width,
+      windowSize.height,
+      InputKind.pointer,
+    ).chromeScale;
 
     return ColoredBox(
       color: colors.surface,
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: PaperGeometryTokens.mobileWelcomeSidePadding,
+          padding: EdgeInsets.symmetric(
+            horizontal: PaperGeometryTokens.mobileWelcomeSidePadding * scale,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -259,21 +266,21 @@ class PaperMobileEmptyState extends StatelessWidget {
               // .mwelcome .mount: 300x200, the photo's own 3:2.
               Container(
                 key: mountKey,
-                width: PaperGeometryTokens.mobileWelcomeMountWidth,
-                height: PaperGeometryTokens.mobileWelcomeMountHeight,
+                width: PaperGeometryTokens.mobileWelcomeMountWidth * scale,
+                height: PaperGeometryTokens.mobileWelcomeMountHeight * scale,
                 decoration: BoxDecoration(
                   color: colors.surface,
-                  boxShadow: const [
+                  boxShadow: [
                     BoxShadow(
-                      color: Color(0x38000000),
-                      blurRadius: 34,
-                      offset: Offset(0, 12),
+                      color: const Color(0x38000000),
+                      blurRadius: 34 * scale,
+                      offset: Offset(0, 12 * scale),
                     ),
                   ],
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(
-                    PaperGeometryTokens.mobileWelcomeMountInnerPadding,
+                  padding: EdgeInsets.all(
+                    PaperGeometryTokens.mobileWelcomeMountInnerPadding * scale,
                   ),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -282,20 +289,21 @@ class PaperMobileEmptyState extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(
-                height: PaperGeometryTokens.mobileWelcomeTitleTopGap,
+              SizedBox(
+                height: PaperGeometryTokens.mobileWelcomeTitleTopGap * scale,
               ),
               Text(
                 'No folder open',
                 style: TextStyle(
                   fontFamily: 'serif',
-                  fontSize: PaperGeometryTokens.mobileWelcomeTitleFontSize,
+                  fontSize:
+                      PaperGeometryTokens.mobileWelcomeTitleFontSize * scale,
                   fontWeight: FontWeight.w600,
                   color: colors.onSurface,
                 ),
               ),
-              const SizedBox(
-                height: PaperGeometryTokens.mobileWelcomeBodyTopGap,
+              SizedBox(
+                height: PaperGeometryTokens.mobileWelcomeBodyTopGap * scale,
               ),
               Text(
                 'Open a folder of RAW or JPEG files to browse it, star the '
@@ -303,16 +311,19 @@ class PaperMobileEmptyState extends StatelessWidget {
                 'kept.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: PaperGeometryTokens.mobileWelcomeBodyFontSize,
+                  fontSize:
+                      PaperGeometryTokens.mobileWelcomeBodyFontSize * scale,
                   height: PaperGeometryTokens.mobileWelcomeBodyLineHeight,
                   color: colors.onSurfaceVariant,
                 ),
               ),
               Container(
-                width: PaperGeometryTokens.mobileWelcomeRuleWidth,
-                height: PaperGeometryTokens.ruleHeight,
-                margin: const EdgeInsets.symmetric(
-                  vertical: PaperGeometryTokens.mobileWelcomeRuleVerticalMargin,
+                width: PaperGeometryTokens.mobileWelcomeRuleWidth * scale,
+                height: PaperGeometryTokens.ruleHeight * scale,
+                margin: EdgeInsets.symmetric(
+                  vertical:
+                      PaperGeometryTokens.mobileWelcomeRuleVerticalMargin *
+                      scale,
                 ),
                 color: colors.outlineVariant,
               ),
@@ -324,16 +335,22 @@ class PaperMobileEmptyState extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: palette.accentInk,
-                  minimumSize: const Size(
+                  minimumSize: Size(
                     0,
-                    PaperGeometryTokens.mobileWelcomeButtonMinimumHeight,
-                  ), // 44pt touch-target floor
+                    PaperGeometryTokens.mobileWelcomeButtonMinimumHeight *
+                        scale,
+                  ), // 44pt touch-target floor, scaled with the chrome
+                  textStyle: TextStyle(
+                    fontSize:
+                        Theme.of(context).textTheme.labelLarge!.fontSize! *
+                        scale,
+                  ),
                 ),
-                icon: const Icon(Icons.folder_open, size: 16),
+                icon: Icon(Icons.folder_open, size: 16 * scale),
                 label: const Text('Open Folder'),
               ),
-              const SizedBox(
-                height: PaperGeometryTokens.mobileWelcomeHintTopGap,
+              SizedBox(
+                height: PaperGeometryTokens.mobileWelcomeHintTopGap * scale,
               ),
               // No keyboard-shortcut prefix on mobile (mockup: `.drop` has
               // no leading `⌘O` here, unlike the desktop welcome screen).
@@ -341,8 +358,9 @@ class PaperMobileEmptyState extends StatelessWidget {
                 'or drop a folder onto the window',
                 key: hintKey,
                 style: TextStyle(
-                  fontSize: PaperGeometryTokens.mobileWelcomeHintFontSize,
-                  letterSpacing: 0.5,
+                  fontSize:
+                      PaperGeometryTokens.mobileWelcomeHintFontSize * scale,
+                  letterSpacing: 0.5 * scale,
                   color: palette.textFaint,
                 ),
               ),
