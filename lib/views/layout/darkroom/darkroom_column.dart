@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
 import '../common/anchored_scroll.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import '../main_surface.dart';
@@ -169,26 +170,17 @@ class _DarkroomColumnState extends State<DarkroomColumn>
           ),
         ),
         // 5px painted drag handle, wider hit region for reliability.
-        Positioned(
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: DarkroomGeometryTokens.handleHitWidth,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanUpdate: (details) => widget.onWidthDelta(details.delta.dx),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Container(
-                  key: const ValueKey<String>('darkroom-grip'),
-                  width: DarkroomGeometryTokens.handleGripWidth,
-                  height: double.infinity,
-                  color: Theme.of(context).colorScheme.outline
-                      .withValues(alpha: 0.0),
-                ),
-              ),
+        ColumnResizeHandle(
+          hitWidth: DarkroomGeometryTokens.handleHitWidth,
+          onWidthDelta: widget.onWidthDelta,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              key: const ValueKey<String>('darkroom-grip'),
+              width: DarkroomGeometryTokens.handleGripWidth,
+              height: double.infinity,
+              color: Theme.of(context).colorScheme.outline
+                  .withValues(alpha: 0.0),
             ),
           ),
         ),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
 import '../common/exif_caption.dart';
+import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
 import '../main_surface.dart';
 import 'darkroom_geometry.dart';
@@ -152,112 +153,93 @@ class DarkroomMobileSurface extends StatelessWidget {
           ),
           const SizedBox(height: DarkroomGeometryTokens.mobileActionRowGap),
           Expanded(
-            child: RepaintBoundary(
-              child: ListView.builder(
-                key: const ValueKey<String>('darkroom-mobile-tiles'),
-                scrollDirection: Axis.horizontal,
-                itemCount: strip.items.length,
-                itemBuilder: (context, index) {
-                  final item = strip.items[index];
-                  final isSelected = item.id == strip.selectedId;
-                  final width = isSelected
-                      ? DarkroomGeometryTokens.mobileTileSelectedWidth
-                      : DarkroomGeometryTokens.mobileTileWidth;
-                  final height = isSelected
-                      ? DarkroomGeometryTokens.mobileTileSelectedHeight
-                      : DarkroomGeometryTokens.mobileTileHeight;
-                  return Padding(
-                    padding: const EdgeInsets.only(
-                      right: DarkroomGeometryTokens.mobileTileSpacing,
-                    ),
-                    // A horizontal ListView tightens its cross-axis (height)
-                    // constraint to the viewport's full cross extent — so the
-                    // tile's explicit height would silently be overridden to
-                    // fill the strip instead of drawing at 44/52px. `Align`
-                    // is what lets a child size itself BELOW a tight incoming
-                    // constraint (it centers its child at the child's own
-                    // requested size rather than forcing the child to fill).
-                    child: Align(
-                      alignment: Alignment.center,
-                      child: GestureDetector(
-                        key: ValueKey<String>(
-                          'darkroom-mobile-tile-tap-${item.id}',
-                        ),
-                        onTap: () => strip.onSelect(item.id),
-                        child: Container(
-                          key: ValueKey<String>(
-                            'darkroom-mobile-tile-${item.id}',
-                          ),
-                          width: width,
-                          height: height,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(
-                              DarkroomGeometryTokens.mobileTileRadius,
-                            ),
-                            border: isSelected
-                                ? Border.all(
-                                    color: colors.primary,
-                                    width: DarkroomGeometryTokens
-                                        .mobileTileSelectedBorderWidth,
-                                  )
-                                : null,
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              ColorFiltered(
-                                colorFilter: isSelected
-                                    ? const ColorFilter.mode(
-                                        Colors.transparent,
-                                        BlendMode.multiply,
-                                      )
-                                    : ColorFilter.matrix(_desaturateDim),
-                                child: StripTile(
-                                  strip: strip,
-                                  id: item.id,
-                                  builder: (context, payload) => PhotoThumbnail(
-                                    payload: payload,
-                                    width: DarkroomGeometryTokens
-                                        .mobileTileDecodeEdge,
-                                    height:
-                                        DarkroomGeometryTokens
-                                            .mobileTileDecodeEdge /
-                                        DarkroomGeometryTokens.chipAspect,
-                                    borderRadius: 0,
-                                  ),
-                                ),
-                              ),
-                              if (item.status != PhotoStatus.unmarked)
-                                Positioned(
-                                  right: DarkroomGeometryTokens
-                                      .mobileTileStatusDotInset,
-                                  top: DarkroomGeometryTokens
-                                      .mobileTileStatusDotInset,
-                                  child: Container(
-                                    width: DarkroomGeometryTokens
-                                        .mobileTileStatusDotSize,
-                                    height: DarkroomGeometryTokens
-                                        .mobileTileStatusDotSize,
-                                    decoration: BoxDecoration(
-                                      color: item.status == PhotoStatus.starred
-                                          ? palette.star
-                                          : colors.error,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+            // `reportVisibleRange: false` keeps today's behaviour: this strip
+            // does not report its visible range.
+            child: PhotoStripRow(
+              strip: strip,
+              reportVisibleRange: false,
+              listKey: const ValueKey<String>('darkroom-mobile-tiles'),
+              chipBuilder: (context, item, isSelected) =>
+                  _buildTile(item, isSelected, strip, palette, colors),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTile(
+    PhotoItem item,
+    bool isSelected,
+    PhotoStripModel strip,
+    DarkroomPalette palette,
+    ColorScheme colors,
+  ) {
+    final width = isSelected
+        ? DarkroomGeometryTokens.mobileTileSelectedWidth
+        : DarkroomGeometryTokens.mobileTileWidth;
+    final height = isSelected
+        ? DarkroomGeometryTokens.mobileTileSelectedHeight
+        : DarkroomGeometryTokens.mobileTileHeight;
+    return GestureDetector(
+      key: ValueKey<String>('darkroom-mobile-tile-tap-${item.id}'),
+      onTap: () => strip.onSelect(item.id),
+      child: Container(
+        key: ValueKey<String>('darkroom-mobile-tile-${item.id}'),
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(
+            DarkroomGeometryTokens.mobileTileRadius,
+          ),
+          border: isSelected
+              ? Border.all(
+                  color: colors.primary,
+                  width: DarkroomGeometryTokens.mobileTileSelectedBorderWidth,
+                )
+              : null,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColorFiltered(
+              colorFilter: isSelected
+                  ? const ColorFilter.mode(
+                      Colors.transparent,
+                      BlendMode.multiply,
+                    )
+                  : ColorFilter.matrix(_desaturateDim),
+              child: StripTile(
+                strip: strip,
+                id: item.id,
+                builder: (context, payload) => PhotoThumbnail(
+                  payload: payload,
+                  width: DarkroomGeometryTokens.mobileTileDecodeEdge,
+                  height:
+                      DarkroomGeometryTokens.mobileTileDecodeEdge /
+                      DarkroomGeometryTokens.chipAspect,
+                  borderRadius: 0,
+                ),
+              ),
+            ),
+            if (item.status != PhotoStatus.unmarked)
+              Positioned(
+                right: DarkroomGeometryTokens.mobileTileStatusDotInset,
+                top: DarkroomGeometryTokens.mobileTileStatusDotInset,
+                child: Container(
+                  width: DarkroomGeometryTokens.mobileTileStatusDotSize,
+                  height: DarkroomGeometryTokens.mobileTileStatusDotSize,
+                  decoration: BoxDecoration(
+                    color: item.status == PhotoStatus.starred
+                        ? palette.star
+                        : colors.error,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

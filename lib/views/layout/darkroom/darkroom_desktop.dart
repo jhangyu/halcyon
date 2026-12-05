@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/photo_item.dart';
 import '../common/exif_caption.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_viewport.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
@@ -60,15 +61,12 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
     // R-2: the photo's left edge IS the column's right edge, at every width.
     final viewportLeft = columnWidth;
 
-    return Stack(
-      children: [
-        Positioned(
-          left: viewportLeft,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          child: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
-        ),
+    return GutterScaffold(
+      columnWidth: columnWidth,
+      columnSlotKey: const ValueKey<String>('darkroom.column.slot'),
+      onWidthDelta: onWidthDelta,
+      viewport: DecodeSizeFreeze(frozen: dragActive, child: surface.viewport),
+      overlays: [
         // R4 EXIF caption, floating over the photo — desktop: bottom-left.
         Positioned(
           left: viewportLeft + DarkroomGeometryTokens.captionInsetLeft,
@@ -92,8 +90,7 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
                 letterSpacing: 0.01 * 11,
                 color: palette.photoInkDim,
               ),
-              detailGap: DarkroomGeometryTokens
-                  .captionDetailGap, // mockup padding-top:4px
+              detailGap: DarkroomGeometryTokens.captionDetailGap,
             ),
           ),
         ),
@@ -109,20 +106,15 @@ class _DarkroomDesktopSurfaceState extends State<DarkroomDesktopSurface>
           top: DarkroomGeometryTokens.toastTop,
           child: surface.statusOverlay,
         ),
-        // The wordless picture column. It owns [0, columnWidth]; the photo
-        // owns the rest. Nothing is covered.
-        Positioned(
-          key: const ValueKey<String>('darkroom.column.slot'),
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: columnWidth,
-          child: DarkroomColumn(
-            surface: surface,
-            width: columnWidth,
-            onWidthDelta: onWidthDelta,
-          ),
-        ),
+      ],
+      // The wordless picture column owns [0, columnWidth]; the photo owns the
+      // rest. Nothing is covered.
+      column: DarkroomColumn(
+        surface: surface,
+        width: columnWidth,
+        onWidthDelta: onWidthDelta,
+      ),
+      overlaysAboveColumn: [
         // Star/trash verdict cluster — floating over the photo, right-anchored,
         // so it is unaffected by the column width.
         Positioned(

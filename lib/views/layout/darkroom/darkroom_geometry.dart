@@ -79,7 +79,6 @@ abstract final class DarkroomGeometryTokens {
   static const double mobileTileSelectedHeight = 52.0;
   static const double mobileTileWidth = 66.0;
   static const double mobileTileHeight = 44.0;
-  static const double mobileTileSpacing = 6.0;
   static const double mobileTileRadius = 3.0;
   static const double mobileTileSelectedBorderWidth = 1.0;
   static const double mobileTileDecodeEdge = 200.0;
