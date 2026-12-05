@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
+import 'paper_geometry.dart';
 import 'paper_palette.dart';
 
 /// The `paper` theme's welcome screen — the state the app opens in (mockup
@@ -41,8 +42,8 @@ class PaperEmptyState extends StatelessWidget {
           // Empty mount at the photo's own 3:2 (mockup `.mount`, 432x288).
           Container(
             key: mountKey,
-            width: 432,
-            height: 288,
+            width: PaperGeometryTokens.welcomeMountWidth,
+            height: PaperGeometryTokens.welcomeMountHeight,
             decoration: BoxDecoration(
               color: colors.surface,
               boxShadow: const [
@@ -50,7 +51,7 @@ class PaperEmptyState extends StatelessWidget {
               ],
             ),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(PaperGeometryTokens.welcomeMountInnerPadding),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: Border.all(
@@ -61,30 +62,36 @@ class PaperEmptyState extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 36),
+          const SizedBox(height: PaperGeometryTokens.welcomeTitleTopGap),
           Text(
             'No folder open',
             style: TextStyle(
               fontFamily: 'serif',
-              fontSize: 21,
+              fontSize: PaperGeometryTokens.welcomeTitleFontSize,
               fontWeight: FontWeight.w600,
               color: colors.onSurface,
             ),
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: PaperGeometryTokens.welcomeBodyTopGap),
           SizedBox(
-            width: 392,
+            width: PaperGeometryTokens.welcomeBodyWidth,
             child: Text(
               'Open a folder of RAW or JPEG files to browse it, star the '
               'keepers, mark the rejects, then copy or move what you kept.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, height: 1.65, color: colors.onSurfaceVariant),
+              style: TextStyle(
+                fontSize: PaperGeometryTokens.welcomeBodyFontSize,
+                height: PaperGeometryTokens.welcomeBodyLineHeight,
+                color: colors.onSurfaceVariant,
+              ),
             ),
           ),
           Container(
-            width: 44,
-            height: 1,
-            margin: const EdgeInsets.symmetric(vertical: 20),
+            width: PaperGeometryTokens.welcomeRuleWidth,
+            height: PaperGeometryTokens.ruleHeight,
+            margin: const EdgeInsets.symmetric(
+              vertical: PaperGeometryTokens.welcomeRuleVerticalMargin,
+            ),
             color: colors.outlineVariant,
           ),
           // Alone on its own row — the structural rule above.
@@ -98,7 +105,7 @@ class PaperEmptyState extends StatelessWidget {
             icon: const Icon(Icons.folder_open, size: 16),
             label: const Text('Open Folder'),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: PaperGeometryTokens.welcomeHintTopGap),
           // The keyboard shortcut, on its own centred line — never sharing a
           // row with the button (see class doc).
           Text.rich(
@@ -115,7 +122,10 @@ class PaperEmptyState extends StatelessWidget {
               ],
             ),
             key: hintKey,
-            style: const TextStyle(fontSize: 10.5, letterSpacing: 0.5),
+            style: const TextStyle(
+              fontSize: PaperGeometryTokens.welcomeHintFontSize,
+              letterSpacing: 0.5,
+            ),
           ),
         ],
       ),

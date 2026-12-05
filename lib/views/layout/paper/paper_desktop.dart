@@ -7,6 +7,7 @@ import '../common/anchored_scroll.dart';
 import '../common/exif_caption.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
+import 'paper_geometry.dart';
 import 'paper_palette.dart';
 import '../common/resizable_column.dart';
 import '../main_surface.dart';
@@ -14,9 +15,6 @@ import '../main_surface.dart';
 /// Drag range for the `paper` gutter (R9): 40 floor, 90 default/rest, 200
 /// ceiling — `docs/logs/2026-09-01/mockup/paper/NOTES.md` "The drag range is
 /// 40-200, default 90".
-const double kPaperColumnMinWidth = 40.0;
-const double kPaperColumnRestWidth = 90.0;
-const double kPaperColumnMaxWidth = 200.0;
 
 /// The chip size at the 90px RESTING width. USER RULING R-1
 /// (`docs/logs/2026-09-03/theme-parity-contract.md`) OVERRIDES the paper
@@ -24,17 +22,12 @@ const double kPaperColumnMaxWidth = 200.0;
 /// the strip." (`docs/logs/2026-09-01/mockup/paper/NOTES.md:183-184`): 74 is
 /// the chip size AT 90, not a ceiling. Above 90 the chip grows with the
 /// column, the way `darkroom` already does. Do not "restore" the pin.
-const double kPaperChipRestWidth = 74.0;
-const double kPaperChipAspect = 74 / 49;
 
 /// The chip size at the R9 floor (mockup frame 3: "chip scales down to
 /// 31x21").
-const double kPaperChipFloorWidth = 31.0;
-const double kPaperChipFloorHeight = 21.0;
 
 /// The width at which a second column appears (NOTES.md sweep table:
 /// "Column count changes exactly once, at w=171").
-const double kPaperTwoColumnWidth = 171.0;
 
 /// Test key on the width-readout badge shown while a drag is in flight
 /// (mockup `.widthbadge`).
@@ -63,7 +56,6 @@ const List<Shadow> _overShadows = <Shadow>[
 
 /// Vertical gap between filmstrip rows, in both the in-gutter strip and the
 /// floating overlay strip (mockup `.stripbody` / `.floatstrip`).
-const double kPaperStripGap = 7.0;
 
 /// Outer padding of the chip grid on all four sides at and above the resting
 /// width. Chosen so the derived ONE-column cell width is exactly
@@ -72,7 +64,6 @@ const double kPaperStripGap = 7.0;
 /// ((171 - 2*8 - 7) / 2 = 74): the scaling curve is therefore continuous at 90
 /// and never shrinks a chip below its resting size when the second column
 /// appears.
-const double kPaperGridPadding = 8.0;
 
 /// Rendered chip width at a given gutter width — a CONTINUOUS function of the
 /// live drag width across the whole 40-200 range (R-1).
@@ -92,16 +83,16 @@ const double kPaperGridPadding = 8.0;
 /// same arithmetic for its grid; that file is deliberately NOT refactored into
 /// a shared helper here, see docs/logs/2026-09-03/plan-paper.md Task 1).
 double paperChipWidthFor(double width) {
-  if (width >= kPaperTwoColumnWidth) {
-    return (width - 2 * kPaperGridPadding - kPaperStripGap) / 2;
+  if (width >= PaperGeometryTokens.twoColumnWidth) {
+    return (width - 2 * PaperGeometryTokens.gridPadding - PaperGeometryTokens.stripGap) / 2;
   }
-  if (width >= kPaperColumnRestWidth) {
-    return width - 2 * kPaperGridPadding;
+  if (width >= PaperGeometryTokens.columnRestWidth) {
+    return width - 2 * PaperGeometryTokens.gridPadding;
   }
-  final t = ((width - kPaperColumnMinWidth) /
-          (kPaperColumnRestWidth - kPaperColumnMinWidth))
+  final t = ((width - PaperGeometryTokens.columnMinWidth) /
+          (PaperGeometryTokens.columnRestWidth - PaperGeometryTokens.columnMinWidth))
       .clamp(0.0, 1.0);
-  return kPaperChipFloorWidth + t * (kPaperChipRestWidth - kPaperChipFloorWidth);
+  return PaperGeometryTokens.chipFloorWidth + t * (PaperGeometryTokens.chipRestWidth - PaperGeometryTokens.chipFloorWidth);
 }
 
 /// Rendered chip height. At and above rest it is derived from the width at the
@@ -109,14 +100,14 @@ double paperChipWidthFor(double width) {
 /// makes the aspect drift slightly (31/21 vs 74/49) — hence
 /// [paperChipAspectFor] rather than one constant fed to the grid delegate.
 double paperChipHeightFor(double width) {
-  if (width >= kPaperColumnRestWidth) {
-    return paperChipWidthFor(width) / kPaperChipAspect;
+  if (width >= PaperGeometryTokens.columnRestWidth) {
+    return paperChipWidthFor(width) / PaperGeometryTokens.chipAspect;
   }
-  final t = ((width - kPaperColumnMinWidth) /
-          (kPaperColumnRestWidth - kPaperColumnMinWidth))
+  final t = ((width - PaperGeometryTokens.columnMinWidth) /
+          (PaperGeometryTokens.columnRestWidth - PaperGeometryTokens.columnMinWidth))
       .clamp(0.0, 1.0);
-  const restHeight = kPaperChipRestWidth / kPaperChipAspect;
-  return kPaperChipFloorHeight + t * (restHeight - kPaperChipFloorHeight);
+  const restHeight = PaperGeometryTokens.chipRestWidth / PaperGeometryTokens.chipAspect;
+  return PaperGeometryTokens.chipFloorHeight + t * (restHeight - PaperGeometryTokens.chipFloorHeight);
 }
 
 /// The `childAspectRatio` for the chip grid at a given gutter width.
@@ -131,7 +122,7 @@ double paperChipAspectFor(double width) =>
 double paperGridPaddingFor(double width) {
   final columns = paperColumnsFor(width);
   final content =
-      columns * paperChipWidthFor(width) + kPaperStripGap * (columns - 1);
+      columns * paperChipWidthFor(width) + PaperGeometryTokens.stripGap * (columns - 1);
   return math.max(0.0, (width - content) / 2);
 }
 
@@ -140,11 +131,11 @@ double paperGridPaddingFor(double width) {
 /// arithmetic in [_PaperColumnState.didUpdateWidget] cannot drift from the
 /// layout it anchors.
 double paperRowExtentFor(double width) =>
-    paperChipHeightFor(width) + kPaperStripGap;
+    paperChipHeightFor(width) + PaperGeometryTokens.stripGap;
 
 /// One column at or below [kPaperTwoColumnWidth], two above it — the strip
 /// never grows past two (mockup NOTES.md sweep).
-int paperColumnsFor(double width) => width >= kPaperTwoColumnWidth ? 2 : 1;
+int paperColumnsFor(double width) => width >= PaperGeometryTokens.twoColumnWidth ? 2 : 1;
 
 /// The desktop arrangement of the `paper` theme (round 2).
 ///
@@ -168,13 +159,13 @@ class PaperDesktopSurface extends StatefulWidget {
 class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
     with ResizableColumnDrag<PaperDesktopSurface> {
   @override
-  double get columnMinWidth => kPaperColumnMinWidth;
+  double get columnMinWidth => PaperGeometryTokens.columnMinWidth;
 
   @override
-  double get columnMaxWidth => kPaperColumnMaxWidth;
+  double get columnMaxWidth => PaperGeometryTokens.columnMaxWidth;
 
   @override
-  double get initialColumnWidth => kPaperColumnRestWidth;
+  double get initialColumnWidth => PaperGeometryTokens.columnRestWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -201,8 +192,8 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
         // R4 EXIF caption, bottom-LEFT over a legibility scrim (mockup
         // `.overcap`, left:26 bottom:20) — unlike gallery's bottom-right.
         Positioned(
-          left: viewportLeft + 26,
-          bottom: 20,
+          left: viewportLeft + PaperGeometryTokens.captionLeftInset,
+          bottom: PaperGeometryTokens.captionBottomInset,
           child: ExifCaption(
             fileName: surface.identity?.displayName,
             exif: surface.identity?.exif,
@@ -211,49 +202,51 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
             // Mockup `.overcap .t`: var(--serif), 15px, letter-spacing .01em.
             titleStyle: const TextStyle(
               fontFamily: 'serif',
-              fontSize: 15,
-              letterSpacing: 0.01 * 15,
+              fontSize: PaperGeometryTokens.captionTitleFontSize,
+              letterSpacing: 0.01 * PaperGeometryTokens.captionTitleFontSize,
               color: Colors.white,
               shadows: _overShadows,
             ),
             // Mockup `.overcap .exif`: 11px, letter-spacing .05em, opacity .85.
             detailStyle: TextStyle(
-              fontSize: 11,
-              letterSpacing: 0.05 * 11,
+              fontSize: PaperGeometryTokens.captionDetailFontSize,
+              letterSpacing: 0.05 * PaperGeometryTokens.captionDetailFontSize,
               color: Colors.white.withValues(alpha: 0.85),
               shadows: _overShadows,
             ),
-            detailGap: 5, // mockup margin-top:5px
+            detailGap: PaperGeometryTokens.captionDetailGap, // mockup margin-top:5px
           ),
         ),
         // Frame counter, bottom-right of the photo (mockup `.overcount`).
         Positioned(
-          right: 26,
-          bottom: 22,
+          right: PaperGeometryTokens.overCountRightInset,
+          bottom: PaperGeometryTokens.overCountBottomInset,
           child: _buildOverCount(context, surface),
         ),
         // Transient status toast (mockup `.toast`, centred near the top).
         Positioned(
-          left: viewportLeft + 16,
-          bottom: 20,
+          left: viewportLeft + PaperGeometryTokens.toastLeftInset,
+          bottom: PaperGeometryTokens.toastBottomInset,
           child: surface.statusOverlay,
         ),
         // Width readout while dragging (mockup `.widthbadge`).
         Positioned(
-          top: 16,
-          left: viewportLeft + 16,
+          top: PaperGeometryTokens.widthBadgeTopInset,
+          left: viewportLeft + PaperGeometryTokens.widthBadgeLeftInset,
           child: IgnorePointer(
             child: !dragActive
                 ? const SizedBox.shrink()
                 : Container(
                     key: kPaperWidthBadgeKey,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 13,
-                      vertical: 7,
+                      horizontal: PaperGeometryTokens.widthBadgeHorizontalPadding,
+                      vertical: PaperGeometryTokens.widthBadgeVerticalPadding,
                     ),
                     decoration: BoxDecoration(
                       color: colors.surface,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(
+                        PaperGeometryTokens.widthBadgeCornerRadius,
+                      ),
                       boxShadow: const [
                         BoxShadow(color: Color(0x33000000), blurRadius: 16),
                       ],
@@ -261,7 +254,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
                     child: Text(
                       '${columnWidth.round()} px',
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: PaperGeometryTokens.widthBadgeFontSize,
                         color: colors.primary,
                         fontWeight: FontWeight.w600,
                       ),
@@ -281,7 +274,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
           child: _PaperColumn(
             surface: surface,
             width: columnWidth,
-            narrow: columnWidth < 60,
+            narrow: columnWidth < PaperGeometryTokens.narrowColumnWidth,
             onWidthDelta: onWidthDelta,
           ),
         ),
@@ -291,7 +284,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
           left: columnWidth,
           top: 0,
           bottom: 0,
-          width: 6,
+          width: PaperGeometryTokens.outerHandleWidth,
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeColumn,
             child: GestureDetector(
@@ -317,7 +310,7 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
       key: kPaperOverCountKey,
       style: TextStyle(
         fontFamily: 'serif',
-        fontSize: 13,
+        fontSize: PaperGeometryTokens.overCountFontSize,
         color: Colors.white.withValues(alpha: 0.85),
         shadows: _overShadows,
       ),
@@ -362,7 +355,7 @@ class _PaperColumnState extends State<_PaperColumn>
 
   @override
   double? get rangeRowExtent =>
-      paperChipHeightFor(widget.width) + kPaperStripGap;
+      paperChipHeightFor(widget.width) + PaperGeometryTokens.stripGap;
 
   @override
   void initState() {
@@ -388,7 +381,7 @@ class _PaperColumnState extends State<_PaperColumn>
         strip: widget.surface.strip,
         // Both width-driven geometry changes live in THIS widget: the chip
         // scales continuously (row extent moves) and the column count steps at
-        // kPaperTwoColumnWidth (the selected item's row index moves).
+        // PaperGeometryTokens.twoColumnWidth (the selected item's row index moves).
         columnsFor: paperColumnsFor,
         rowExtentFor: paperRowExtentFor,
         oldWidth: oldWidget.width,
@@ -438,7 +431,7 @@ class _PaperColumnState extends State<_PaperColumn>
             right: 0,
             top: 0,
             bottom: 0,
-            width: 5,
+            width: PaperGeometryTokens.innerHandleWidth,
             child: MouseRegion(
               cursor: SystemMouseCursors.resizeColumn,
               child: GestureDetector(
@@ -456,7 +449,7 @@ class _PaperColumnState extends State<_PaperColumn>
   Widget _buildHead(BuildContext context) {
     final actions = widget.surface.actions;
     return SizedBox(
-      height: 44,
+      height: PaperGeometryTokens.columnHeadHeight,
       child: Row(
         mainAxisAlignment: widget.narrow
             ? MainAxisAlignment.center
@@ -464,7 +457,9 @@ class _PaperColumnState extends State<_PaperColumn>
         children: [
           if (!widget.narrow)
             Padding(
-              padding: const EdgeInsets.only(left: 12),
+              padding: const EdgeInsets.only(
+                left: PaperGeometryTokens.columnHeadFolderLeftInset,
+              ),
               child: IconButton(
                 icon: const Icon(Icons.folder_open, size: 18),
                 tooltip: 'Open Folder',
@@ -472,7 +467,9 @@ class _PaperColumnState extends State<_PaperColumn>
               ),
             ),
           Padding(
-            padding: const EdgeInsets.only(right: 11),
+            padding: const EdgeInsets.only(
+              right: PaperGeometryTokens.columnHeadMenuRightInset,
+            ),
             child: actions.menu,
           ),
         ],
@@ -490,8 +487,8 @@ class _PaperColumnState extends State<_PaperColumn>
         itemCount: items.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: paperColumnsFor(widget.width),
-          mainAxisSpacing: kPaperStripGap,
-          crossAxisSpacing: kPaperStripGap,
+          mainAxisSpacing: PaperGeometryTokens.stripGap,
+          crossAxisSpacing: PaperGeometryTokens.stripGap,
           childAspectRatio: paperChipAspectFor(widget.width),
         ),
         itemBuilder: (context, index) {
@@ -513,7 +510,12 @@ class _PaperColumnState extends State<_PaperColumn>
     final isTrashed = identity?.status == PhotoStatus.trashed;
 
     return Container(
-      padding: const EdgeInsets.only(top: 10, bottom: 12, left: 8, right: 8),
+      padding: const EdgeInsets.only(
+        top: PaperGeometryTokens.columnToolsTopPadding,
+        bottom: PaperGeometryTokens.columnToolsBottomPadding,
+        left: PaperGeometryTokens.columnToolsSidePadding,
+        right: PaperGeometryTokens.columnToolsSidePadding,
+      ),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: colors.outlineVariant)),
       ),
@@ -543,14 +545,16 @@ class _PaperColumnState extends State<_PaperColumn>
           ),
           if (!widget.narrow)
             Padding(
-              padding: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.only(
+                top: PaperGeometryTokens.columnCounterTopPadding,
+              ),
               child: Text(
                 identity == null
                     ? ''
                     : '${identity.indexInFolder} / ${identity.folderCount}',
                 style: TextStyle(
                   fontFamily: 'serif',
-                  fontSize: 11,
+                  fontSize: PaperGeometryTokens.columnCounterFontSize,
                   color: palette.textFaint,
                 ),
               ),
@@ -579,9 +583,12 @@ class _PaperChip extends StatelessWidget {
       child: Container(
         key: ValueKey<String>('paper-chip-${item.id}'),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(PaperGeometryTokens.chipCornerRadius),
           border: isSelected
-              ? Border.all(color: colors.primary, width: 2)
+              ? Border.all(
+                  color: colors.primary,
+                  width: PaperGeometryTokens.chipSelectedBorderWidth,
+                )
               : null,
           boxShadow: const [
             BoxShadow(color: Color(0x1A000000), blurRadius: 3, offset: Offset(0, 1)),
@@ -598,15 +605,17 @@ class _PaperChip extends StatelessWidget {
                 fit: BoxFit.cover,
                 clipBehavior: Clip.hardEdge,
                 child: SizedBox(
-                  width: 200,
-                  height: 200 / kPaperChipAspect,
+                  width: PaperGeometryTokens.chipSourceWidth,
+                  height: PaperGeometryTokens.chipSourceWidth /
+                      PaperGeometryTokens.chipAspect,
                   child: StripTile(
                     strip: strip,
                     id: item.id,
                     builder: (context, payload) => PhotoThumbnail(
                       payload: payload,
-                      width: 200,
-                      height: 200 / kPaperChipAspect,
+                      width: PaperGeometryTokens.chipSourceWidth,
+                      height: PaperGeometryTokens.chipSourceWidth /
+                          PaperGeometryTokens.chipAspect,
                       borderRadius: 0,
                     ),
                   ),
@@ -615,11 +624,11 @@ class _PaperChip extends StatelessWidget {
             ),
             if (item.status != PhotoStatus.unmarked)
               Positioned(
-                right: -3,
-                top: -3,
+                right: PaperGeometryTokens.chipStatusDotOffset,
+                top: PaperGeometryTokens.chipStatusDotOffset,
                 child: Container(
-                  width: 11,
-                  height: 11,
+                  width: PaperGeometryTokens.chipStatusDotSize,
+                  height: PaperGeometryTokens.chipStatusDotSize,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: item.status == PhotoStatus.starred

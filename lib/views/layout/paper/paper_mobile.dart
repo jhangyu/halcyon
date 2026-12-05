@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../providers/app_state.dart';
 import '../common/exif_caption.dart';
+import 'paper_geometry.dart';
 import 'paper_palette.dart';
 import '../main_surface.dart';
 
@@ -78,28 +79,33 @@ class PaperMobileSurface extends StatelessWidget {
             // .mlabel: filename + compact EXIF line + index, below the photo.
             Padding(
               key: labelKey,
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+              padding: const EdgeInsets.fromLTRB(
+                PaperGeometryTokens.mobileLabelLeftPadding,
+                PaperGeometryTokens.mobileLabelTopPadding,
+                PaperGeometryTokens.mobileLabelRightPadding,
+                PaperGeometryTokens.mobileLabelBottomPadding,
+              ),
               child: Column(
                 children: [
                   Text(
                     identity.displayName,
                     style: TextStyle(
                       fontFamily: 'serif',
-                      fontSize: 15,
+                      fontSize: PaperGeometryTokens.mobileLabelTitleFontSize,
                       color: colors.onSurface,
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: PaperGeometryTokens.mobileLabelTitleGap),
                   ExifCaption(
                     fileName: null,
                     exif: identity.exif,
                     compact: true,
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: PaperGeometryTokens.mobileLabelCounterGap),
                   Text(
                     '${identity.indexInFolder} / ${identity.folderCount}',
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: PaperGeometryTokens.mobileLabelCounterFontSize,
                       color: PaperPalette.of(context).textFaint,
                     ),
                   ),
@@ -135,15 +141,17 @@ class PaperMobileEmptyState extends StatelessWidget {
       child: SafeArea(
         child: Center(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
+            padding: const EdgeInsets.symmetric(
+              horizontal: PaperGeometryTokens.mobileWelcomeSidePadding,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 // .mwelcome .mount: 300x200, the photo's own 3:2.
                 Container(
                   key: mountKey,
-                  width: 300,
-                  height: 200,
+                  width: PaperGeometryTokens.mobileWelcomeMountWidth,
+                  height: PaperGeometryTokens.mobileWelcomeMountHeight,
                   decoration: BoxDecoration(
                     color: colors.surface,
                     boxShadow: const [
@@ -155,7 +163,9 @@ class PaperMobileEmptyState extends StatelessWidget {
                     ],
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.all(9),
+                    padding: const EdgeInsets.all(
+                      PaperGeometryTokens.mobileWelcomeMountInnerPadding,
+                    ),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         border: Border.all(color: colors.outlineVariant),
@@ -163,32 +173,34 @@ class PaperMobileEmptyState extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: PaperGeometryTokens.mobileWelcomeTitleTopGap),
                 Text(
                   'No folder open',
                   style: TextStyle(
                     fontFamily: 'serif',
-                    fontSize: 19,
+                    fontSize: PaperGeometryTokens.mobileWelcomeTitleFontSize,
                     fontWeight: FontWeight.w600,
                     color: colors.onSurface,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: PaperGeometryTokens.mobileWelcomeBodyTopGap),
                 Text(
                   'Open a folder of RAW or JPEG files to browse it, star the '
                   'keepers, mark the rejects, then copy or move what you '
                   'kept.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 12,
-                    height: 1.6,
+                    fontSize: PaperGeometryTokens.mobileWelcomeBodyFontSize,
+                    height: PaperGeometryTokens.mobileWelcomeBodyLineHeight,
                     color: colors.onSurfaceVariant,
                   ),
                 ),
                 Container(
-                  width: 40,
-                  height: 1,
-                  margin: const EdgeInsets.symmetric(vertical: 16),
+                  width: PaperGeometryTokens.mobileWelcomeRuleWidth,
+                  height: PaperGeometryTokens.ruleHeight,
+                  margin: const EdgeInsets.symmetric(
+                    vertical: PaperGeometryTokens.mobileWelcomeRuleVerticalMargin,
+                  ),
                   color: colors.outlineVariant,
                 ),
                 // Alone on its own row, same structural rule as desktop
@@ -199,19 +211,22 @@ class PaperMobileEmptyState extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.primary,
                     foregroundColor: palette.accentInk,
-                    minimumSize: const Size(0, 44), // 44pt touch-target floor
+                    minimumSize: const Size(
+                      0,
+                      PaperGeometryTokens.mobileWelcomeButtonMinimumHeight,
+                    ), // 44pt touch-target floor
                   ),
                   icon: const Icon(Icons.folder_open, size: 16),
                   label: const Text('Open Folder'),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: PaperGeometryTokens.mobileWelcomeHintTopGap),
                 // No keyboard-shortcut prefix on mobile (mockup: `.drop` has
                 // no leading `⌘O` here, unlike the desktop welcome screen).
                 Text(
                   'or drop a folder onto the window',
                   key: hintKey,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: PaperGeometryTokens.mobileWelcomeHintFontSize,
                     letterSpacing: 0.5,
                     color: palette.textFaint,
                   ),
