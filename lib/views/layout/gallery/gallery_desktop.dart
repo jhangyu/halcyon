@@ -156,10 +156,6 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
                 child: ExifCaption(
                   fileName: surface.identity?.displayName,
                   exif: surface.identity?.exif,
-                  titleFontSize: layout.type.title,
-                  detailFontSize: layout.type.detail,
-                  metaFontSize: layout.type.meta,
-                  lineGap: layout.spacing.space1,
                   captionRegion: region,
                 ),
               ),
