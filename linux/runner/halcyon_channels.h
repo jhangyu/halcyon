@@ -25,8 +25,11 @@ typedef struct _HalcyonChannels HalcyonChannels;
 // design doc cited in halcyon_channels.cc.
 // halcyon/gpu (gpu_choice_channel.dart) reads `gpu_choice`, which the caller
 // keeps alive longer than the channels.
+// halcyon/window (window_geometry_service.dart) reads and sets `window`'s
+// frame and shows it; `window` must outlive the channels.
 HalcyonChannels* halcyon_channels_new(FlBinaryMessenger* messenger,
-                                      const HalcyonGpuChoice* gpu_choice);
+                                      const HalcyonGpuChoice* gpu_choice,
+                                      GtkWindow* window);
 
 // Pushes `path` to Dart on halcyon/open_with as method `openFile` with a bare
 // String argument (open_with_channel.dart:36-38).

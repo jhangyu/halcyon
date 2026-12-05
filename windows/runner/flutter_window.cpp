@@ -38,7 +38,7 @@ bool FlutterWindow::OnCreate() {
   // rather than as a plugin, mirroring macos/Runner/AppDelegate.swift.
   halcyon::RecordEngineAdapter(*flutter_controller_->engine(), gpu_choice_);
   channels_ = std::make_unique<halcyon::Channels>(
-      flutter_controller_->engine()->messenger(), &gpu_choice_);
+      flutter_controller_->engine()->messenger(), &gpu_choice_, GetHandle());
 
   // Deliver the launch file now. Dart has certainly NOT registered its
   // halcyon/open_with handler yet at this point -- that is fine and is the
@@ -52,14 +52,8 @@ bool FlutterWindow::OnCreate() {
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
-
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
-  flutter_controller_->ForceRedraw();
+  // No show here: Dart shows the window once its restored bounds are set
+  // (lib/services/window/window_geometry_service.dart).
 
   return true;
 }
@@ -94,6 +88,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_GETMINMAXINFO:
+      if (channels_) {
+        channels_->ApplyMinimumWindowSize(reinterpret_cast<void*>(lparam));
+        return 0;
+      }
+      break;
+    case WM_MOVE:
+    case WM_SIZE:
+      if (channels_) {
+        channels_->PushWindowFrameChanged();
+      }
       break;
   }
 

@@ -8,6 +8,7 @@ import 'package:ceyx/ceyx.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'memory_pressure_wiring.dart';
 import 'perf/perf_driver.dart'; // PERF-INSTRUMENTATION
 import 'perf/perf_log.dart'; // PERF-INSTRUMENTATION (D1)
@@ -19,6 +20,7 @@ import 'services/image_pipeline/full_decoder_dispatch.dart';
 import 'services/image_pipeline/retention_policy.dart';
 import 'services/platform/gpu_choice_channel.dart';
 import 'services/platform/open_with_channel.dart';
+import 'services/window/window_geometry_service.dart';
 import 'views/layout/layout_registry.dart';
 import 'views/main_screen.dart';
 
@@ -53,6 +55,11 @@ Future<void> main() async {
   } else {
     await runLegacyPrefsMigration();
   }
+  // Desktop window memory: the runners start the window hidden; this sets the
+  // restored bounds and shows it (spec-scaling.md §9). Phones: no-op.
+  await WindowGeometryService.start(
+    preferences: await SharedPreferences.getInstance(),
+  );
   // GPU pipeline cache file (Vulkan pipeline cache, Metal binary archive),
   // set before the first decode so compiled GPU pipelines persist across
   // launches. A failing setup throws and stops startup: the call names the

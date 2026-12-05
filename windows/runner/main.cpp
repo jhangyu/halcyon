@@ -54,8 +54,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Must precede Create(): Create() runs OnCreate(), which is where the
   // channel is built and the pending path is pushed.
   window.SetLaunchFile(launch_file);
-  Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1280, 720);
+  // The window is created hidden; Dart sets its restored bounds and shows it
+  // (lib/services/window/window_geometry_service.dart). This size, the
+  // minimum window, is never seen.
+  Win32Window::Point origin(0, 0);
+  Win32Window::Size size(480, 420);
   if (!window.Create(L"Halcyon", origin, size)) {
     return EXIT_FAILURE;
   }

@@ -67,7 +67,10 @@ class Channels {
   // (AppDelegate.swift) they are push-only, native -> Dart.
   // `halcyon/gpu` (gpu_choice_channel.dart) reads |gpu_choice|, which the
   // caller owns and keeps alive longer than this object.
-  Channels(flutter::BinaryMessenger* messenger, const GpuChoice* gpu_choice);
+  // `halcyon/window` (window_geometry_service.dart) reads and sets |window|'s
+  // frame; it must outlive this object.
+  Channels(flutter::BinaryMessenger* messenger, const GpuChoice* gpu_choice,
+           void* window /* HWND */);
   ~Channels();
 
   Channels(const Channels&) = delete;
@@ -90,6 +93,14 @@ class Channels {
   // through a message-only window to guarantee that.
   void PushMemoryPressureLevel(const char* level);
 
+  // Sends `frameChanged` on `halcyon/window` after a move, resize or state
+  // change. Called from the window procedure, i.e. the platform thread.
+  void PushWindowFrameChanged();
+
+  // Fills the minimum track size of a WM_GETMINMAXINFO |info| (MINMAXINFO*)
+  // from the logical minimum Dart set, in the window's current DPI.
+  void ApplyMinimumWindowSize(void* info) const;
+
  private:
   // Creates the message-only window, the notification handle and the watcher
   // thread. Called from the constructor, i.e. on the platform thread.
@@ -109,6 +120,11 @@ class Channels {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> open_with_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       memory_pressure_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_;
+
+  void* window_handle_ = nullptr;  // HWND
+  double minimum_logical_width_ = 0;
+  double minimum_logical_height_ = 0;
 
   // Low-memory watcher. The shutdown event and the join in the destructor are
   // MANDATORY, not tidy-up: a thread that outlives the engine's messenger is a

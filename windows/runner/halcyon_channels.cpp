@@ -18,14 +18,18 @@
 #include "halcyon_native.h"
 
 #include <flutter/standard_method_codec.h>
+#include <flutter_windows.h>
 
 // windows.h is included after the Flutter headers on purpose: it defines a
 // pile of unprefixed macros (CreateFile, GetObject, ...) that can rewrite
 // identifiers inside any header parsed after it.
 #include <windows.h>
 
+#include <cmath>
 #include <utility>
 #include <variant>
+
+#include "utils.h"
 
 namespace halcyon {
 namespace {
@@ -80,10 +84,59 @@ EncodableValue GpuStateValue(const GpuChoice& choice) {
   });
 }
 
+// halcyon/window (window_geometry_service.dart). Win32 desktop coordinates
+// are physical pixels; each display reports scale = DPI / 96, the physical
+// pixels per Flutter logical pixel.
+constexpr double kLogicalDpi = 96.0;
+
+double MonitorScale(HMONITOR monitor) {
+  return FlutterDesktopGetDpiForMonitor(monitor) / kLogicalDpi;
+}
+
+EncodableMap RectangleValue(const RECT& rect) {
+  return EncodableMap{
+      {EncodableValue("left"), EncodableValue(static_cast<double>(rect.left))},
+      {EncodableValue("top"), EncodableValue(static_cast<double>(rect.top))},
+      {EncodableValue("width"),
+       EncodableValue(static_cast<double>(rect.right - rect.left))},
+      {EncodableValue("height"),
+       EncodableValue(static_cast<double>(rect.bottom - rect.top))},
+  };
+}
+
+BOOL CALLBACK AddDisplay(HMONITOR monitor, HDC, LPRECT, LPARAM list) {
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  if (!::GetMonitorInfoW(monitor, &info)) {
+    return TRUE;
+  }
+  EncodableMap entry = RectangleValue(info.rcWork);
+  entry[EncodableValue("id")] = EncodableValue(Utf8FromUtf16(info.szDevice));
+  entry[EncodableValue("scale")] = EncodableValue(MonitorScale(monitor));
+  entry[EncodableValue("primary")] =
+      EncodableValue((info.dwFlags & MONITORINFOF_PRIMARY) != 0);
+  reinterpret_cast<flutter::EncodableList*>(list)->push_back(
+      EncodableValue(entry));
+  return TRUE;
+}
+
+// Reads a finite double |key| from |map| into |out|; false when missing.
+bool DoubleArgument(const EncodableMap& map, const char* key, double* out) {
+  const EncodableValue* value = ValueFor(map, key);
+  const auto* number = value == nullptr ? nullptr : std::get_if<double>(value);
+  if (number == nullptr || !std::isfinite(*number)) {
+    return false;
+  }
+  *out = *number;
+  return true;
+}
+
 }  // namespace
 
 Channels::Channels(flutter::BinaryMessenger* messenger,
-                   const GpuChoice* gpu_choice) {
+                   const GpuChoice* gpu_choice,
+                   void* window)
+    : window_handle_(window) {
   const auto& codec = flutter::StandardMethodCodec::GetInstance();
 
   // trash_service.dart:7 (channel), :11 (method `trashFile` and key `path`).
@@ -173,6 +226,69 @@ Channels::Channels(flutter::BinaryMessenger* messenger,
   // same reason as open_with.
   memory_pressure_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
       messenger, "halcyon/memory_pressure", &codec);
+
+  // window_geometry_service.dart: same methods and argument shapes as the
+  // macOS (MainFlutterWindow.swift) and Linux (halcyon_channels.cc) runners.
+  window_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "halcyon/window", &codec);
+  window_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        HWND hwnd = static_cast<HWND>(window_handle_);
+        const std::string& method = call.method_name();
+        const auto* arguments = std::get_if<EncodableMap>(call.arguments());
+        if (method == "frame") {
+          RECT rect{};
+          ::GetWindowRect(hwnd, &rect);
+          EncodableMap frame = RectangleValue(rect);
+          frame[EncodableValue("maximized")] =
+              EncodableValue(::IsZoomed(hwnd) != 0);
+          frame[EncodableValue("minimized")] =
+              EncodableValue(::IsIconic(hwnd) != 0);
+          // The runner has no full-screen mode.
+          frame[EncodableValue("fullScreen")] = EncodableValue(false);
+          result->Success(EncodableValue(frame));
+        } else if (method == "displays") {
+          flutter::EncodableList displays;
+          ::EnumDisplayMonitors(nullptr, nullptr, AddDisplay,
+                                reinterpret_cast<LPARAM>(&displays));
+          result->Success(EncodableValue(displays));
+        } else if (method == "setFrame") {
+          double left = 0, top = 0, width = 0, height = 0;
+          if (arguments == nullptr ||
+              !DoubleArgument(*arguments, "left", &left) ||
+              !DoubleArgument(*arguments, "top", &top) ||
+              !DoubleArgument(*arguments, "width", &width) ||
+              !DoubleArgument(*arguments, "height", &height)) {
+            result->Error("INVALID_ARGS",
+                          "setFrame needs left, top, width, height");
+            return;
+          }
+          ::SetWindowPos(hwnd, nullptr, static_cast<int>(std::lround(left)),
+                         static_cast<int>(std::lround(top)),
+                         static_cast<int>(std::lround(width)),
+                         static_cast<int>(std::lround(height)),
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+          result->Success();
+        } else if (method == "setMinimumSize") {
+          if (arguments == nullptr ||
+              !DoubleArgument(*arguments, "width", &minimum_logical_width_) ||
+              !DoubleArgument(*arguments, "height", &minimum_logical_height_)) {
+            result->Error("INVALID_ARGS", "setMinimumSize needs width, height");
+            return;
+          }
+          result->Success();
+        } else if (method == "maximize") {
+          ::ShowWindow(hwnd, SW_MAXIMIZE);
+          result->Success();
+        } else if (method == "show") {
+          // SW_SHOW keeps a maximized state set before.
+          ::ShowWindow(hwnd, SW_SHOW);
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
 
   StartMemoryPressureWatch();
 }
@@ -331,6 +447,23 @@ Channels::~Channels() {
   if (gpu_) {
     gpu_->SetMethodCallHandler(nullptr);
   }
+}
+
+void Channels::PushWindowFrameChanged() {
+  window_->InvokeMethod("frameChanged", nullptr);
+}
+
+void Channels::ApplyMinimumWindowSize(void* info) const {
+  if (minimum_logical_width_ <= 0 || minimum_logical_height_ <= 0) {
+    return;  // Dart has not set it yet: keep the system minimum.
+  }
+  const double scale = MonitorScale(::MonitorFromWindow(
+      static_cast<HWND>(window_handle_), MONITOR_DEFAULTTONEAREST));
+  auto* limits = static_cast<MINMAXINFO*>(info);
+  limits->ptMinTrackSize.x =
+      static_cast<LONG>(std::lround(minimum_logical_width_ * scale));
+  limits->ptMinTrackSize.y =
+      static_cast<LONG>(std::lround(minimum_logical_height_ * scale));
 }
 
 void Channels::PushOpenFile(const std::string& utf8_path) {
