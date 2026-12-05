@@ -15,6 +15,7 @@ import '../gallery/gallery_palette.dart';
 import '../layout_theme.dart' show LayoutGeometryScope;
 import '../main_surface.dart';
 import 'gallery_column.dart';
+import 'gallery_desktop.dart' show GalleryWidthBadge;
 import 'gallery_geometry.dart';
 
 /// The `gallery` theme in a portrait window: the photo above a persistent
@@ -95,21 +96,9 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
                 selected: selected,
               ),
             ),
-            'folderCap': (context, region) => _label(
-              context,
-              region,
-              'FOLDER',
-              GalleryPalette.of(context).textFaint,
-            ),
-            'counter': (context, region) {
-              final identity = surface.identity!;
-              return _label(
-                context,
-                region,
-                '${identity.indexInFolder} / ${identity.folderCount}',
-                colors.onSurfaceVariant,
-              );
-            },
+            'folderCap': (context, region) => GalleryFolderCap(region: region),
+            'counter': (context, region) =>
+                GalleryCounter(surface: surface, region: region),
             for (final action in galleryGeometryParameters.columnFooter.buttons)
               'columnFooter.$action': (context, region) => GalleryActionButton(
                 surface: surface,
@@ -125,11 +114,9 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
               ),
             ),
             'statusToast': (context, region) => surface.statusOverlay,
-            'widthBadge': (context, region) => IgnorePointer(
-              child: dragActive
-                  ? _widthBadge(context, region, layout)
-                  : const SizedBox.shrink(),
-            ),
+            'widthBadge': (context, region) => dragActive
+                ? GalleryWidthBadge(layout: layout)
+                : const SizedBox.shrink(),
           },
         ),
       ],
@@ -159,50 +146,6 @@ class _GalleryMobileSurfaceState extends State<GalleryMobileSurface>
     region.rect.width,
     region.rect.height,
   );
-
-  Widget _label(
-    BuildContext context,
-    LayoutRegion region,
-    String text,
-    Color color,
-  ) {
-    return Center(
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: region.fontSize,
-          fontFeatures: const [FontFeature.tabularFigures()],
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  Widget _widthBadge(
-    BuildContext context,
-    LayoutRegion region,
-    AdaptiveLayout layout,
-  ) {
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border.all(color: colors.outlineVariant),
-        borderRadius: BorderRadius.circular(region.rect.height / 2),
-      ),
-      child: Center(
-        child: Text(
-          '${layout.columnWidth.round()} px',
-          style: TextStyle(
-            fontSize: layout.type.meta,
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// The Open Folder label size at scale 1 (the Material button label default).
