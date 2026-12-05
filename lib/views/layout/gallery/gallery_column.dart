@@ -5,7 +5,6 @@ import '../../../services/image_pipeline/thumbnail_derivation.dart'
     show kSidebarThumbnailLongEdge;
 import '../common/adaptive_geometry.dart';
 import '../common/adaptive_region_stack.dart';
-import '../common/gutter_scaffold.dart';
 import '../common/photo_strip_row.dart';
 import '../common/photo_thumbnail.dart';
 import '../gallery/gallery_palette.dart';
@@ -30,21 +29,12 @@ const double _footerHairlineBaseWidth = 1;
 /// behaviours already resolved (the layout-seam contract — this widget never
 /// reads the app-state singleton).
 class GalleryColumn extends StatefulWidget {
-  const GalleryColumn({
-    super.key,
-    required this.surface,
-    required this.layout,
-    required this.onWidthDelta,
-  });
+  const GalleryColumn({super.key, required this.surface, required this.layout});
 
   final MainSurface surface;
 
   /// The column-mode layout of the current window and dragged strip size.
   final AdaptiveLayout layout;
-
-  /// A drag along the column's right edge reports the raw pointer delta; the
-  /// parent owns the clamping arithmetic and the size state.
-  final void Function(double delta) onWidthDelta;
 
   @override
   State<GalleryColumn> createState() => _GalleryColumnState();
@@ -83,14 +73,9 @@ class _GalleryColumnState extends State<GalleryColumn> {
               },
             ),
           ),
-          // Drag handle: a full-height hit strip at the column's right edge
-          // (mockup `.handle`), reporting raw deltas upward.
-          ColumnResizeHandle(
-            axis: layout.strip.axis,
-            hitWidth: GalleryGeometryTokens.handleHitWidth,
-            onWidthDelta: widget.onWidthDelta,
-            child: _buildGrip(context),
-          ),
+          // The painted grip only; the scaffold's resize hit region (above
+          // the column) takes the pointer and sets the cursor.
+          _buildGrip(context),
         ],
       ),
     );
@@ -106,14 +91,11 @@ class _GalleryColumnState extends State<GalleryColumn> {
         padding: const EdgeInsets.only(
           right: GalleryGeometryTokens.gripRightInset,
         ),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.resizeColumn,
-          child: Container(
-            key: const ValueKey<String>('gallery-grip'),
-            width: GalleryGeometryTokens.gripWidth,
-            height: GalleryGeometryTokens.gripHeight,
-            color: colors.outline,
-          ),
+        child: Container(
+          key: const ValueKey<String>('gallery-grip'),
+          width: GalleryGeometryTokens.gripWidth,
+          height: GalleryGeometryTokens.gripHeight,
+          color: colors.outline,
         ),
       ),
     );

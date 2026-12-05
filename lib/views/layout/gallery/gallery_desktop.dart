@@ -50,8 +50,8 @@ const ValueKey<String> kGalleryHandleDeadZoneKey = ValueKey<String>(
 ///
 /// ## The width readout badge while dragging
 ///
-/// [GalleryColumn] reports only width deltas through [PhotoActions]-independent
-/// [GalleryColumn.onWidthDelta]; it gives no pan-start/pan-end signal. The
+/// The scaffold's resize hit region reports only width deltas;
+/// it gives no pan-start/pan-end signal. The
 /// desktop therefore infers "drag in flight" from the deltas themselves: the
 /// first delta marks the badge active, and a [Timer] that is reset on every
 /// delta hides it again a short while after the deltas stop (a drag stall, not
@@ -133,6 +133,7 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
       ),
       columnSlotKey: kGalleryColumnSlotKey,
       onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
+      innerHandleHitWidth: GalleryGeometryTokens.handleHitWidth,
       outerHandleHitWidth: GalleryGeometryTokens.handleOverhang,
       outerHandleKey: kGalleryHandleDeadZoneKey,
       overlays: [
@@ -167,11 +168,7 @@ class _GalleryDesktopSurfaceState extends State<GalleryDesktopSurface>
           ),
         ),
       ],
-      column: GalleryColumn(
-        surface: surface,
-        layout: layout,
-        onWidthDelta: (delta) => onStripSizeDelta(delta, layout),
-      ),
+      column: GalleryColumn(surface: surface, layout: layout),
     );
   }
 }
