@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/photo_item.dart';
 import '../common/anchored_scroll.dart';
 import '../common/exif_caption.dart';
+import '../common/gutter_scaffold.dart';
 import '../common/photo_thumbnail.dart';
 import '../common/visible_range_reporter.dart';
 import 'paper_geometry.dart';
@@ -44,9 +45,7 @@ const ValueKey<String> kPaperColumnSlotKey = ValueKey<String>(
 
 /// The `.overcount` readout (progress + starred) drawn bottom-right over the
 /// photo. Declared here so tests can locate it by key.
-const ValueKey<String> kPaperOverCountKey = ValueKey<String>(
-  'paper.overcount',
-);
+const ValueKey<String> kPaperOverCountKey = ValueKey<String>('paper.overcount');
 
 /// Mockup `text-shadow:0 1px 4px rgba(0,0,0,.5)` — carried by both the caption
 /// and the over-count, which float directly on the photograph.
@@ -84,15 +83,23 @@ const List<Shadow> _overShadows = <Shadow>[
 /// a shared helper here, see docs/logs/2026-09-03/plan-paper.md Task 1).
 double paperChipWidthFor(double width) {
   if (width >= PaperGeometryTokens.twoColumnWidth) {
-    return (width - 2 * PaperGeometryTokens.gridPadding - PaperGeometryTokens.stripGap) / 2;
+    return (width -
+            2 * PaperGeometryTokens.gridPadding -
+            PaperGeometryTokens.stripGap) /
+        2;
   }
   if (width >= PaperGeometryTokens.columnRestWidth) {
     return width - 2 * PaperGeometryTokens.gridPadding;
   }
-  final t = ((width - PaperGeometryTokens.columnMinWidth) /
-          (PaperGeometryTokens.columnRestWidth - PaperGeometryTokens.columnMinWidth))
-      .clamp(0.0, 1.0);
-  return PaperGeometryTokens.chipFloorWidth + t * (PaperGeometryTokens.chipRestWidth - PaperGeometryTokens.chipFloorWidth);
+  final t =
+      ((width - PaperGeometryTokens.columnMinWidth) /
+              (PaperGeometryTokens.columnRestWidth -
+                  PaperGeometryTokens.columnMinWidth))
+          .clamp(0.0, 1.0);
+  return PaperGeometryTokens.chipFloorWidth +
+      t *
+          (PaperGeometryTokens.chipRestWidth -
+              PaperGeometryTokens.chipFloorWidth);
 }
 
 /// Rendered chip height. At and above rest it is derived from the width at the
@@ -103,11 +110,15 @@ double paperChipHeightFor(double width) {
   if (width >= PaperGeometryTokens.columnRestWidth) {
     return paperChipWidthFor(width) / PaperGeometryTokens.chipAspect;
   }
-  final t = ((width - PaperGeometryTokens.columnMinWidth) /
-          (PaperGeometryTokens.columnRestWidth - PaperGeometryTokens.columnMinWidth))
-      .clamp(0.0, 1.0);
-  const restHeight = PaperGeometryTokens.chipRestWidth / PaperGeometryTokens.chipAspect;
-  return PaperGeometryTokens.chipFloorHeight + t * (restHeight - PaperGeometryTokens.chipFloorHeight);
+  final t =
+      ((width - PaperGeometryTokens.columnMinWidth) /
+              (PaperGeometryTokens.columnRestWidth -
+                  PaperGeometryTokens.columnMinWidth))
+          .clamp(0.0, 1.0);
+  const restHeight =
+      PaperGeometryTokens.chipRestWidth / PaperGeometryTokens.chipAspect;
+  return PaperGeometryTokens.chipFloorHeight +
+      t * (restHeight - PaperGeometryTokens.chipFloorHeight);
 }
 
 /// The `childAspectRatio` for the chip grid at a given gutter width.
@@ -122,7 +133,8 @@ double paperChipAspectFor(double width) =>
 double paperGridPaddingFor(double width) {
   final columns = paperColumnsFor(width);
   final content =
-      columns * paperChipWidthFor(width) + PaperGeometryTokens.stripGap * (columns - 1);
+      columns * paperChipWidthFor(width) +
+      PaperGeometryTokens.stripGap * (columns - 1);
   return math.max(0.0, (width - content) / 2);
 }
 
@@ -135,7 +147,8 @@ double paperRowExtentFor(double width) =>
 
 /// One column at or below [kPaperTwoColumnWidth], two above it — the strip
 /// never grows past two (mockup NOTES.md sweep).
-int paperColumnsFor(double width) => width >= PaperGeometryTokens.twoColumnWidth ? 2 : 1;
+int paperColumnsFor(double width) =>
+    width >= PaperGeometryTokens.twoColumnWidth ? 2 : 1;
 
 /// The desktop arrangement of the `paper` theme (round 2).
 ///
@@ -180,15 +193,19 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
     // re-bases on the live drag width with no edit of its own.
     final double viewportLeft = columnWidth;
 
-    return Stack(
-      children: [
-        Positioned(
-          left: viewportLeft,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          child: surface.viewport,
-        ),
+    return GutterScaffold(
+      columnWidth: columnWidth,
+      viewport: surface.viewport,
+      columnSlotKey: kPaperColumnSlotKey,
+      onWidthDelta: onWidthDelta,
+      outerHandleHitWidth: PaperGeometryTokens.outerHandleWidth,
+      column: _PaperColumn(
+        surface: surface,
+        width: columnWidth,
+        narrow: columnWidth < PaperGeometryTokens.narrowColumnWidth,
+        onWidthDelta: onWidthDelta,
+      ),
+      overlays: [
         // R4 EXIF caption, bottom-LEFT over a legibility scrim (mockup
         // `.overcap`, left:26 bottom:20) — unlike gallery's bottom-right.
         Positioned(
@@ -214,7 +231,8 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
               color: Colors.white.withValues(alpha: 0.85),
               shadows: _overShadows,
             ),
-            detailGap: PaperGeometryTokens.captionDetailGap, // mockup margin-top:5px
+            detailGap:
+                PaperGeometryTokens.captionDetailGap, // mockup margin-top:5px
           ),
         ),
         // Frame counter, bottom-right of the photo (mockup `.overcount`).
@@ -239,7 +257,8 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
                 : Container(
                     key: kPaperWidthBadgeKey,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: PaperGeometryTokens.widthBadgeHorizontalPadding,
+                      horizontal:
+                          PaperGeometryTokens.widthBadgeHorizontalPadding,
                       vertical: PaperGeometryTokens.widthBadgeVerticalPadding,
                     ),
                     decoration: BoxDecoration(
@@ -260,37 +279,6 @@ class _PaperDesktopSurfaceState extends State<PaperDesktopSurface>
                       ),
                     ),
                   ),
-          ),
-        ),
-        // The gutter: always IN LAYOUT, never an overlay (R-2). Its width is
-        // the live drag width, and the viewport above starts at exactly that
-        // x, so the two regions are disjoint by construction at every width.
-        Positioned(
-          key: kPaperColumnSlotKey,
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: columnWidth,
-          child: _PaperColumn(
-            surface: surface,
-            width: columnWidth,
-            narrow: columnWidth < PaperGeometryTokens.narrowColumnWidth,
-            onWidthDelta: onWidthDelta,
-          ),
-        ),
-        // Outer half of the resize handle's hit region, so a pointer just
-        // past the grip still grabs the drag instead of panning the photo.
-        Positioned(
-          left: columnWidth,
-          top: 0,
-          bottom: 0,
-          width: PaperGeometryTokens.outerHandleWidth,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanUpdate: (details) => onWidthDelta(details.delta.dx),
-            ),
           ),
         ),
       ],
@@ -421,25 +409,14 @@ class _PaperColumnState extends State<_PaperColumn>
           Column(
             children: [
               _buildHead(context),
-              Expanded(
-                child: _buildFilmstrip(context, strip),
-              ),
+              Expanded(child: _buildFilmstrip(context, strip)),
               _buildTools(context, colors),
             ],
           ),
-          Positioned(
-            right: 0,
-            top: 0,
-            bottom: 0,
-            width: PaperGeometryTokens.innerHandleWidth,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanUpdate: (details) =>
-                    widget.onWidthDelta(details.delta.dx),
-              ),
-            ),
+          ColumnResizeHandle(
+            hitWidth: PaperGeometryTokens.innerHandleWidth,
+            behavior: HitTestBehavior.opaque,
+            onWidthDelta: widget.onWidthDelta,
           ),
         ],
       ),
@@ -583,7 +560,9 @@ class _PaperChip extends StatelessWidget {
       child: Container(
         key: ValueKey<String>('paper-chip-${item.id}'),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(PaperGeometryTokens.chipCornerRadius),
+          borderRadius: BorderRadius.circular(
+            PaperGeometryTokens.chipCornerRadius,
+          ),
           border: isSelected
               ? Border.all(
                   color: colors.primary,
@@ -591,7 +570,11 @@ class _PaperChip extends StatelessWidget {
                 )
               : null,
           boxShadow: const [
-            BoxShadow(color: Color(0x1A000000), blurRadius: 3, offset: Offset(0, 1)),
+            BoxShadow(
+              color: Color(0x1A000000),
+              blurRadius: 3,
+              offset: Offset(0, 1),
+            ),
           ],
         ),
         clipBehavior: Clip.antiAlias,
@@ -606,7 +589,8 @@ class _PaperChip extends StatelessWidget {
                 clipBehavior: Clip.hardEdge,
                 child: SizedBox(
                   width: PaperGeometryTokens.chipSourceWidth,
-                  height: PaperGeometryTokens.chipSourceWidth /
+                  height:
+                      PaperGeometryTokens.chipSourceWidth /
                       PaperGeometryTokens.chipAspect,
                   child: StripTile(
                     strip: strip,
@@ -614,7 +598,8 @@ class _PaperChip extends StatelessWidget {
                     builder: (context, payload) => PhotoThumbnail(
                       payload: payload,
                       width: PaperGeometryTokens.chipSourceWidth,
-                      height: PaperGeometryTokens.chipSourceWidth /
+                      height:
+                          PaperGeometryTokens.chipSourceWidth /
                           PaperGeometryTokens.chipAspect,
                       borderRadius: 0,
                     ),
