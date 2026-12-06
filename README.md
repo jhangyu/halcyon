@@ -755,7 +755,7 @@ Halcyon is a strictly one-way layered app — `views/` → `providers/app_state.
 
 `views/` builds the UI and owns only view-local state (keyboard shortcuts, the zoom transform, dialog scaffolding). It reads `AppState` through the `provider` package and calls its methods; it has no knowledge of how a photo gets scanned, decoded, or deleted. View-local, animation-driven state such as zoom and pointer position lives in view-owned controllers (e.g. `lib/views/zoom_controller.dart`'s `ZoomController extends ChangeNotifier`, owned and disposed by `MainScreen`) rather than in `AppState` — `AppState` holds only state that represents the photo-library model.
 
-`providers/app_state.dart` defines `AppState extends ChangeNotifier` (`lib/providers/app_state.dart:49`), the single coordination point for application logic — folder loading, selection, star/trash marking, settings, and dispatch into the service layer. It takes its collaborators via constructor injection rather than hardcoding them as fields:
+`providers/app_state.dart` defines `AppState extends ChangeNotifier` (`lib/providers/app_state.dart:51`), the single coordination point for application logic — folder loading, selection, star/trash marking, settings, and dispatch into the service layer. It takes its collaborators via constructor injection rather than hardcoding them as fields:
 
 ```dart
 AppState({
@@ -801,7 +801,7 @@ Paired with it, `image_source_types.dart` declares a sealed class with exactly t
 
 **Single-owner invariants.** Two classes each hold exactly one piece of tier-2 state, so it can be reasoned about and tested in one place instead of drifting across call sites:
 
-- `TierTwoRegistry` (`lib/services/image_pipeline/tier_two_registry.dart:28`) is the single holder of tier-two *readiness* bookkeeping — which ids have a full-size cache entry, which payload object it was decoded for, and whether that decode has failed.
+- `TierTwoRegistry` (`lib/services/image_pipeline/tier_two_registry.dart:27`) is the single holder of tier-two *readiness* bookkeeping — which ids have a full-size cache entry, which payload object it was decoded for, and whether that decode has failed.
 - `TierTwoScheduler` (`lib/services/image_pipeline/tier_two_scheduler.dart:116`) is the single holder of tier-two *scheduling* — the -1..+2 full-resolution decode band (`kFullResolutionBandBefore` / `kFullResolutionBandAfter`, `prefetch_scheduler.dart:21,25`), the 250ms navigation debounce, and the serialized decode queue.
 
 **Native bridges.** `macos/Runner/AppDelegate.swift` registers exactly two `MethodChannel`s:
@@ -972,7 +972,7 @@ two `MethodChannel`s registered in `AppDelegate.swift` (system Trash and
 
 **Evidence:**
 - `AppState` composes its collaborators via constructor injection —
-  `lib/providers/app_state.dart:66-126`.
+  `lib/providers/app_state.dart:68-121`.
 - `ImagePreloadController` depends on `PhotoSource`, which is the one
   type-aware layer — `lib/services/image_pipeline/photo_source.dart:225`.
 - `DngFullDecoder`/`DngSizedDecoder` are the frozen integration seam between
@@ -987,10 +987,10 @@ two `MethodChannel`s registered in `AppDelegate.swift` (system Trash and
 - `PhotoFileActions` defaults to `TrashService.trashFile` —
   `lib/services/library/photo_file_actions.dart:71`.
 - `AppDelegate.swift` registers exactly two channels, `halcyon/trash` and
-  `halcyon/open_with` — `macos/Runner/AppDelegate.swift:44,69`.
+  `halcyon/open_with` — `macos/Runner/AppDelegate.swift:23,48`.
 - `RenameCoordinator` is constructed by `AppState` with `readMetadata:
   readMetadataFor` wired to `ExifMetadataService.readBatch` —
-  `lib/providers/app_state.dart:193-198`.
+  `lib/providers/app_state.dart:141,186-197`.
 
 ---
 
@@ -1089,10 +1089,10 @@ band once navigation has been quiet for 250ms.
   the switch that acts on it — `lib/services/image_pipeline/photo_source.dart:361,384,573`.
 - The Ceyx crossing — `lib/services/image_pipeline/dng_decode_service.dart:43`.
 - The full-size provider factory (`fullSizeProviderFor`) and the identity/key-match requirement —
-  `lib/services/image_pipeline/image_preload_controller.dart:28-49`.
+  `lib/services/image_pipeline/image_preload_controller.dart:44-48`.
 - The 250ms navigation debounce constant, and the immediate (non-debounced)
   decode for an item newly entering the -1..+2 band —
-  `lib/services/image_pipeline/image_preload_controller.dart:50` (the constant
+  `lib/services/image_pipeline/image_preload_controller.dart:53` (the constant
   itself) and `lib/services/image_pipeline/tier_two_scheduler.dart:432-560`.
 - The -1..+2 full-resolution band (`kFullResolutionBandBefore` = 1,
   `kFullResolutionBandAfter` = 2) —
@@ -1107,7 +1107,7 @@ band once navigation has been quiet for 250ms.
   ids are protected from early eviction —
   `lib/services/image_pipeline/prefetch_scheduler.dart:27-41`,
   ranking implementation at
-  `lib/services/image_pipeline/image_preload_controller.dart:1708-1743`.
+  `lib/services/image_pipeline/image_preload_controller.dart:1606-1635`.
 - Retained slots outside the -1..+2 band hold a compressed payload only, no
   decoded pixels (there is no window-resolution decode tier) —
   `lib/services/image_pipeline/prefetch_scheduler.dart:3-19`.
@@ -1115,10 +1115,10 @@ band once navigation has been quiet for 250ms.
   full-resolution slots (423 MiB), not a percentage of machine memory —
   `lib/services/image_pipeline/cache_budget.dart:101-102,114,123-159`.
 - Sidebar thumbnails use a separate cache/miss set from the detail path —
-  `lib/services/image_pipeline/image_preload_controller.dart:1265-1266`.
+  `lib/services/image_pipeline/sidebar_thumbnail_controller.dart:105,166`.
 - `displayProvider` picks the full-size provider when ready, else the decoded
   payload, else the view falls back to the sidebar thumbnail —
-  `lib/providers/app_state.dart:604-605`.
+  `lib/providers/app_state.dart:578-579`.
 
 ---
 
@@ -1183,22 +1183,22 @@ registered on macOS and Windows only.
 
 **Evidence:**
 - `markCurrent` toggles status and calls `_saveStatusCache` —
-  `lib/providers/app_state.dart:795-809`.
+  `lib/providers/app_state.dart:783-797`.
 - Atomic tmp-file + rename write — `lib/services/library/photo_status_store.dart:101-116`.
 - `processStarred` filters `item.status != PhotoStatus.starred` and copies or
   renames each file — `lib/services/library/photo_file_actions.dart:81-118`.
 - `deleteTrashed` branches on `recycleMode` between `TrashService.trashFile`
   and `recycleTrashed`'s same-volume rename into `.trash/` —
-  `lib/providers/app_state.dart:1074-1088`,
+  `lib/providers/app_state.dart:1069-1083`,
   `lib/services/library/photo_file_actions.dart:120-198`.
 - `TrashService.trashFile` is the default for `PhotoFileActions` and is the
   system-Trash bridge, registered on macOS and Windows —
   `lib/services/library/photo_file_actions.dart:71`,
-  channel registration at `macos/Runner/AppDelegate.swift:44`.
+  channel registration at `macos/Runner/AppDelegate.swift:23`.
 - `exportStarred`'s decode/resize/encode path —
   `lib/services/library/photo_export_service.dart:230-345`.
 - Batch actions reload the folder afterward, which re-applies saved statuses
-  — `lib/providers/app_state.dart:1048,1085`, re-application at
+  — `lib/providers/app_state.dart:1043,1080`, re-application at
   `lib/services/library/photo_status_store.dart:138-175`.
 
 ---

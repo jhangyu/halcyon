@@ -667,7 +667,7 @@ Halcyon 是一個嚴格單向分層的應用程式——`views/` → `providers/
 
 `views/` 負責建構 UI，只持有 view 本地狀態（鍵盤快捷鍵、縮放變換、對話框骨架），透過 `provider` 套件讀取 `AppState` 並呼叫其方法，完全不知道照片是怎麼被掃描、解碼或刪除的。由動畫驅動的 view 本地狀態（縮放、指標位置）放在 view 持有的 controller（例如 `lib/views/zoom_controller.dart` 的 `ZoomController extends ChangeNotifier`，由 `MainScreen` 持有並負責釋放），而不是放進 `AppState`；`AppState` 只保存代表相簿模型的狀態。
 
-`providers/app_state.dart` 定義了 `AppState extends ChangeNotifier`（`lib/providers/app_state.dart:49`），是應用程式邏輯的唯一協調點：資料夾載入、選取、星標/垃圾桶標記、設定，以及派送到服務層。它靠建構子注入取得協作者，而非寫死成欄位：
+`providers/app_state.dart` 定義了 `AppState extends ChangeNotifier`（`lib/providers/app_state.dart:51`），是應用程式邏輯的唯一協調點：資料夾載入、選取、星標/垃圾桶標記、設定，以及派送到服務層。它靠建構子注入取得協作者，而非寫死成欄位：
 
 ```dart
 AppState({
@@ -713,7 +713,7 @@ typedef DngFullDecoder = Future<DecodedRgba> Function(String path);
 
 **單一持有者不變量。** 兩個類別各自持有恰好一份第二層狀態，讓不變量能在單一位置推理與測試，不至於散落到各個呼叫點：
 
-- `TierTwoRegistry`（`lib/services/image_pipeline/tier_two_registry.dart:28`）是第二層*就緒狀態*記帳的唯一持有者：哪些 id 有全尺寸快取項目、它是針對哪個 payload 物件解碼的，以及該次解碼是否已失敗。
+- `TierTwoRegistry`（`lib/services/image_pipeline/tier_two_registry.dart:27`）是第二層*就緒狀態*記帳的唯一持有者：哪些 id 有全尺寸快取項目、它是針對哪個 payload 物件解碼的，以及該次解碼是否已失敗。
 - `TierTwoScheduler`（`lib/services/image_pipeline/tier_two_scheduler.dart:116`）是第二層*排程*的唯一持有者：-1..+2 全解析度解碼帶（`kFullResolutionBandBefore` / `kFullResolutionBandAfter`，`prefetch_scheduler.dart:21,25`）、250ms 導覽 debounce，以及序列化的解碼佇列。
 
 **原生橋接。** `macos/Runner/AppDelegate.swift` 恰好註冊兩個 `MethodChannel`：
@@ -873,7 +873,7 @@ flowchart TD
 
 **證據：**
 - `AppState` 透過建構子注入組合它的協作物件 —
-  `lib/providers/app_state.dart:66-126`。
+  `lib/providers/app_state.dart:68-121`。
 - `ImagePreloadController` 相依於 `PhotoSource`，這是唯一具備型別知識的層 —
   `lib/services/image_pipeline/photo_source.dart:225`。
 - `DngFullDecoder`／`DngSizedDecoder` 是管線與原生解碼器之間凍結的整合接縫 —
@@ -887,10 +887,10 @@ flowchart TD
 - `PhotoFileActions` 預設使用 `TrashService.trashFile` —
   `lib/services/library/photo_file_actions.dart:71`。
 - `AppDelegate.swift` 恰好註冊兩個 channel，`halcyon/trash` 與
-  `halcyon/open_with` — `macos/Runner/AppDelegate.swift:44,69`。
+  `halcyon/open_with` — `macos/Runner/AppDelegate.swift:23,48`。
 - `RenameCoordinator` 由 `AppState` 建構，`readMetadata:
   readMetadataFor` 接到 `ExifMetadataService.readBatch` —
-  `lib/providers/app_state.dart:193-198`。
+  `lib/providers/app_state.dart:141,186-197`。
 
 ---
 
@@ -978,10 +978,10 @@ flowchart TD
   據此執行動作的 switch — `lib/services/image_pipeline/photo_source.dart:361,384,573`。
 - 跨越到 Ceyx 的邊界 — `lib/services/image_pipeline/dng_decode_service.dart:43`。
 - 全尺寸 provider 工廠函式（`fullSizeProviderFor`），以及物件身分／快取鍵必須一致的要求 —
-  `lib/services/image_pipeline/image_preload_controller.dart:28-49`。
+  `lib/services/image_pipeline/image_preload_controller.dart:44-48`。
 - 250 毫秒導覽防抖動常數，以及一張照片新進入 -1..+2 帶狀範圍時的立即
   （不受 debounce 影響）解碼路徑 —
-  `lib/services/image_pipeline/image_preload_controller.dart:50`（常數本身）與
+  `lib/services/image_pipeline/image_preload_controller.dart:53`（常數本身）與
   `lib/services/image_pipeline/tier_two_scheduler.dart:432-560`。
 - -1..+2 全解析度帶狀範圍（`kFullResolutionBandBefore` = 1、
   `kFullResolutionBandAfter` = 2）—
@@ -994,18 +994,18 @@ flowchart TD
   （後方 -1..前方 +3），刻意凍結在較早的解碼帶數值，
   這樣更動解碼帶時不會連帶改變「哪些鄰近 id 受保護、不會提早被淘汰」的範圍 —
   `lib/services/image_pipeline/prefetch_scheduler.dart:27-41`，
-  排序邏輯見 `lib/services/image_pipeline/image_preload_controller.dart:1708-1743`。
+  排序邏輯見 `lib/services/image_pipeline/image_preload_controller.dart:1606-1635`。
 - -1..+2 帶狀範圍以外保留的插槽只存壓縮後的 payload，不含任何已解碼
   像素（已沒有視窗解析度解碼層）—
   `lib/services/image_pipeline/prefetch_scheduler.dart:3-19`。
 - 影像快取自身的已解碼像素預算，是依帶狀範圍四個全解析度插槽的工作集推導（423 MiB），
   而非機器記憶體的固定百分比 —
-  `lib/services/image_pipeline/cache_budget.dart:105-106,118,127-159,172-208`。
+  `lib/services/image_pipeline/cache_budget.dart:101-102,114,123-159`。
 - 側欄縮圖使用與詳細檢視路徑各自獨立的快取／未命中集合 —
-  `lib/services/image_pipeline/image_preload_controller.dart:1265-1266`。
+  `lib/services/image_pipeline/sidebar_thumbnail_controller.dart:105,166`。
 - `displayProvider` 在全尺寸 provider 就緒時選用它，否則使用已解碼的 payload，
   再不行就由檢視改顯示側邊欄縮圖 —
-  `lib/providers/app_state.dart:604-605`。
+  `lib/providers/app_state.dart:578-579`。
 
 ---
 
@@ -1062,22 +1062,22 @@ flowchart TD
 
 **證據：**
 - `markCurrent` 切換狀態並呼叫 `_saveStatusCache` —
-  `lib/providers/app_state.dart:795-809`。
+  `lib/providers/app_state.dart:783-797`。
 - 原子式暫存檔＋重新命名寫入 — `lib/services/library/photo_status_store.dart:101-116`。
 - `processStarred` 篩選 `item.status != PhotoStatus.starred`，並複製或
   重新命名每個檔案 — `lib/services/library/photo_file_actions.dart:81-118`。
 - `deleteTrashed` 依 `recycleMode` 在 `TrashService.trashFile`
   與 `recycleTrashed` 的同磁碟區重新命名（搬進 `.trash/`）之間擇一 —
-  `lib/providers/app_state.dart:1074-1088`，
+  `lib/providers/app_state.dart:1069-1083`，
   `lib/services/library/photo_file_actions.dart:120-198`。
 - `TrashService.trashFile` 是 `PhotoFileActions` 的預設實作，也是
   系統垃圾桶橋接，於 macOS 與 Windows 註冊 —
   `lib/services/library/photo_file_actions.dart:71`，
-  channel 註冊於 `macos/Runner/AppDelegate.swift:44`。
+  channel 註冊於 `macos/Runner/AppDelegate.swift:23`。
 - `exportStarred` 的解碼／縮放／編碼路徑 —
   `lib/services/library/photo_export_service.dart:230-345`。
 - 批次動作事後會重新載入資料夾，進而重新套用已儲存的狀態
-  — `lib/providers/app_state.dart:1048,1085`，重新套用邏輯位於
+  — `lib/providers/app_state.dart:1043,1080`，重新套用邏輯位於
   `lib/services/library/photo_status_store.dart:138-175`。
 
 ---
