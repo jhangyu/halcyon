@@ -335,98 +335,10 @@ class ImagePreloadController {
   /// any more. It is derived from the decode lane width alone
   /// ([decodeInflightByteBudget]), so the user's memory tier no longer caps
   /// decode concurrency -- that coupling was the whole defect.
-  ///
-  /// S3.4 (2026-09-11): the push is no longer unconditional either. It used to
-  /// read `policy.payloadByteBudget` bare, which meant a tier change during a
-  /// memory-pressure episode silently restored the FULL budget while the
-  /// override was still installed -- and the responder acts on level CHANGES
-  /// only, so nothing would ever re-apply the shrink. That is precisely the
-  /// outcome S3.4 exists to prevent. Retention and eviction behaviour is
-  /// otherwise unchanged: no window constant and no eviction order is read
-  /// here, only which NUMBER the existing budget push carries.
   void setRetention(RetentionPolicy policy) {
     if (policy == _retention) return;
     _retention = policy;
-    // An active pressure override outranks the derived number: re-deriving it
-    // here while the machine is under memory pressure would silently undo the
-    // shrink the moment the user touched the retention tier. The override is
-    // cleared by its owner, never as a side effect of another setting.
-    _cache.setByteBudget(
-      _payloadByteBudgetOverride ?? policy.payloadByteBudget,
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // MEMORY-PRESSURE SEAM (WP4.4 / spec S3.4).
-  //
-  // Three primitives, no policy. WHEN to shrink, BY HOW MUCH and WHEN to
-  // restore live entirely in `MemoryPressureResponder`; the controller does not
-  // interpret a pressure level and does not know one exists. Both mutators are
-  // MECHANISM that already existed -- the payload cache's own immediate sweep
-  // and the tier-2 registry's beyond-band eviction -- exposed as a callable
-  // moment rather than re-implemented.
-  // ---------------------------------------------------------------------------
-
-  /// The pressure override, or null when the derived budget is in force.
-  int? _payloadByteBudgetOverride;
-
-  /// The payload cache byte budget the pipeline DERIVES, regardless of whether
-  /// an override is currently in force.
-  ///
-  /// The responder halves THIS number, never the in-force one: halving the
-  /// in-force value would halve an already-halved budget every time a platform
-  /// re-announced pressure, and three warnings would leave the cache unable to
-  /// hold the selected item. Read live rather than snapshotted, so a retention
-  /// tier changed mid-episode is reflected at the next shrink.
-  int get derivedPayloadByteBudget => _retention.payloadByteBudget;
-
-  /// Memory pressure: empties the sidebar tile retention area and holds it
-  /// empty until [restoreSidebarThumbnailRetentionArea].
-  void emptySidebarThumbnailRetentionArea() => _sidebar.emptyRetentionArea();
-
-  void restoreSidebarThumbnailRetentionArea() =>
-      _sidebar.restoreRetentionArea();
-
-  /// Overrides the payload cache byte budget, or restores the derived value.
-  ///
-  /// A non-null [bytes] is pushed to [PhotoPayloadCache.setByteBudget], which
-  /// sweeps immediately when the budget shrinks -- that immediate sweep is the
-  /// whole point under memory pressure and is EXISTING behaviour, unchanged:
-  /// the eviction ORDER is the one `setEvictionPriority` already published.
-  ///
-  /// Null restores [derivedPayloadByteBudget] AS IT IS AT THAT MOMENT, not as
-  /// it was when the override was installed. That is what keeps the pipeline
-  /// the single owner of the derived number: a caller that restored a value it
-  /// had captured earlier would become a second owner and drift from the
-  /// derivation the first time the derivation changed.
-  void setPayloadByteBudgetOverride(int? bytes) {
-    if (bytes == _payloadByteBudgetOverride) return;
-    _payloadByteBudgetOverride = bytes;
-    _cache.setByteBudget(bytes ?? derivedPayloadByteBudget);
-  }
-
-  /// Drops the full-resolution (tier-2) pixels of every item outside the
-  /// current full-resolution band, WITHOUT touching retention.
-  ///
-  /// This is degradation in the S3.2 sense and shares its band: the set it
-  /// evicts is the complement of [TierTwoScheduler.isInWindow], which is the
-  /// full-resolution band id set published by every navigation pass.
-  /// Deliberately NOT a second band computed here -- a parallel definition is
-  /// exactly how an old hardcoded span drifted from retention.
-  ///
-  /// Every item it touches KEEPS its retained payload, so this changes the FORM
-  /// far items are held in and never WHICH items are retained: no payload is
-  /// dropped, no eviction order moves, no retention constant is read. Under a
-  /// settled window it is a no-op, because a settled sweep has already evicted
-  /// the beyond-band entries; what it buys is the ability to collect entries
-  /// left resident by a window that moved without a settle.
-  void dropBeyondBandTierTwoPixels() {
-    // `keyIds` returns a copy, so evicting inside the loop is safe.
-    for (final id in _tierTwo.keyIds) {
-      if (!_tierTwoScheduler.isInWindow(id)) {
-        _tierTwo.evict(id);
-      }
-    }
+    _cache.setByteBudget(policy.payloadByteBudget);
   }
 
   final PhotoSource _source;

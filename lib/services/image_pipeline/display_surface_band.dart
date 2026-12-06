@@ -37,7 +37,7 @@ typedef DisplaySurfaceVerdict = Future<bool> Function(PhotoItem item);
 
 /// Allocates a display surface registered as a Flutter texture. Production
 /// passes `() => CeyxDisplaySurface.create(1, 1)`; `decodeFile` resizes it to
-/// the decoded extent.
+/// the decoded extent (keeping its engine handle when the frame fits).
 typedef DisplaySurfaceFactory = Future<CeyxDisplaySurface> Function();
 
 /// The EXIF orientation (1..8) the decode kernel applies for [item].
@@ -53,7 +53,7 @@ class _Entry {
   CeyxDisplaySurface? surface;
 
   /// Set when the entry left the band while its decode was in flight; the
-  /// surface is released when that decode settles.
+  /// surface goes back to the spare set when that decode settles.
   bool evicted = false;
 }
 
@@ -63,8 +63,13 @@ class _Entry {
 ///
 /// Decodes run one at a time, nearest to the selection first (the same
 /// near-to-far order as [laneRankForDistance]). A slot that leaves the band
-/// releases its surface at once, or when its in-flight decode settles. A
-/// folder switch ([reset]) releases every surface.
+/// hands its surface to the spare set at once, or when its in-flight decode
+/// settles; the next slot to decode takes a spare surface and redraws it in
+/// place, and only creates one when no spare is left. The engine opens a GPU
+/// image per registered surface handle and does not give all of it back on
+/// unregister, so surfaces are registered once and reused: at most one per
+/// band slot is ever created. A folder switch ([reset]) disposes every
+/// surface, spares included.
 class DisplaySurfaceBand extends ChangeNotifier {
   DisplaySurfaceBand({
     required this._createSurface,
@@ -93,6 +98,9 @@ class DisplaySurfaceBand extends ChangeNotifier {
 
   /// Band members in decode order (nearest first).
   final Map<String, _Entry> _entries = {};
+
+  /// Surfaces no band slot holds, for the next slot that decodes.
+  final List<CeyxDisplaySurface> _spare = [];
   bool _pumping = false;
   bool _disposed = false;
 
@@ -172,7 +180,8 @@ class DisplaySurfaceBand extends ChangeNotifier {
     _pump();
   }
 
-  /// Releases every surface (folder switch).
+  /// Disposes every surface (folder switch); a surface still decoding is
+  /// disposed when that decode settles.
   void reset() {
     _generation++;
     _updateSerial++;
@@ -181,6 +190,10 @@ class DisplaySurfaceBand extends ChangeNotifier {
       _evict(entry);
     }
     _entries.clear();
+    for (final surface in _spare) {
+      unawaited(surface.dispose());
+    }
+    _spare.clear();
     if (hadReady) notifyListeners();
   }
 
@@ -197,15 +210,24 @@ class DisplaySurfaceBand extends ChangeNotifier {
     if (entry.state == _EntryState.decoding) {
       entry.evicted = true;
     } else {
-      _release(entry);
+      // Not decoding: kept as a spare; [reset] disposes the spares right
+      // after its evictions.
+      _release(entry, _generation);
     }
     return wasReady;
   }
 
-  void _release(_Entry entry) {
+  /// Hands [entry]'s surface to the spare set, or disposes it once [reset]
+  /// or [dispose] has run since the decode that holds it ([generation]).
+  void _release(_Entry entry, int generation) {
     final surface = entry.surface;
     entry.surface = null;
-    if (surface != null) unawaited(surface.dispose());
+    if (surface == null) return;
+    if (generation == _generation && !_disposed) {
+      _spare.add(surface);
+    } else {
+      unawaited(surface.dispose());
+    }
   }
 
   void _pump() {
@@ -222,12 +244,19 @@ class DisplaySurfaceBand extends ChangeNotifier {
     entry.state = _EntryState.decoding;
     final path = entry.item.bestFileToLoad!.path;
     try {
-      final surface = entry.surface ??= await _createSurface();
-      await surface.decodeFile(
-        path,
-        exifOrientation: await _orientationFor(entry.item),
-      );
-      entry.state = _EntryState.ready;
+      final surface = entry.surface ??= _spare.isNotEmpty
+          ? _spare.removeLast()
+          : await _createSurface();
+      final exifOrientation = await _orientationFor(entry.item);
+      // The slot left the band while the surface was being made: no decode
+      // (it would grow the texture only for a photo no longer shown), and the
+      // stale check below releases the surface.
+      if (entry.evicted || generation != _generation || _disposed) {
+        entry.state = _EntryState.failed;
+      } else {
+        await surface.decodeFile(path, exifOrientation: exifOrientation);
+        entry.state = _EntryState.ready;
+      }
     } catch (error) {
       // The viewer keeps the interim (thumbnail) display for this file, the
       // same outcome as a failed tier-2 upgrade; the failure is reported, and
@@ -241,7 +270,7 @@ class DisplaySurfaceBand extends ChangeNotifier {
     }
     final stale = entry.evicted || generation != _generation || _disposed;
     if (stale || entry.state != _EntryState.ready) {
-      _release(entry);
+      _release(entry, generation);
     } else {
       notifyListeners();
     }

@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'memory_pressure_wiring.dart';
 import 'perf/perf_driver.dart'; // PERF-INSTRUMENTATION
 import 'perf/perf_log.dart'; // PERF-INSTRUMENTATION (D1)
 import 'models/status_message.dart';
@@ -24,16 +23,12 @@ import 'services/window/window_geometry_service.dart';
 import 'views/layout/layout_registry.dart';
 import 'views/main_screen.dart';
 
-// ImageCache budget: derived below (S3.1), not Flutter's 100MB default.
-
+// The ImageCache size is derived from the full-resolution band (S3.1), not
+// Flutter's 100MB default. It only has to hold the band: entries are evicted
+// when their photo leaves it. Machine memory plays no part. Full derivation:
+// lib/services/image_pipeline/cache_budget.dart.
 void configureImageCache() {
-  // The budget is derived from the DECODED-PIXEL working set of the -1..+2
-  // band, sized for the largest full-resolution image seen so far and grown
-  // as larger ones arrive (ImageCacheBudget, memory-reclamation campaign
-  // M2.2). Machine memory plays no part. Surplus memory is deliberately left
-  // to the operating system file cache. Full derivation:
-  // lib/services/image_pipeline/cache_budget.dart.
-  ImageCacheBudget.configure();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = imageCacheBudgetBytes();
 }
 
 Future<void> main() async {
@@ -138,12 +133,6 @@ Future<void> main() async {
   // Finder "Open With" / shell association: load the file's folder and select
   // that photo. Registered before runApp so a launch-time file isn't missed.
   OpenWithChannel.listen(appState.openPhotoAtPath);
-  // Operating-system memory pressure (WP4.4 / S3.4): generous in calm, shrink
-  // under pressure. Registered before runApp for the same reason as the line
-  // above -- a pressure event pushed during startup is held by Flutter's
-  // channel buffers and delivered as soon as this handler exists. The returned
-  // responder is intentionally dropped: its lifetime is the process's.
-  startMemoryPressureResponse(appState);
   runApp(
     ChangeNotifierProvider.value(
       value: appState,

@@ -737,21 +737,13 @@ the decode band itself (one photo behind, three ahead), so the photo just
 outside the decode band is treated as still-close and protected from early
 eviction along with it.
 
-If macOS, Windows, Linux or Android reports that the system as a whole is low
-on memory, Halcyon reacts immediately rather than waiting for you to hit its own
-budget: it halves how many compressed photos it's holding, drops any decoded
-full-resolution frames outside the decode band, and empties the sidebar
-retention area, then restores the normal budget once the pressure clears.
-Android sends no "pressure cleared" signal, so each Android memory-trim request
-does this once and restores the budget straight away.
-
 ### Summary
 
 | Lane | What it holds | How much is kept | When it's released |
 |---|---|---|---|
-| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below, plus up to 64 MiB of the most recently seen thumbnails | Oldest thumbnail outside the screen range first when the 64 MiB is full, all of them under OS memory pressure or on a folder switch |
+| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below, plus up to 64 MiB of the most recently seen thumbnails | Oldest thumbnail outside the screen range first when the 64 MiB is full, all of them on a folder switch |
 | Main image, retention window | Compressed JPEG bytes for photos near the one you're viewing | A moving window, sized to the machine's memory (3 behind / 5–11 ahead) | Farthest-from-selection photo released first when the budget is exceeded |
-| Main image, decoded pixels | The full-resolution images actually on screen | Only the selected photo, one behind and two ahead (4 slots) | Dropped the moment a photo leaves that band, or under OS memory pressure |
+| Main image, decoded pixels | The full-resolution images actually on screen | Only the selected photo, one behind and two ahead (4 slots) | Dropped the moment a photo leaves that band |
 
 ---
 
@@ -1121,7 +1113,7 @@ band once navigation has been quiet for 250ms.
   `lib/services/image_pipeline/prefetch_scheduler.dart:3-19`.
 - The image cache's own decode-pixel budget is derived from the band's four
   full-resolution slots (423 MiB), not a percentage of machine memory —
-  `lib/services/image_pipeline/cache_budget.dart:105-106,118,127-159,172-208`.
+  `lib/services/image_pipeline/cache_budget.dart:101-102,114,123-159`.
 - Sidebar thumbnails use a separate cache/miss set from the detail path —
   `lib/services/image_pipeline/image_preload_controller.dart:1265-1266`.
 - `displayProvider` picks the full-size provider when ready, else the decoded

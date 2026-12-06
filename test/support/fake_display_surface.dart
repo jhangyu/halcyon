@@ -6,7 +6,11 @@ import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface;
 class FakeDisplaySurface implements CeyxDisplaySurface {
   FakeDisplaySurface() {
     live.add(this);
+    created++;
   }
+
+  /// Fakes ever created; a test resets it before it counts.
+  static int created = 0;
 
   /// Every path any fake surface was asked to decode, in call order.
   static final List<String> decodedPaths = [];
@@ -31,6 +35,12 @@ class FakeDisplaySurface implements CeyxDisplaySurface {
 
   @override
   int get height => 1;
+
+  @override
+  int get textureWidth => 1;
+
+  @override
+  int get textureHeight => 1;
 
   @override
   int get address => 0;

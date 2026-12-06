@@ -1,7 +1,3 @@
-import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter/painting.dart';
-
-import '../../perf/perf_log.dart';
 import 'prefetch_scheduler.dart';
 
 /// S3.1 (2026-09-11): the Flutter image-cache budget is derived from the
@@ -138,9 +134,13 @@ int imageCacheBudgetBytesFromWorkingSet({
       _bytesPerMebibyte;
 }
 
-/// The app's image-cache budget for a session whose largest full-resolution
-/// image so far has [largestFullResolutionPixels] pixels (never below the
-/// 24 MP reference item).
+/// The app's image-cache size for a [largestFullResolutionPixels] frame (never
+/// below the 24 MP reference item).
+///
+/// A size the band must fit in, NOT the release mechanism: a photo's entry is
+/// evicted the moment it leaves the band (TierTwoRegistry.evict), so this
+/// number never decides what stays resident. A frame larger than it is
+/// refused by the cache and keeps its interim display.
 ///
 /// Takes no retention and no machine-memory argument: every input is derived
 /// from the full-resolution BAND.
@@ -156,47 +156,4 @@ int imageCacheBudgetBytes({
     sidebarThumbnailPoolByteCost: kSidebarThumbnailPoolByteCost,
     safetyFactor: kImageCacheSafetyFactor,
   );
-}
-
-/// Grows `PaintingBinding.instance.imageCache.maximumSizeBytes` with the
-/// largest full-resolution image this session has decoded (memory-reclamation
-/// campaign M2.2).
-///
-/// A 24 MP-sized budget cannot hold the band at 40 MP (4 x 153 MiB exceeds
-/// the 24 MP figure), so the LRU evicted band neighbours and they were decoded again
-/// on every navigation. Monotonic on purpose: lowering the budget mid-session
-/// would evict the band the user just walked through.
-///
-/// Inert until [configure] runs. Only `main.dart` configures it, so unit tests
-/// that publish tier-2 entries never resize the global cache.
-abstract final class ImageCacheBudget {
-  static bool _configured = false;
-  static int _largestFullResolutionPixels = kReferenceFullResolutionPixels;
-
-  @visibleForTesting
-  static (int, int)? debugLastObserved;
-
-  static int get largestFullResolutionPixels => _largestFullResolutionPixels;
-
-  static void configure() {
-    _configured = true;
-    PaintingBinding.instance.imageCache.maximumSizeBytes =
-        imageCacheBudgetBytes(
-          largestFullResolutionPixels: _largestFullResolutionPixels,
-        );
-  }
-
-  static void observeFullResolution(int width, int height) {
-    debugLastObserved = (width, height);
-    if (!_configured) return;
-    final pixels = width * height;
-    if (pixels <= _largestFullResolutionPixels) return;
-    _largestFullResolutionPixels = pixels;
-    final budget = imageCacheBudgetBytes(largestFullResolutionPixels: pixels);
-    final cache = PaintingBinding.instance.imageCache;
-    if (budget <= cache.maximumSizeBytes) return;
-    cache.maximumSizeBytes = budget;
-    PerfLog.log('cache.budget|bytes=$budget|largest_px=$pixels');
-  }
-
 }
