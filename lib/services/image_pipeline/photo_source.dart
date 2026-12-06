@@ -1,5 +1,6 @@
 // `dart:typed_data`'s elements all come through `foundation.dart`, which WP1
 // needs anyway for `@visibleForTesting` on the fallback counters.
+import 'package:ceyx/ceyx.dart' show DngDecodeException, DngErrorCode;
 import 'package:flutter/foundation.dart';
 
 import '../../perf/perf_log.dart';
@@ -80,6 +81,29 @@ typedef SourceOutcome = ({
   // a decode failure to detect after the fact.
   String? failureCode,
 });
+
+/// [SourceDecode.failureCode] / [SourceOutcome.failureCode] for a native RAW
+/// decode that threw something other than a verdict on the file itself
+/// (pool discarded the job, worker crash, buffer-pool StateError, allocation
+/// failure, encode failure...). The file may be fine: the pipeline must not
+/// latch it into `_permanentMisses`, and the next pass that needs it asks again.
+const String kTransientDecodeFailureCode = 'TRANSIENT_DECODE_FAILURE';
+
+/// The ONE classification of a throw from the native RAW decode, shared by
+/// both RAW arms. Permanent (a verdict on the file): `UnsupportedError` and a
+/// [DngDecodeException] with [DngErrorCode.parseFailed] -> the permanent-miss
+/// code ('DNG_PARSE_FAILED' when the loader also found every declared preview
+/// unreadable, else null = the uniform miss). Everything else is transient.
+String? failureCodeForDecodeThrow(
+  Object error, {
+  bool declaredPreviewsUnreadable = false,
+}) {
+  final permanent =
+      error is UnsupportedError ||
+      (error is DngDecodeException && error.errorCode == DngErrorCode.parseFailed);
+  if (!permanent) return kTransientDecodeFailureCode;
+  return declaredPreviewsUnreadable ? 'DNG_PARSE_FAILED' : null;
+}
 
 /// Builds the window-resolution fallback for one decode.
 ///
@@ -529,11 +553,11 @@ class PhotoSource {
           debugPrint(
             'halcyon.decode.threw|path=$path|$e',
           );
-          // Step 3b. A throwing decoder is a genuine permanent miss (M6
-          // U-12), NOT the D3 no-native-decoder state (a decoder that exists
-          // and threw is a real decode failure): there is no legacy channel
-          // path left to degrade to, so the caller records the uniform
-          // null-payload miss.
+          // Step 3b. A throwing decoder is NOT the D3 no-native-decoder state.
+          // [failureCodeForDecodeThrow] splits it: a verdict on the file
+          // (parse failed / unsupported) is the permanent null-payload miss,
+          // any other throw carries [kTransientDecodeFailureCode] and is not
+          // latched.
           //
           // This is the point where the AD-022 verdict is finally FORMED
           // (user ruling 2026-08-26). The loader no longer pre-empts a
@@ -560,8 +584,10 @@ class PhotoSource {
             observedCost: SourceCost.expensive,
             deferred: false,
             exifOrientation: null,
-            failureCode:
-                declaredPreviewsUnreadable ? 'DNG_PARSE_FAILED' : null,
+            failureCode: failureCodeForDecodeThrow(
+              e,
+              declaredPreviewsUnreadable: declaredPreviewsUnreadable,
+            ),
             nativeAddress: 0,
             nativeKeepAlive: null,
           pendingPlanarEncode: null,
@@ -706,7 +732,8 @@ class PhotoSource {
       debugPrint(
         'halcyon.decode.threw|path=$path|$e',
       );
-      // M6 U-12: a throwing decoder is a genuine permanent miss, not D3.
+      // Classified like [decodePhase]'s RAW arm (one function): only a verdict
+      // on the file is a permanent miss, any other throw is transient.
       handedOut?.image?.dispose();
       return (
         encodedPayload: null,
@@ -716,7 +743,7 @@ class PhotoSource {
         observedCost: SourceCost.expensive,
         deferred: false,
         exifOrientation: null,
-        failureCode: null,
+        failureCode: failureCodeForDecodeThrow(e),
         nativeAddress: 0,
         nativeKeepAlive: null,
           pendingPlanarEncode: null,

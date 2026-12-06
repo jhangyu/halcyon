@@ -2401,7 +2401,8 @@ class ImagePreloadController {
       if (payload.kind == PayloadKind.pixels) {
         _deferredEncoder.schedule(item, previous: payload, distance: distance);
       }
-    } else if (!outcome.deferred) {
+    } else if (!outcome.deferred &&
+        outcome.failureCode != kTransientDecodeFailureCode) {
       // Every source failed, including the legacy fallback. Mark it so the
       // view can say "unreadable" instead of spinning forever, and so no
       // later pass asks again. This is the load-bearing edge of design §3.4:
@@ -2461,7 +2462,10 @@ class ImagePreloadController {
     // A deferred item is the one case with nothing to report yet, and its
     // parked callbacks must SURVIVE this call -- they belong to the lane task
     // that will actually produce the payload.
-    final resolved = payload != null || _permanentMisses.contains(id);
+    final resolved =
+        payload != null ||
+        _permanentMisses.contains(id) ||
+        outcome.failureCode == kTransientDecodeFailureCode;
     if (resolved) {
       notifyLoaded?.call();
       _flushPendingNotifies(id);
