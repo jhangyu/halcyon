@@ -289,13 +289,16 @@ Channels::~Channels() {
   // Handlers are owned by the binary messenger and outlive the channel
   // objects, so they are unregistered explicitly here (see the note on
   // MethodChannel::SetMethodCallHandler). The gpu handler captures the
-  // GpuChoice pointer, which dies with FlutterWindow, so leaving it bound
-  // would be a use-after-free.
+  // GpuChoice pointer, which dies with FlutterWindow, and the window handler
+  // captures this, so leaving either bound would be a use-after-free.
   if (trash_) {
     trash_->SetMethodCallHandler(nullptr);
   }
   if (gpu_) {
     gpu_->SetMethodCallHandler(nullptr);
+  }
+  if (window_) {
+    window_->SetMethodCallHandler(nullptr);
   }
 }
 
