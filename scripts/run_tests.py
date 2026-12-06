@@ -124,6 +124,7 @@ GROUPS = [
         "name": "temp-file",
         "strict": False,
         "paths": [
+            "test/models/photo_order_test.dart",
             "test/models/rename_rule_test.dart",
             "test/models/supported_photo_formats_test.dart",
             "test/services/library/photo_file_actions_delete_fallback_test.dart",
