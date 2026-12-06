@@ -359,7 +359,7 @@ release contains it yet.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0; macOS perf log `sidebar.retention|...|servedFromRetention=` > 0 on
   scroll-back with no repeated production request (`docs/logs/2026-12-05/sidebar-cache-impl-test-evidence.md`, ceyx).
-- **對應測試名**: `TC-374`, `TC-1486` in `test/services/image_pipeline/sidebar_test.dart`.
+- **對應測試名**: `TC-374 INV-25: window tiles plus a 64 MiB retention area evicted farthest from the current photo first` (`test/services/image_pipeline/sidebar_test.dart`); `TC-1486 decoded thumbnails never enter the global ImageCache` (`test/views/photo_thumbnail_test.dart`).
 - **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap); user ruling 2026-12-06: over 64 MiB, evict the thumbnail farthest from the current photo first).
 
 ## INV-27 Layout is chosen by window geometry, not by platform
@@ -512,7 +512,7 @@ release contains it yet.
   is requested only after the sidebar has been still for 100 ms; shrinking an already-resident payload is never delayed.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0.
-- **對應測試名**: added by the sidebar thumbnail rewrite (2026-12-06).
+- **對應測試名**: `(a) a landing with no further range report produces a tile`, `(b) cascade regression: 300 browse steps with slow shrinks, then idle, every visible row has a tile`, `(d) a throwing producer latches nothing, the next reconcile requests again`, `(f) a shrink past 2 s is retried by the next reconcile, and its late success still writes`, `(g) no production request until the sidebar is still 100 ms; resident shrink starts before`, `a row that has a tile is never shrunk again by any trigger` (`test/services/image_pipeline/sidebar_test.dart`); `a transient throw is not latched and the next pass decodes it` (`test/services/image_pipeline/transient_decode_test.dart`).
 - **裁決出處**: user ruling 2026-08-30 (derive from the payload, never a second producer), reconfirmed 2026-12-06
   (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md`).
 
@@ -526,5 +526,5 @@ release contains it yet.
   screen > deferred full-size encodes.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0.
-- **對應測試名**: added by the sidebar thumbnail rewrite (2026-12-06).
+- **對應測試名**: `INV-38: sidebar rows are served nearest-first, alternating` (`test/services/image_pipeline/lane_priority_test.dart`); `(h) a pending navigation-priority entry is never re-ranked` (`test/services/image_pipeline/sidebar_test.dart`).
 - **裁決出處**: user ruling 2026-12-06 (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md` section 六).
