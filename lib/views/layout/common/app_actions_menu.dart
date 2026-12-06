@@ -1,10 +1,10 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/photo_item.dart';
 import '../../../providers/app_state.dart';
+import '../../../services/platform/storage_access.dart';
 import '../../batch_delete_feedback.dart';
 import '../../rename_dialog/rename_dialog.dart';
 import '../../settings_dialog.dart';
@@ -46,14 +46,16 @@ class AppActionsMenu extends StatelessWidget {
     if (value == kOpenFolderMenuValue) {
       await state.openFolder();
     } else if (value == kCopyMenuValue || value == kMoveMenuValue) {
-      final String? dest = await getDirectoryPath(
+      final String? dest = await pickDirectory(
+        onFailure: state.showStatus,
         confirmButtonText: value == kCopyMenuValue ? 'Copy Here' : 'Move Here',
       );
       if (dest != null) {
         await state.processStarred(dest, value == kMoveMenuValue);
       }
     } else if (value == kThumbnailStarredMenuValue) {
-      final String? dest = await getDirectoryPath(
+      final String? dest = await pickDirectory(
+        onFailure: state.showStatus,
         confirmButtonText: 'Export Here',
       );
       if (dest != null) {

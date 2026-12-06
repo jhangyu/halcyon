@@ -132,7 +132,11 @@ Future<void> main() async {
   }
   // Finder "Open With" / shell association: load the file's folder and select
   // that photo. Registered before runApp so a launch-time file isn't missed.
-  OpenWithChannel.listen(appState.openPhotoAtPath);
+  OpenWithChannel.listen(
+    onPath: appState.openPhotoAtPath,
+    onCopy: appState.openCopiedPhotoAtPath,
+    onFailed: appState.openFailedSource,
+  );
   runApp(
     ChangeNotifierProvider.value(
       value: appState,
