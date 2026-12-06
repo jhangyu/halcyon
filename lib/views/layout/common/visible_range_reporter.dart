@@ -23,9 +23,8 @@ import 'anchored_scroll.dart';
 /// during that same layout — so on an ordinary first frame `hasClients` is
 /// already true and the geometry path is taken. Measured 2026-09-03; the plan
 /// that commissioned this extraction assumed otherwise. The fallback still
-/// covers the cases that have no geometry to work from at all: a strip with no
-/// controller, and the horizontal mobile strip, which has no uniform row extent
-/// to divide by (it passes a null [rangeRowExtent]).
+/// covers a strip that has no geometry to work from: no controller, or a null
+/// [rangeRowExtent]. [PhotoStripRow] always supplies both, on either axis.
 ///
 /// A State mixing this in supplies its own geometry.
 mixin VisibleRangeReporter<T extends StatefulWidget> on State<T> {
