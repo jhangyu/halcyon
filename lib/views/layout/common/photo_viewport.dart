@@ -11,6 +11,7 @@ import '../../zoom_controller.dart';
 import 'adaptive_geometry.dart' show LayoutRect, sizeClassFor;
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
+import 'swipe_nav.dart';
 import '../darkroom/darkroom_empty_state.dart';
 import '../gallery/gallery_palette.dart';
 import '../layout_theme.dart';
@@ -115,7 +116,10 @@ class _PhotoViewportState extends State<PhotoViewport>
     // ValueListenableBuilder (survives unreadable/spinner swaps mid-press)
     // and outside InteractiveViewer (travel measured in screen pixels).
     return MouseClickNav(
-      child: Stack(
+      // Swipe navigation: also outside InteractiveViewer, never writes zoom.
+      child: SwipeNav(
+        zoom: widget.zoom,
+        child: Stack(
         children: [
           // Viewer Area
           //
@@ -148,6 +152,7 @@ class _PhotoViewportState extends State<PhotoViewport>
             ),
           ),
         ],
+      ),
       ),
     );
   }
