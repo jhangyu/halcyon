@@ -126,6 +126,12 @@ MACOS_JDK_CANDIDATES = [
     ("17", "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"),
 ]
 
+# --android-arch -> (flutter build apk --target-platform value, Android ABI
+# directory name that --split-per-abi puts in the APK file name).
+# arm64 only: ceyx publishes no x86_64 Android decoder, so an x86_64 APK would
+# ship without RAW decode. Add ("android-x64", "x86_64") once it exists.
+ANDROID_ARCHS = {"arm64": ("android-arm64", "arm64-v8a")}
+
 # target -> flutter build arguments
 FLUTTER_BUILD_ARGS = {
     "macos": ["macos"],
@@ -2659,7 +2665,7 @@ def macos_config_name(mode):
     return {"debug": "Debug", "profile": "Profile", "release": "Release"}[mode]
 
 
-def flutter_artifact(target, mode, halcyon):
+def flutter_artifact(target, mode, halcyon, android_arch=None):
     """Where the artifact really is, plus a human label."""
     b = halcyon / "build"
     if target == "macos":
@@ -2669,7 +2675,10 @@ def flutter_artifact(target, mode, halcyon):
     if target == "ios":
         return b / "ios" / "iphoneos", "iOS build products"
     if target in ("android", "android-apk"):
-        return b / "app" / "outputs" / "flutter-apk", "APK output folder"
+        apks = b / "app" / "outputs" / "flutter-apk"
+        if android_arch:
+            return apks / f"app-{ANDROID_ARCHS[android_arch][1]}-{mode}.apk", "per-ABI APK"
+        return apks, "APK output folder"
     if target == "android-aab":
         return b / "app" / "outputs" / "bundle", "App Bundle output folder"
     if target == "web":
@@ -3081,6 +3090,12 @@ def build_flutter(target, layout, mode, args, placed_native):
         # iOS is not a release target; builds are always --no-codesign (flag
         # removed 2026-10-02, re-add with a signing config in ios/ if iOS returns).
         build_args.append("--no-codesign")
+    if target in ("android", "android-apk") and args.android_arch:
+        # One ABI per APK: --target-platform limits the AOT/engine .so to that
+        # ABI and --split-per-abi names the output app-<abi>-release.apk, so
+        # each CI leg's artefact path is distinct (flutter build apk -h).
+        build_args += ["--target-platform", ANDROID_ARCHS[args.android_arch][0],
+                       "--split-per-abi"]
     if target == "macos" and args.macos_arch != "universal":
         # flutter has no --arch flag for macOS; FLUTTER_XCODE_<SETTING> is the
         # supported passthrough and needs no edit under macos/.
@@ -3090,7 +3105,7 @@ def build_flutter(target, layout, mode, args, placed_native):
     run_checked("flutter", build_args, layout.halcyon, f"flutter build {target} --{mode}")
 
     phase("Phase 3: artifact verification")
-    artifact, label = flutter_artifact(target, mode, layout.halcyon)
+    artifact, label = flutter_artifact(target, mode, layout.halcyon, args.android_arch)
     if not artifact.exists():
         fail(
             f"flutter reported success but the expected {label} is missing: {artifact}",
@@ -3373,6 +3388,9 @@ def make_parser():
     p.add_argument("--desktop-arch", choices=["arm64", "x86_64"], default=None,
                    help="linux/windows build architecture (default x86_64). Must equal the "
                         "host's (no cross-compile); selects the pinned ceyx asset.")
+    p.add_argument("--android-arch", choices=sorted(ANDROID_ARCHS), default=None,
+                   help="android-apk: build one APK for this ABI only (arm64 -> arm64-v8a). "
+                        "Default: Flutter's multi-ABI APK.")
     p.add_argument("--macos-arch", choices=["arm64", "x86_64", "universal"],
                    default=MACOS_DEFAULT_ARCH,
                    help=f"macOS architecture (default: {MACOS_DEFAULT_ARCH}). x86_64 (Intel) is "

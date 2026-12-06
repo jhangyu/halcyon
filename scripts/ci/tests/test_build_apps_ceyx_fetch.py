@@ -522,7 +522,10 @@ class TestFlutterArtifactMatchesTargets(unittest.TestCase):
             with self.subTest(target=name), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
                 (root / spec["artifact_path"].replace("*", "x64")).mkdir(parents=True)
-                path, _label = build_apps.flutter_artifact(spec["build_target"], "release", root)
+                # Parsed through build_apps' own CLI, so the build_flags must
+                # be flags it accepts and per-arch flags reach the answer.
+                args = build_apps.make_parser().parse_args([spec["build_target"], *spec["build_flags"]])
+                path, _label = build_apps.flutter_artifact(args.target, "release", root, args.android_arch)
                 rel = path.relative_to(root).as_posix()
                 self.assertTrue(
                     fnmatch.fnmatchcase(rel, spec["artifact_path"]),

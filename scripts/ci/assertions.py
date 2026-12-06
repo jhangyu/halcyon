@@ -107,7 +107,7 @@ SUITE = {
             "the machine architecture of the app executable inside the shipped "
             "artefact equals the architecture declared for that target"
         ),
-        valid_on=("macos", "linux", "windows"),
+        valid_on=("macos", "linux", "windows", "android"),
         why_valid=(
             "The architecture is read structurally from the file's own header "
             "(Mach-O cputype / ELF e_machine / PE IMAGE_FILE_HEADER.Machine) in "
@@ -129,7 +129,7 @@ SUITE = {
             "the ceyx decoder library is present INSIDE the shipped artefact, "
             "at a path the app can DynamicLibrary.open"
         ),
-        valid_on=("macos", "linux", "windows"),
+        valid_on=("macos", "linux", "windows", "android"),
         why_valid=(
             "The inventory is read from the archive itself (zipfile/tarfile), "
             "not from the build tree, so it catches the packaging step dropping "
@@ -151,7 +151,7 @@ SUITE = {
             "whatever the current pin declares; no count is stated here because "
             "it changes with repins)"
         ),
-        valid_on=("windows", "macos", "linux"),
+        valid_on=("windows", "macos", "linux", "android"),
         why_valid=(
             "The expected list is read as data from ceyx_release_pin.json's "
             "assets.<platform>.libraries — never hardcoded (R-1a/R-1c) — so a "
@@ -182,7 +182,7 @@ SUITE = {
             "code signature internally verifies AND its Mach-O build "
             "identifier (LC_UUID) matches the pin's recorded identifier"
         ),
-        valid_on=("linux", "windows", "macos"),
+        valid_on=("linux", "windows", "macos", "android"),
         why_valid=(
             "hashlib over the artefact member's own bytes. build_apps.py "
             "verifies the digest at FETCH time; hashing the shipped member "
@@ -260,7 +260,7 @@ SUITE = {
             "the machine architecture of the ceyx DECODER LIBRARY inside the "
             "shipped artefact equals the architecture declared for that target"
         ),
-        valid_on=("macos", "linux", "windows"),
+        valid_on=("macos", "linux", "windows", "android"),
         why_valid=(
             "Same structural header read as H-ARCH (Mach-O cputype / ELF "
             "e_machine / PE Machine), in pure Python, so it is host-independent "
@@ -507,10 +507,20 @@ def _assert_decoder_present(ctx):
 # runtimes, zlib, libjpeg-turbo): readelf -d of the v0.1.30 linux archives
 # (docs/logs/2026-10-02/hal-r2q-linux-deps.md) lists exactly these besides the
 # bundled libheif.so.1 / libde265.so.0. Anything else must ship in the artefact.
-_ELF_DISTRO_NEEDED = (
-    "libc.so", "libm.so", "libdl.so", "libpthread.so", "librt.so", "ld-linux",
-    "libstdc++.so", "libgcc_s.so", "libgomp.so", "libz.so", "libjpeg.so",
-)
+# Android: the NDK stable system libraries the arm64-v8a decoder stack NEEDs
+# (libvulkan/liblog/libandroid plus bionic libc/libm/libdl and libz, read with
+# binfmt.elf_needed from the ceyx android archive's three .so files).
+# Keyed by assert_platform; an artefact platform absent here allows nothing.
+_ELF_DISTRO_NEEDED = {
+    "linux": (
+        "libc.so", "libm.so", "libdl.so", "libpthread.so", "librt.so", "ld-linux",
+        "libstdc++.so", "libgcc_s.so", "libgomp.so", "libz.so", "libjpeg.so",
+    ),
+    "android": (
+        "libc.so", "libm.so", "libdl.so", "libz.so", "liblog.so", "libandroid.so",
+        "libvulkan.so",
+    ),
+}
 
 
 def _assert_decoder_deps(ctx):
@@ -536,6 +546,7 @@ def _assert_decoder_deps(ctx):
     # as a dlopen failure naming only the decoder.
     source = ctx["source"]
     bundled = {m.rsplit("/", 1)[-1] for m in source.members()}
+    system = _ELF_DISTRO_NEEDED.get(ctx["artefact_platform"], ())
     unresolved = []
     for library in libraries:
         for hit in source.find([library["artifact"]]):
@@ -547,7 +558,7 @@ def _assert_decoder_deps(ctx):
             except ValueError as exc:
                 return "fail", f"{hit}: ELF dynamic section unreadable: {exc}"
             for soname in needed:
-                if soname not in bundled and not soname.startswith(_ELF_DISTRO_NEEDED):
+                if soname not in bundled and not soname.startswith(system):
                     unresolved.append(f"{library['artifact']} needs {soname}")
     if unresolved:
         return "fail", "NEEDED libraries neither bundled nor distro-provided: " + "; ".join(sorted(set(unresolved)))

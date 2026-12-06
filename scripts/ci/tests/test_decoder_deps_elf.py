@@ -68,8 +68,9 @@ class ElfDepsTest(unittest.TestCase):
             files["bundle/lib/libde265.so.0"] = make_elf(["libc.so.6"])
         return files
 
-    def _run(self, files):
-        return assertions._assert_decoder_deps({"pin_libraries": self.PIN, "source": _Source(files)})
+    def _run(self, files, platform="linux"):
+        return assertions._assert_decoder_deps(
+            {"pin_libraries": self.PIN, "source": _Source(files), "artefact_platform": platform})
 
     def test_parser_reads_needed(self):
         self.assertEqual(binfmt.elf_needed(make_elf(["a.so.1", "libc.so.6"])), ["a.so.1", "libc.so.6"])
@@ -94,6 +95,16 @@ class ElfDepsTest(unittest.TestCase):
         status, msg = self._run(files)
         self.assertEqual(status, "fail")
         self.assertIn("libnewdep.so.3", msg)
+
+    def test_android_system_libraries_are_per_platform(self):
+        files = self._bundle(True)
+        files["bundle/lib/libdng_decoder_native.so"] = make_elf(
+            ["libheif.so.1", "libvulkan.so", "liblog.so", "libandroid.so", "libc.so"])
+        files["bundle/lib/libheif.so.1"] = make_elf(["libde265.so.0", "libc.so"])
+        self.assertEqual(self._run(files, "android")[0], "pass")
+        status, msg = self._run(files, "linux")
+        self.assertEqual(status, "fail")
+        self.assertIn("libandroid.so", msg)
 
 
 if __name__ == "__main__":

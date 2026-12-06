@@ -165,6 +165,15 @@ def resolve_source(repo_root, target, archive=None):
                 f"{spec['archive_name'].format(version='*')}"
             )
         root = matches[0]
+    elif spec["artifact_kind"] == "file":
+        # A zip-format artefact file (an APK) is measured as the archive it is.
+        artifact = repo_root / raw
+        if not artifact.is_file():
+            return None, (
+                f"ERROR: no artifact at {artifact} and no archive matched "
+                f"{spec['archive_name'].format(version='*')}"
+            )
+        return _ZipSource(artifact), None
     else:
         root = repo_root / raw
         if not root.is_dir():

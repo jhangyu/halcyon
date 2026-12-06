@@ -387,23 +387,40 @@ TARGETS: dict = {
         ],
         "pin_platform": "linux-arm64",
     },
-    "android-apk": {
+    "android-arm64": {
+        # One APK per ABI (--android-arch -> flutter build apk --target-platform
+        # android-arm64 --split-per-abi, build_apps.py build_flutter()). Only
+        # arm64-v8a exists: ceyx publishes no x86_64 Android decoder, and an
+        # x86_64 APK without it would ship a different capability.
         "build_target": "android-apk",
         "assert_platform": "android",
-        "runs_on": "ubuntu-latest",
-        "build_flags": [],
+        # macos-26, not ubuntu-latest: prepush runs ubuntu-latest legs in an
+        # ubuntu:24.04 container with no JDK or Android SDK (RUNNER_CONTAINER /
+        # CONTAINER_APT_PACKAGES), while a macOS host builds the APK natively, so
+        # the local gate runs this leg byte-identically to CI.
+        "runs_on": "macos-26",
+        "build_flags": ["--android-arch", "arm64"],
         "provision": [],
-        "artifact_kind": "dir",
-        "artifact_path": "build/app/outputs/flutter-apk",
-        # No host executable in an APK (the runner is a Dalvik app plus .so
-        # payloads), and "assertions" below is empty so H-ARCH never runs here.
-        "app_executable": None,
-        "archive_name": "Halcyon-android-apk-{version}.zip",
-        "archive_format": "zip",
-        # Not a release target this round: no desktop decoder library ships here,
-        # so no R-7 record applies. See Plan §6 / PL-5.
-        "assertions": [],
-        "pin_platform": None,
+        # The APK itself is the artefact and the release asset: it is a zip, so
+        # sources.py reads lib/<abi>/*.so straight out of it.
+        "artifact_kind": "file",
+        "artifact_path": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
+        # The Flutter engine library stands in for the runner executable: H-ARCH
+        # reads every lib/*/libflutter.so, so a second ABI in the APK fails it.
+        "app_executable": "libflutter.so",
+        "archive_name": "Halcyon-android-arm64-{version}.apk",
+        "archive_format": "copy",
+        # Structural only (CI is compile+package): member presence, ELF
+        # e_machine, pinned digests. No FFI probe: an Android .so cannot be
+        # loaded on a CI host.
+        "assertions": [
+            "H-ARCH",
+            "H-DECODER-PRESENT",
+            "H-DECODER-ARCH",
+            "H-DECODER-DEPS",
+            "H-DECODER-HASH",
+        ],
+        "pin_platform": "android",
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "aarch64",
         "ffi_manifest_key": "android",

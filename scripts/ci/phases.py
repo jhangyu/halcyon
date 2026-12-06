@@ -13,6 +13,7 @@ what ``--print-plan`` prints for a target with no matching runner on hand
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tarfile
 import zipfile
@@ -129,6 +130,9 @@ def package(repo_root: Path, target: str, version: str) -> int:
             for file_path in sorted(artifact.rglob("*")):
                 if file_path.is_file():
                     zf.write(file_path, os.fspath(file_path.relative_to(base)))
+    elif archive_format == "copy":
+        # A single-file artefact that is already the release asset (an APK).
+        shutil.copyfile(artifact, archive_path)
     elif archive_format == "gztar":
         # Equivalent to `tar -C "$(dirname "$bundle_dir")" bundle`.
         with tarfile.open(os.fspath(archive_path), "w:gz") as tf:

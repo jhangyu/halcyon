@@ -16,6 +16,7 @@
 #   macos   -> build/macos/Build/Products/Release/Halcyon.app
 #   windows -> build/windows/x64/runner/Release/
 #   linux   -> build/linux/<arch>/release/bundle/
+#   android -> build/app/outputs/flutter-apk/app-<abi>-release.apk (published as-is)
 #
 # Every platform job here is a REAL gate. `continue-on-error: true` was briefly
 # present on the Windows and Linux jobs and was removed on 2026-08-28 by explicit
@@ -83,6 +84,7 @@ jobs:
           - {os: ubuntu-latest,  target: linux,     archive: 'Halcyon-linux-x64-'}
           - {os: ubuntu-24.04-arm, target: linux-arm,   archive: 'Halcyon-linux-arm64-', flutter_source: git}
           - {os: windows-11-arm,   target: windows-arm, archive: 'Halcyon-windows-arm64-', flutter_arch: x64}
+          - {os: macos-26,       target: android-arm64, archive: 'Halcyon-android-arm64-'}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
