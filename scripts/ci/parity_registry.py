@@ -24,9 +24,6 @@ REGISTRY: dict[str, dict] = {
     "lib/views/layout/common/app_actions_menu.dart": {
         "guard_lines": 1, "role": "adapter",
         "contract": "Open Folder chord label: cmd-O on macOS, Ctrl+O elsewhere; the binding itself accepts both modifiers"},
-    "lib/views/main_screen.dart": {
-        "guard_lines": 2, "role": "parked",
-        "contract": "mobile (Android/iOS) vs desktop layout surface selection; UI, not memory reclamation"},
     "lib/views/settings_dialog/shortcuts_tab.dart": {
         "guard_lines": 1, "role": "adapter",
         "contract": "shortcut chip label: cmd glyph on macOS, Ctrl elsewhere; bindings identical on every platform"},
