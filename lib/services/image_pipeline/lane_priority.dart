@@ -149,7 +149,8 @@ int deferredResidencyPriorityFor(int signedDistance) => lanePriorityFor(
 /// visible range `[safeStart, safeEnd]`.
 ///
 /// A visible row ranks by distance from the visible CENTRE; a margin row ranks
-/// in its own band by distance from the nearest visible EDGE. This is the
+/// in its own band by distance from the nearest visible EDGE. Both alternate
+/// directions through [laneRankForDistance], so equal distances never tie. This is the
 /// landed D1 behaviour (contract 2026-09-06), re-expressed: D1 got "every
 /// visible row outranks every margin row" by adding a synthetic
 /// `marginDistanceBase` derived from the visible span, because it had only one
@@ -165,13 +166,17 @@ int sidebarPriorityFor({
     final centre = (safeStart + safeEnd) ~/ 2;
     return lanePriorityFor(
       group: LaneGroup.sidebarVisible,
-      withinGroupDistance: (index - centre).abs(),
+      withinGroupDistance: laneRankForDistance(index - centre),
     );
   }
-  final edgeDistance = index < safeStart ? safeStart - index : index - safeEnd;
+  // Signed edge distance: rows below the visible range are positive, so they
+  // win the tie against the mirrored row above (INV-38 alternation).
+  final signedEdgeDistance = index < safeStart
+      ? index - safeStart
+      : index - safeEnd;
   return lanePriorityFor(
     group: LaneGroup.sidebarMargin,
-    withinGroupDistance: edgeDistance,
+    withinGroupDistance: laneRankForDistance(signedEdgeDistance),
   );
 }
 
