@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:ceyx/ceyx.dart' show DngDecodeException, DngErrorCode;
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import '../../support/temp_dirs.dart';
@@ -19,6 +20,11 @@ import '../../support/loader_stubs.dart';
 import '../../support/fake_display_surface.dart';
 
 // --- top-level helpers for the 'photo source' group ---
+/// A verdict on the file itself: the only kind of decode throw that is a
+/// permanent miss (anything else is transient, see transient_decode_test.dart).
+DngDecodeException _corruptFile() =>
+    DngDecodeException(DngErrorCode.parseFailed, 'corrupt');
+
 /// M2: source-selection was moved from an inline check in
 /// `image_preload_controller.dart` into `photo_source.dart`, behind the
 /// existing `ImageBytesLoader` seam. Most of these tests deliberately do NOT
@@ -361,7 +367,7 @@ void main() {
               exifOrientation: kDefaultExifOrientation,
               declaredPreviewsUnreadable: declaredPreviewsUnreadable,
             ),
-            dngDecoder: (path) async => throw StateError('decode failed'),
+            dngDecoder: (path) async => throw _corruptFile(),
             payloadEncoder: throwingPayloadEncoder,
           );
           final outcome = await source.load('/fake/x.dng', longEdge: 2800);
@@ -428,8 +434,7 @@ void main() {
             // probe ever runs for a bitmap container.
             loader: (path, {required purpose, int? targetLongEdge}) async =>
                 const NativeImageNeedsRawDecode(exifOrientation: 1),
-            dngDecoder: (path) async =>
-                throw StateError('TIFF_DECODE_FAILED: package:image returned null'),
+            dngDecoder: (path) async => throw _corruptFile(),
             payloadEncoder: throwingPayloadEncoder,
           );
           final outcome = await source.load('/tmp/broken.tif', longEdge: 2800);
@@ -444,6 +449,22 @@ void main() {
           expect(outcome.observedCost, SourceCost.expensive);
         });
 
+        test('any other throw from the decoder is transient, not a miss',
+            () async {
+          final source = PhotoSource(
+            loader: (path, {required purpose, int? targetLongEdge}) async =>
+                const NativeImageNeedsRawDecode(
+                  exifOrientation: 1,
+                  declaredPreviewsUnreadable: true,
+                ),
+            dngDecoder: (path) async => throw StateError('buffer pool'),
+            payloadEncoder: throwingPayloadEncoder,
+          );
+          final outcome = await source.load('/tmp/x.dng', longEdge: 2800);
+          expect(outcome.payload, isNull);
+          expect(outcome.failureCode, kTransientDecodeFailureCode);
+        });
+
         test('the DNG_PARSE_FAILED arm is still reachable for a RAW container '
             'with unreadable declared previews', () async {
           // Negative control: without this, the test above would also pass if the
@@ -454,7 +475,7 @@ void main() {
                   exifOrientation: 1,
                   declaredPreviewsUnreadable: true,
                 ),
-            dngDecoder: (path) async => throw StateError('decode failed'),
+            dngDecoder: (path) async => throw _corruptFile(),
             payloadEncoder: throwingPayloadEncoder,
           );
           final outcome = await source.load('/tmp/broken.dng', longEdge: 2800);
