@@ -617,6 +617,16 @@ class AppState extends ChangeNotifier {
     return id != null && _preloadController.isFullSizeReady(id);
   }
 
+  /// Read-only per-id twins of the current-item getters, for drawing a band
+  /// neighbour during a swipe. They start no work.
+  CeyxDisplaySurface? displaySurfaceFor(String id) =>
+      _preloadController.displaySurfaceFor(id);
+
+  ImageProvider? fullResProviderFor(String id) =>
+      _preloadController.fullResProviderFor(id);
+
+  bool isFullSizeReadyFor(String id) => _preloadController.isFullSizeReady(id);
+
   // Forwards the current detail viewport's decode target size (logical size
   // x devicePixelRatio, computed by the view) to the preload controller, which
   // uses it as the long edge it asks its loader for. Silent update, no
