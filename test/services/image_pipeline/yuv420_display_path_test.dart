@@ -150,37 +150,6 @@ void main() {
     );
   }
 
-  group('T16 check 1: no crash / no silent blank on the yuv420 display path',
-      () {
-    // TC-1366
-    test(
-      'decodedRgbaToPixelPayload with a DOWNSCALE (the sidebar-tile seam, '
-      'thumbnail_derivation.dart:50) takes the GPU arm, not the short-circuit',
-      () async {
-        // longEdge BELOW the source long edge, so the identity short-circuit is
-        // NOT taken and the upload/readback arm runs — the arm T15a's cases,
-        // which all pass longEdge: 0, never exercise on a yuv420 source.
-        final payload = await decodedRgbaToPixelPayload(
-          yuvRamp(16, 12),
-          exifOrientation: 1,
-          longEdge: 8,
-        );
-        expect(payload.width, 8, reason: 'the downscale arm did not run');
-        expect(payload.height, 6);
-        expect(
-          payload.rgba.length,
-          ceyxOutputFormatByteCount(CeyxOutputFormat.rgba8, 8, 6),
-          reason: 'a payload sized for the SOURCE format means unconverted '
-              'planar yuv reached the sidebar',
-        );
-        expectNotBlank(
-          payload.rgba,
-          reason: 'the sidebar tile is blank',
-        );
-      },
-    );
-  }, skip: _skipReason);
-
   group('T16 check 2: extent and EXIF orientation applied exactly once', () {
     // TC-1367
     test('the produced ui.Image extent equals the decode extent', () async {
@@ -269,18 +238,8 @@ void main() {
     // TC-1373. `_sampledOpaque` is an ASSERT, so it only bites in debug mode —
     // which is how `flutter test` runs. The short-circuit arms are the ones
     // that carry it (:418 and :546).
-    test('both identity short-circuits return fully opaque converted bytes',
+    test('the identity short-circuit returns fully opaque converted bytes',
         () async {
-      final payload = await decodedRgbaToPixelPayload(
-        yuvRamp(8, 6),
-        exifOrientation: 1,
-        longEdge: 0,
-      );
-      for (var p = 0; p < payload.rgba.length; p += 4) {
-        expect(payload.rgba[p + 3], 0xFF,
-            reason: 'pixel ${p ~/ 4} of the converted payload is not opaque');
-      }
-
       final full = await decodedRgbaToOrientedFullRes(
         yuvRamp(8, 6),
         exifOrientation: 1,

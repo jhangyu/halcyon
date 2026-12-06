@@ -105,41 +105,6 @@ String? failureCodeForDecodeThrow(
   return declaredPreviewsUnreadable ? 'DNG_PARSE_FAILED' : null;
 }
 
-/// Builds the window-resolution fallback for one decode.
-///
-/// Called AT MOST ONCE per decode, and only when the re-encode failed; never
-/// called on the success path. Invoking it is what allocates the ~21MB
-/// window-resolution buffer, so every call site that is not a re-encode
-/// failure exit is a regression, not an optimisation opportunity.
-typedef PixelFallbackBuilder = Future<PixelPayload> Function();
-
-/// How many times the lazy window-resolution fallback was actually built.
-///
-/// MUST stay 0 across a run whose encodes all succeed -- that is the whole
-/// point of WP1. Observability, not policy, and deliberately NOT merged with
-/// `payload_reencoder.dart`'s [reencodeFallbacks]: that counter counts
-/// re-encode degradations, this one counts materializations performed. They
-/// coincide today on the RAW path and would diverge the moment a degradation
-/// stops needing a fresh buffer.
-@visibleForTesting
-int pixelFallbackBuilds = 0;
-
-/// How many fallback thunks are still held by an unfinished [SourceDecode].
-///
-/// Incremented where the thunk is created, zeroed by [PhotoSource.encodePhase]
-/// once it has produced its final payload -- past that point the closure is
-/// unreachable (a `SourceOutcome` carries no fallback field), so a non-zero
-/// reading after a completed load means something is retaining the decode
-/// record and, through it, the decoded frame.
-@visibleForTesting
-int debugPixelFallbackRetained = 0;
-
-@visibleForTesting
-void resetPixelFallbackCounters() {
-  pixelFallbackBuilds = 0;
-  debugPixelFallbackRetained = 0;
-}
-
 /// Everything ONE decode produced, BEFORE the re-encode.
 ///
 /// This exists so the JPEG re-encode (~89ms median, native libjpeg-turbo) can
@@ -148,26 +113,17 @@ void resetPixelFallbackCounters() {
 /// bounded stage. Lane occupancy then approximates decode time, which is what
 /// the width setting was always implicitly assumed to mean.
 ///
-/// Exactly one of [encodedPayload] and [pixelFallback] is non-null on a
-/// success: [encodedPayload] means "already final, nothing to encode" (the
-/// cheap and fallback routes), [pixelFallback] means "a RAW decode ran, the
-/// full-resolution encode is still owed, and the window-resolution fallback
-/// CAN be built if that encode fails". Both are null on every failure and on
-/// the deferred hand-off.
+/// [encodedPayload] non-null means "already final, nothing to encode" (the
+/// cheap and fallback routes). [rawDecodeRan] with a non-null [fullRes] means
+/// "a RAW decode ran and the full-resolution encode is still owed"; a pending
+/// planar frame owes the same encode. All of them are null/false on every
+/// failure and on the deferred hand-off.
 ///
-/// WP1 (gc-remediation, 2026-09-06): this field used to be an already-built
-/// `PixelPayload`, materialized on EVERY expensive decode and then thrown away
-/// unread whenever the encode succeeded -- which is the overwhelmingly common
-/// case. It is now a thunk, so the window-resolution buffer is allocated only
-/// on the failure path. [rawDecodeRan] records what `pixels != null` used to
-/// mean for callers that only asked "did a RAW decode happen here".
-///
-/// AD-040 (single-buffer rule) is untouched: nothing here reaches the payload
-/// cache. The cache is written only once the encode has produced the FINAL
-/// payload object, so payload object identity is never swapped.
+/// AD-040 (single-buffer rule): nothing here reaches the payload cache. The
+/// cache is written only once the encode has produced the FINAL payload
+/// object, so payload object identity is never swapped.
 typedef SourceDecode = ({
   SourcePayload? encodedPayload,
-  PixelFallbackBuilder? pixelFallback,
   bool rawDecodeRan,
   OrientedFullRes? fullRes,
   SourceCost? observedCost,
@@ -386,7 +342,6 @@ class PhotoSource {
       case NativeImageBytes(:final bytes):
         return (
           encodedPayload: await _normalizedEncoded(bytes),
-          pixelFallback: null,
           rawDecodeRan: false,
           // Deliberately NULL. `fullRes` means "pixels from the SAME FFI
           // decode that produced this payload"; the normaliser's ENGINE decode
@@ -420,7 +375,6 @@ class PhotoSource {
           // miss, recorded immediately rather than left as a spinner.
           return (
             encodedPayload: null,
-            pixelFallback: null,
             rawDecodeRan: false,
             fullRes: null,
             observedCost: SourceCost.expensive,
@@ -435,7 +389,6 @@ class PhotoSource {
         if (!allowExpensive) {
           return (
             encodedPayload: null,
-            pixelFallback: null,
             rawDecodeRan: false,
             fullRes: null,
             observedCost: SourceCost.expensive,
@@ -453,8 +406,8 @@ class PhotoSource {
           // pipeline-architecture-v2.md §5-P0): `decode.ffi` measures the
           // native FFI decode call itself -- DELIBERATELY a different event
           // name from `materialize`, which is emitted at its own sites
-          // (decoded_rgba_image_provider.dart, raw_pixels_image.dart and
-          // the other RGBA hand-off points) so the two measurements are not
+          // (decoded_rgba_image_provider.dart and the other RGBA hand-off
+          // points) so the two measurements are not
           // conflated: this is FFI/decode wall time, `materialize` is the
           // GPU-texture/engine-buffer hand-off cost.
           final materializeStartUs = PerfLog.enabled ? PerfLog.us : 0;
@@ -483,7 +436,6 @@ class PhotoSource {
               // Built in [encodePhase], after the materialise that path owes:
               // a window-resolution fallback needs RGBA, which does not exist
               // yet at this point.
-              pixelFallback: null,
               rawDecodeRan: true,
               fullRes: null,
               observedCost: SourceCost.expensive,
@@ -508,33 +460,8 @@ class PhotoSource {
             gate: compositeGate,
           );
           handedOut = fullRes;
-          // LAZY (WP1). Identical arguments to the eager call this replaces,
-          // captured at the same point in the same scope. The closure captures
-          // only objects this record ALREADY keeps alive across the encode --
-          // `decoded` aliases `fullRes.rgba` on the identity path, and
-          // `fullRes.image` is held until publish on the rotated path -- so it
-          // extends NO lifetime. Invoked at most once, and only by
-          // `reencodePayload`'s failure exits.
-          Future<PixelPayload> buildFallback() {
-            pixelFallbackBuilds++;
-            return fullRes.image == null
-                ? decodedRgbaToPixelPayload(
-                    decoded,
-                    exifOrientation: exifOrientation,
-                    longEdge: longEdge,
-                    gate: compositeGate,
-                  )
-                : pixelPayloadFromOrientedImage(
-                    fullRes.image!,
-                    longEdge: longEdge,
-                    gate: compositeGate,
-                  );
-          }
-
-          debugPixelFallbackRetained++;
           return (
             encodedPayload: null,
-            pixelFallback: buildFallback,
             rawDecodeRan: true,
             fullRes: fullRes,
             observedCost: SourceCost.expensive,
@@ -577,7 +504,6 @@ class PhotoSource {
           handedOut?.image?.dispose();
           return (
             encodedPayload: null,
-            pixelFallback: null,
             rawDecodeRan: false,
             fullRes: null,
             observedCost: SourceCost.expensive,
@@ -602,7 +528,6 @@ class PhotoSource {
           encodedPayload: recovered == null
               ? null
               : await _normalizedEncoded(recovered),
-          pixelFallback: null,
           rawDecodeRan: false,
           fullRes: null,
           observedCost: recovered == null ? null : SourceCost.cheap,
@@ -638,7 +563,6 @@ class PhotoSource {
       // ever changes.
       return (
         encodedPayload: null,
-        pixelFallback: null,
         rawDecodeRan: false,
         fullRes: null,
         observedCost: SourceCost.expensive,
@@ -671,7 +595,6 @@ class PhotoSource {
       if (_canDeferUpconvert(decoded, exifOrientation)) {
         return (
           encodedPayload: null,
-          pixelFallback: null,
           rawDecodeRan: true,
           fullRes: null,
           observedCost: SourceCost.expensive,
@@ -693,29 +616,8 @@ class PhotoSource {
         gate: compositeGate,
       );
       handedOut = fullRes;
-      // LAZY (WP1) -- see the identical closure in [decodePhase]'s RAW arm for
-      // the lifetime argument. The two arms must not diverge: they are the
-      // same decode reached by two entry points.
-      Future<PixelPayload> buildFallback() {
-        pixelFallbackBuilds++;
-        return fullRes.image == null
-            ? decodedRgbaToPixelPayload(
-                decoded,
-                exifOrientation: exifOrientation,
-                longEdge: longEdge,
-                gate: compositeGate,
-              )
-            : pixelPayloadFromOrientedImage(
-                fullRes.image!,
-                longEdge: longEdge,
-                gate: compositeGate,
-              );
-      }
-
-      debugPixelFallbackRetained++;
       return (
         encodedPayload: null,
-        pixelFallback: buildFallback,
         rawDecodeRan: true,
         fullRes: fullRes,
         observedCost: SourceCost.expensive,
@@ -736,7 +638,6 @@ class PhotoSource {
       handedOut?.image?.dispose();
       return (
         encodedPayload: null,
-        pixelFallback: null,
         rawDecodeRan: false,
         fullRes: null,
         observedCost: SourceCost.expensive,
@@ -757,34 +658,43 @@ class PhotoSource {
   /// disposes `decode.fullRes.image` -- that handle's owner is whoever
   /// publishes it (see [SourceOutcome.fullRes]'s ownership note).
   Future<SourceOutcome> encodePhase(SourceDecode decode) async {
-    SourceOutcome outcomeWith(SourcePayload? payload) => (
+    SourceOutcome outcomeWith(SourcePayload? payload, {String? failureCode}) => (
           payload: payload,
           observedCost: decode.observedCost,
           deferred: decode.deferred,
           exifOrientation: decode.exifOrientation,
           fullRes: decode.fullRes,
-          failureCode: decode.failureCode,
+          failureCode: failureCode ?? decode.failureCode,
         );
 
     final ready = decode.encodedPayload;
     if (ready != null) return outcomeWith(ready);
-    // OPTION D, and it must come BEFORE the `fallback == null` exit below: a
-    // deferred decode deliberately carries no thunk (a window-resolution
-    // fallback needs RGBA, which does not exist until this method materialises
-    // it). Reaching that exit would drop the frame -- no payload, no publish,
-    // and a planar slot that never returns to the pool.
+    // OPTION D, and it must come BEFORE the `fullRes == null` exit below: a
+    // deferred decode carries no `fullRes` (RGBA does not exist until this
+    // method materialises it). Reaching that exit would drop the frame -- no
+    // payload, no publish, and a planar slot that never returns to the pool.
     final pending = decode.pendingPlanarEncode;
     if (pending != null) return await _encodePlanarPayload(decode, pending);
-    final fallback = decode.pixelFallback;
+    final fullRes = decode.fullRes;
     // Covers the deferred hand-off, the no-decoder verdict, the decoder-threw
     // miss and the unrecoverable NativeImageFailure -- all of which have
     // nothing to encode and must keep their fields exactly as decoded.
-    if (fallback == null) return outcomeWith(null);
-    // WP1: from here on this method owns the thunk, and every exit below
-    // either invokes it or drops it -- so the decode record stops being a
-    // reachable holder of the decoded frame either way.
-    debugPixelFallbackRetained--;
-    final fullRes = decode.fullRes;
+    if (fullRes == null) return outcomeWith(null);
+    // PHASE 13 (one buffer, user ruling 2026-08-30): the re-encode happens
+    // HERE, before the outcome exists, so the payload the controller writes to
+    // the cache is already final and never swapped. A failed encode stores
+    // nothing and reports a transient failure: the file may be fine, so the
+    // photo is not latched as a permanent miss.
+    final payload = await _encodeOriented(fullRes);
+    return payload == null
+        ? outcomeWith(null, failureCode: kTransientDecodeFailureCode)
+        : outcomeWith(payload);
+  }
+
+  /// Encodes a materialised full-resolution frame, by pointer when
+  /// `fullRes.rgba` really IS the native-backed buffer its address describes.
+  /// Null when the encode failed (see [reencodeFullSize]).
+  Future<EncodedPayload?> _encodeOriented(OrientedFullRes fullRes) {
     // R2b: the pointer path is only valid when `fullRes.rgba` really IS the
     // native-backed buffer the forwarded address describes.
     //
@@ -801,32 +711,18 @@ class PhotoSource {
     // reason: on the rotated path `fullRes.rgba` is a fresh `toByteData` GPU
     // readback with no native backing. That path now also reports address 0,
     // so the two conditions agree -- belt and braces, deliberately kept.
-    final usePointer = fullRes != null &&
-        fullRes.image == null &&
-        fullRes.nativeAddress != 0;
-    // PHASE 13 (one buffer, user ruling 2026-08-30) -- UNCHANGED by WP1. The
-    // re-encode still happens HERE, before the outcome exists, so the payload
-    // the controller writes to the cache is already final: publishing a
-    // PixelPayload and swapping it later would change payload object identity
-    // and orphan the ImageCache key and the tier-2 registry entry keyed
-    // on it. WP1 changes only WHEN the fallback CANDIDATE is built, never when
-    // a payload is published.
-    return outcomeWith(
-      await reencodePayload(
-        encoder: payloadEncoder,
-        fallback: fallback,
-        fullRes: fullRes == null
-            ? null
-            : (
-                rgba: fullRes.rgba,
-                width: fullRes.width,
-                height: fullRes.height,
-              ),
-        pointerEncoder: pointerPayloadEncoder,
-        nativeAddress: usePointer ? fullRes.nativeAddress : 0,
-        keepAlive: usePointer ? fullRes.nativeKeepAlive : null,
-        nativeBytes: usePointer ? fullRes.nativeBytes : 0,
+    final usePointer = fullRes.image == null && fullRes.nativeAddress != 0;
+    return reencodeFullSize(
+      encoder: payloadEncoder,
+      fullRes: (
+        rgba: fullRes.rgba,
+        width: fullRes.width,
+        height: fullRes.height,
       ),
+      pointerEncoder: pointerPayloadEncoder,
+      nativeAddress: usePointer ? fullRes.nativeAddress : 0,
+      keepAlive: usePointer ? fullRes.nativeKeepAlive : null,
+      nativeBytes: usePointer ? fullRes.nativeBytes : 0,
     );
   }
 
@@ -889,13 +785,17 @@ class PhotoSource {
       );
     }
 
-    SourceOutcome outcomeWith(SourcePayload? payload, OrientedFullRes? fullRes) => (
+    SourceOutcome outcomeWith(
+      SourcePayload? payload,
+      OrientedFullRes? fullRes, {
+      String? failureCode,
+    }) => (
           payload: payload,
           observedCost: decode.observedCost,
           deferred: decode.deferred,
           exifOrientation: decode.exifOrientation,
           fullRes: fullRes,
-          failureCode: decode.failureCode,
+          failureCode: failureCode ?? decode.failureCode,
         );
 
     if (jpeg != null) {
@@ -914,47 +814,14 @@ class PhotoSource {
       exifOrientation: pending.exifOrientation,
       gate: compositeGate,
     );
-    // R6: the fallback builder is handed the MATERIALISED frame, never the
-    // planar source. `materialiseRgba` returns an rgba8 frame unchanged at its
-    // first line, so nothing converts twice and nothing re-reads the planar
-    // slot `decodedRgbaToOrientedFullRes` just released. This replaces the
-    // Expando memo T3 deletes.
-    final materialised = DecodedRgba(
-      rgba: fullRes.rgba,
-      width: fullRes.width,
-      height: fullRes.height,
-      nativeAddress: fullRes.nativeAddress,
-      nativeKeepAlive: fullRes.nativeKeepAlive,
-      releaseNative: null, // ownership stays with `fullRes`
-      appliedOrientation: pending.exifOrientation,
-    );
-    Future<PixelPayload> buildFallback() {
-      pixelFallbackBuilds++;
-      return decodedRgbaToPixelPayload(
-        materialised,
-        exifOrientation: pending.exifOrientation,
-        longEdge: pending.longEdge,
-        gate: compositeGate,
-      );
-    }
-
-    final usePointer = fullRes.image == null && fullRes.nativeAddress != 0;
-    return outcomeWith(
-      await reencodePayload(
-        encoder: payloadEncoder,
-        fallback: buildFallback,
-        fullRes: (
-          rgba: fullRes.rgba,
-          width: fullRes.width,
-          height: fullRes.height,
-        ),
-        pointerEncoder: pointerPayloadEncoder,
-        nativeAddress: usePointer ? fullRes.nativeAddress : 0,
-        keepAlive: usePointer ? fullRes.nativeKeepAlive : null,
-        nativeBytes: usePointer ? fullRes.nativeBytes : 0,
-      ),
-      fullRes,
-    );
+    final payload = await _encodeOriented(fullRes);
+    return payload == null
+        ? outcomeWith(
+            null,
+            fullRes,
+            failureCode: kTransientDecodeFailureCode,
+          )
+        : outcomeWith(payload, fullRes);
   }
 
   /// One-shot decode-and-encode. Retained verbatim in behaviour because every

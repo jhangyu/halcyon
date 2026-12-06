@@ -52,19 +52,10 @@ Future<EncodedPayload> _shrink(SourcePayload payload) async {
   try {
     buffer = await ui.ImmutableBuffer.fromUint8List(switch (payload) {
       EncodedPayload(:final bytes) => bytes,
-      PixelPayload(:final rgba) => rgba,
     });
     // Only the decode of the payload's own bytes can prove them broken.
     try {
-      descriptor = switch (payload) {
-        EncodedPayload() => await ui.ImageDescriptor.encoded(buffer),
-        PixelPayload(:final width, :final height) => ui.ImageDescriptor.raw(
-          buffer,
-          width: width,
-          height: height,
-          pixelFormat: ui.PixelFormat.rgba8888,
-        ),
-      };
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
       final width = descriptor.width;
       final height = descriptor.height;
       final longEdge = width >= height ? width : height;

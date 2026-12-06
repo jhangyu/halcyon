@@ -359,7 +359,7 @@ void main() {
               width: 4,
               height: 4,
             ),
-            payloadEncoder: throwingPayloadEncoder,
+            payloadEncoder: fakeJpegEncoder,
           );
           final outcome = await source.load('/fake/x.dng', longEdge: 2800);
           expect(outcome.failureCode, isNull);

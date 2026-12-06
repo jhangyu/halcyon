@@ -9,24 +9,10 @@ import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart
 import 'package:halcyon_flutter/services/image_pipeline/exif_orientation.dart';
 import 'package:halcyon_flutter/services/image_pipeline/full_decoder_dispatch.dart';
 import 'package:halcyon_flutter/services/image_pipeline/still_decode_service.dart';
-import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:image/image.dart' as img;
 
 import '../../support/synthetic_dng.dart';
 import '../../support/temp_dirs.dart';
-
-/// A 2x3 opaque source: R carries a per-pixel marker so a wrong permutation
-/// cannot pass by accident, and A is 0xFF everywhere so the premultiplied
-/// (readback) and straight (short-circuit) encodings are byte-identical.
-DecodedRgba _sourceShort() {
-  const markers = <int>[10, 50, 90, 130, 170, 210];
-  final bytes = Uint8List(2 * 3 * 4);
-  for (var i = 0; i < markers.length; i++) {
-    bytes[i * 4] = markers[i];
-    bytes[i * 4 + 3] = 255;
-  }
-  return DecodedRgba(rgba: bytes, width: 2, height: 3);
-}
 
 /// A gate the test opens by hand. `requests` counts slot requests, so
 /// "gated exactly once" and "never gated" are both directly assertable.
@@ -80,114 +66,6 @@ DecodedRgba _sourceProvider() {
   return DecodedRgba(rgba: bytes, width: 2, height: 3);
 }
 
-/// T2 (docs/logs/2026-09-06/h1h2-plan.md ticket T2, spec §1.6/§3 AC-H1-3):
-/// pins H1-A's `pixelPayloadFromOrientedImage` (decoded_rgba_image_provider.dart)
-/// mechanically -- byte-equivalence against the OLD shape
-/// (`decodedRgbaToPixelPayload` alone) for all 8 EXIF orientations at scale
-/// 1.0, plus a downscale-arm shape/placement check.
-///
-/// Marker fixture and `_expected` table borrowed verbatim from
-/// the 'decoded rgba image provider' group (same file, same convention) so a
-/// wrong orientation cannot pass by shape alone -- 90CW/90CCW share a shape,
-/// mirrored/unmirrored share a shape, only per-pixel markers discriminate
-/// all 8 cases.
-const int aO = 10, bO = 50, cO = 90, dO = 130, eO = 170, fO = 210;
-
-DecodedRgba source2x3() {
-  const rows = <List<int>>[
-    [aO, bO],
-    [cO, dO],
-    [eO, fO],
-  ];
-  final bytes = Uint8List(2 * 3 * 4);
-  var i = 0;
-  for (final row in rows) {
-    for (final marker in row) {
-      bytes[i++] = marker;
-      bytes[i++] = 0;
-      bytes[i++] = 0;
-      bytes[i++] = 255; // opaque: premultiplied/straight agree
-    }
-  }
-  return DecodedRgba(rgba: bytes, width: 2, height: 3);
-}
-
-const _expectedO = <int, List<List<int>>>{
-  1: [
-    [aO, bO],
-    [cO, dO],
-    [eO, fO],
-  ],
-  2: [
-    [bO, aO],
-    [dO, cO],
-    [fO, eO],
-  ],
-  3: [
-    [fO, eO],
-    [dO, cO],
-    [bO, aO],
-  ],
-  4: [
-    [eO, fO],
-    [cO, dO],
-    [aO, bO],
-  ],
-  5: [
-    [aO, cO, eO],
-    [bO, dO, fO],
-  ],
-  6: [
-    [eO, cO, aO],
-    [fO, dO, bO],
-  ],
-  7: [
-    [fO, dO, bO],
-    [eO, cO, aO],
-  ],
-  8: [
-    [bO, dO, fO],
-    [aO, cO, eO],
-  ],
-};
-
-List<List<int>> gridOfO(PixelPayload payload) => List.generate(
-  payload.height,
-  (y) =>
-      List.generate(payload.width, (x) => payload.rgba[(y * payload.width + x) * 4]),
-);
-
-/// Runs the NEW shape (spec §1.1's branch): full-res oriented pixels first,
-/// then EITHER the identity short-circuit (fullRes.image == null) OR
-/// `pixelPayloadFromOrientedImage` derived from the retained oriented image.
-/// Disposes the oriented image itself (test-owned here; production ownership
-/// is the caller's per OrientedFullRes's doc, ticket T1/T5 territory).
-Future<PixelPayload> newShapePixels(
-  DecodedRgba decoded, {
-  required int exifOrientation,
-  required int longEdge,
-}) async {
-  final fullRes = await decodedRgbaToOrientedFullRes(
-    decoded,
-    exifOrientation: exifOrientation,
-  );
-  try {
-    if (fullRes.image == null) {
-      return await decodedRgbaToPixelPayload(
-        decoded,
-        exifOrientation: exifOrientation,
-        longEdge: longEdge,
-      );
-    }
-    return await pixelPayloadFromOrientedImage(
-      fullRes.image!,
-      longEdge: longEdge,
-    );
-  } finally {
-    fullRes.image?.dispose();
-  }
-}
-
 /// A 4x2 RGBA buffer whose first pixel is a distinct marker, so a test cannot
 /// pass by receiving "some" DecodedRgba.
 DecodedRgba _fakeDecoded({int width = 4, int height = 2}) {
@@ -200,52 +78,12 @@ void main() {
   group('decoded rgba shortcircuit', () {
     TestWidgetsFlutterBinding.ensureInitialized();
 
-    // TC-1277 -- T6 (SR-2). BOTH halves are load-bearing: identity alone would
-    // also pass for a copy holding the wrong bytes, and equality alone would
-    // pass for the alias this task deletes.
-    test('identity short-circuit returns an owned copy, not the pooled buffer',
-        () async {
-      final src = _sourceShort();
-      final payload =
-          await decodedRgbaToPixelPayload(src, exifOrientation: 1, longEdge: 0);
-      expect(
-        identical(payload.rgba, src.rgba),
-        isFalse,
-        reason: 'the pooled slot must stay returnable on every outcome',
-      );
-      expect(
-        payload.rgba,
-        orderedEquals(src.rgba),
-        reason: 'the copy must be byte-identical to the buffer it copies',
-      );
-      // A copy, not a view onto the same store: mutating the source must not
-      // be visible through the payload.
-      src.rgba[0] = src.rgba[0] ^ 0xFF;
-      expect(payload.rgba[0], isNot(src.rgba[0]));
-    });
-
-    // TC-821 -- the short-circuit must be byte-equal to the GPU round trip it
-    // replaces. `decodedRgbaToImage` is the same upload+orient path the old
-    // implementation used, so its readback is the reference output.
-    test('short-circuit bytes equal the GPU round trip for an opaque frame',
-        () async {
-      final src = _sourceShort();
-      final image = await decodedRgbaToImage(src, exifOrientation: 1);
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      final reference = data!.buffer.asUint8List();
-
-      final payload =
-          await decodedRgbaToPixelPayload(src, exifOrientation: 1, longEdge: 0);
-      expect(payload.rgba, orderedEquals(reference));
-    });
-
     // TC-822 -- the out-of-bounds guard must survive the short-circuit.
     test('buffer/dimension mismatch still throws on the short-circuit path',
         () async {
       final bad = DecodedRgba(rgba: Uint8List(4), width: 2, height: 3);
       expect(
-        () => decodedRgbaToPixelPayload(bad, exifOrientation: 1, longEdge: 0),
+        () => decodedRgbaToOrientedFullRes(bad, exifOrientation: 1),
         throwsArgumentError,
       );
     });
@@ -341,11 +179,11 @@ void main() {
       expect(decoded.width, 2);
       expect(decoded.height, 3);
 
-      final payload = await decodedRgbaToPixelPayload(
+      final payload = await decodedRgbaToOrientedFullRes(
         decoded,
         exifOrientation: 6,
-        longEdge: 2800,
       );
+      addTearDown(() => payload.image?.dispose());
       expect(payload.width, 3, reason: 'orientation 6 swaps the axes');
       expect(payload.height, 2);
       expect(payload.rgba.length, 3 * 2 * 4);
@@ -367,129 +205,6 @@ void main() {
         [f, d, b],
       ]);
     });
-  });
-
-  group('decoded rgba image provider orientation', () {
-    TestWidgetsFlutterBinding.ensureInitialized();
-
-    group('TC-1002: OLD vs NEW shape, byte-equal at scale 1.0, all 8 orientations', () {
-      for (final orientation in _expectedO.keys) {
-        test('orientation $orientation', () async {
-          final oldPayload = await decodedRgbaToPixelPayload(
-            source2x3(),
-            exifOrientation: orientation,
-            longEdge: 0, // 0 = never-upscale rule's "no cap" -> scale stays 1.0
-          );
-          final newPayload = await newShapePixels(
-            source2x3(),
-            exifOrientation: orientation,
-            longEdge: 0,
-          );
-
-          expect(newPayload.width, oldPayload.width);
-          expect(newPayload.height, oldPayload.height);
-          expect(
-            newPayload.rgba,
-            oldPayload.rgba,
-            reason:
-                'pixelPayloadFromOrientedImage must be byte-identical to the '
-                'old decodedRgbaToPixelPayload shape at scale 1.0 for '
-                'orientation $orientation',
-          );
-          // Cross-check against the hand-written table too, not just OLD==NEW
-          // (a bug shared by both call shapes would otherwise be invisible).
-          expect(gridOfO(newPayload), _expectedO[orientation]);
-        });
-      }
-    });
-
-    group('TC-1003: downscale arm (dimensions + corner placement, not byte-exactness)', () {
-      // Same 2x3 marker layout, each marker inflated to a uniform 2x2 block so
-      // a 0.5x downscale collapses each block back to one pixel of its own
-      // marker -- same recipe as the 'decoded rgba image provider' group's
-      // blockySource(), reused here rather than re-derived so a formula bug in
-      // one file cannot rubber-stamp the same bug in the other.
-      DecodedRgba blockySource() {
-        const rows = <List<int>>[
-          [aO, bO],
-          [cO, dO],
-          [eO, fO],
-        ];
-        final bytes = Uint8List(4 * 6 * 4);
-        for (var y = 0; y < 6; y++) {
-          for (var x = 0; x < 4; x++) {
-            final marker = rows[y ~/ 2][x ~/ 2];
-            final i = (y * 4 + x) * 4;
-            bytes[i] = marker;
-            bytes[i + 3] = 255;
-          }
-        }
-        return DecodedRgba(rgba: bytes, width: 4, height: 6);
-      }
-
-      for (final orientation in _expectedO.keys) {
-        test('orientation $orientation downscaled to longEdge 3', () async {
-          // Oriented long edge is 6 for every case (4x6 <-> 6x4), so longEdge 3
-          // is a clean 0.5x for all eight -- same convention as the existing
-          // decodedRgbaToPixelPayload TC-069 suite.
-          final payload = await newShapePixels(
-            blockySource(),
-            exifOrientation: orientation,
-            longEdge: 3,
-          );
-          final expected = _expectedO[orientation]!;
-          expect(payload.width, expected.first.length);
-          expect(payload.height, expected.length);
-          // Corner-colour placement, not byte-exactness (spec §1.6 / plan T2
-          // step 2): resampling legitimately differs in rounding between the
-          // old single-pass rotate+scale and the new two-pass (rotate once,
-          // then a SEPARATE scaled draw off the retained oriented image) --
-          // this fixture's blocks are uniform so the corners survive either
-          // rounding path unambiguously.
-          final grid = gridOfO(payload);
-          expect(grid.first.first, expected.first.first, reason: 'top-left corner');
-          expect(grid.first.last, expected.first.last, reason: 'top-right corner');
-          expect(grid.last.first, expected.last.first, reason: 'bottom-left corner');
-          expect(grid.last.last, expected.last.last, reason: 'bottom-right corner');
-        });
-      }
-
-    });
-
-    test(
-      'pixelPayloadFromOrientedImage borrows its argument: never disposes it',
-      () async {
-        final fullRes = await decodedRgbaToOrientedFullRes(
-          source2x3(),
-          exifOrientation: 6, // non-identity: image is non-null
-        );
-        final oriented = fullRes.image!;
-        addTearDown(oriented.dispose);
-
-        await pixelPayloadFromOrientedImage(oriented, longEdge: 0);
-        expect(
-          oriented.debugDisposed,
-          isFalse,
-          reason: 'the caller owns OrientedFullRes.image; this function must '
-              'never dispose it (spec §1.2/§1.4)',
-        );
-
-        // And again, on the downscale arm.
-        await pixelPayloadFromOrientedImage(oriented, longEdge: 1);
-        expect(oriented.debugDisposed, isFalse);
-      },
-    );
-
-    // NOTE (attempted, not included): spec §1.2 step 4 documents a `StateError`
-    // for a null `toByteData` readback, mirroring `:206-208`'s wording family.
-    // That arm could not be exercised independently here: the only way to make
-    // a LIVE `ui.Image` return null from `toByteData` is to dispose it first,
-    // and a disposed image instead trips the engine's own
-    // `debugAssertNotDisposed` (an `AssertionError` inside `dart:ui`, before
-    // this function's own null-check ever runs) -- observed directly rather
-    // than assumed. Not a T2 finding to act on (T1's code is out of scope for
-    // this ticket); noted here as an uncertainty for the report rather than
-    // silently dropped.
   });
 
   group('full decoder dispatch', () {

@@ -332,12 +332,6 @@ class OriginalDecodeJobs {
       if (makeThumb) await _makeThumbnail(id, payload);
       return;
     }
-    if (payload != null) {
-      // The full-size encode produced no JPEG: nothing is stored and the
-      // thumbnail axis is untouched (no payload to derive it from).
-      _states.markTransient(id, full: true);
-      return;
-    }
     if (outcome.failureCode == kTransientDecodeFailureCode) {
       _states.markTransient(
         id,

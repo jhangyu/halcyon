@@ -24,7 +24,7 @@ bool isStillRoutePath(String path) =>
 
 /// The single place the RGBA geometry invariant is enforced on the still path.
 ///
-/// `PixelPayload`'s assert and `_imageFromPixels`' invariant both depend on
+/// `_imageFromPixels`' invariant depends on
 /// `rgba.length == width * height * 4`. Native checks it too; checking again
 /// here means a future ABI drift surfaces as a named error instead of as an
 /// assert deep inside the image provider, where the message names neither the

@@ -12,7 +12,6 @@ import '../../perf/perf_log.dart';
 import 'dng_decode_contract.dart';
 import 'exif_orientation.dart';
 import 'idle_publish_scheduler.dart';
-import 'photo_payload.dart';
 
 /// Turns a [DecodedRgba] (RGBA8 straight from the native DNG decoder) into a
 /// display-ready [ui.Image], applying EXIF orientation.
@@ -374,143 +373,6 @@ Future<ui.Image> _imageFromPixels(DecodedRgba decoded, {String? src}) {
   return completer.future;
 }
 
-/// Reduces a freshly decoded RAW frame to window-resolution RGBA pixels,
-/// applying EXIF [exifOrientation] and the downscale to [longEdge] in the SAME
-/// GPU pass, and disposes every intermediate.
-///
-/// This is `PhotoSource` step 3, and it is what makes RAW items affordable to
-/// retain (design §3.1/§3.2). The decoder hands back a full-resolution frame --
-/// 4080x3056 RGBA8 is ~50MB, and the FFI call that produced it cost 61-406ms --
-/// which is far too expensive to keep nine of. What survives this function is
-/// the window-resolution buffer only (at 2800px long edge, ~14MB), from which
-/// the displayed image rebuilds in a memcpy plus a GPU upload.
-///
-/// Nothing is left owned by the caller: both `ui.Image` intermediates are
-/// disposed here and the result is a plain [Uint8List].
-Future<PixelPayload> decodedRgbaToPixelPayload(
-  DecodedRgba decodedIn, {
-  required int exifOrientation,
-  required int longEdge,
-  CompositeGate gate = immediateCompositeGate,
-}) async {
-  // mem8 T15a: the seam, FIRST. The identity short-circuit below returns
-  // `decoded.rgba` as an owned copy without ever reaching `_imageFromPixels`,
-  // so a seam placed there instead would copy planar yuv into a PixelPayload.
-  final decoded = await materialiseRgba(decodedIn);
-  if (identical(decoded, decodedIn)) {
-    return _rgbaToPixelPayload(
-      decoded,
-      exifOrientation: exifOrientation,
-      longEdge: longEdge,
-      gate: gate,
-    );
-  }
-  // A converted frame is a pool slot only this function knows of; the
-  // payload below is an owned copy, so the slot goes back when this returns.
-  try {
-    return await _rgbaToPixelPayload(
-      decoded,
-      exifOrientation: exifOrientation,
-      longEdge: longEdge,
-      gate: gate,
-    );
-  } finally {
-    decoded.releaseNative?.call();
-  }
-}
-
-Future<PixelPayload> _rgbaToPixelPayload(
-  DecodedRgba decoded, {
-  required int exifOrientation,
-  required int longEdge,
-  required CompositeGate gate,
-}) async {
-  _assertDecodedBufferLength(decoded);
-  final transform = _ExifTransform.forOrientation(
-    residualExifOrientation(
-      declared: exifOrientation,
-      applied: decoded.appliedOrientation,
-    ),
-  );
-
-  // SHORT-CIRCUIT. With an identity transform and no downscale to apply, the
-  // old code uploaded ~50MB to the GPU, drew nothing new, and read ~50MB back
-  // -- to produce a buffer byte-equivalent to the one the caller already
-  // holds. This branch skips that entire GPU round trip for every non-rotated
-  // file; that, not zero cost, is why it is worth taking.
-  //
-  // It costs ONE memcpy (mem8 T6, SR-2). The returned buffer must be OWNED,
-  // never `decoded.rgba` itself: a retained `PixelPayload` that aliased the
-  // decoder's buffer would pin the pooled native slot for as long as the
-  // payload is cached, and the release site in `_finishOffLane`'s `finally`
-  // would have to skip it. With a copy the pooled slot is returnable on every
-  // outcome. The copy is bounded by the branch guard itself -- it fires only
-  // when `longestEdge <= longEdge`, so the frame is already at or below
-  // window resolution (~22MB at the production 2800px preview long edge,
-  // 31MB at the 2800x2800 worst case). A GPU downscale instead would buy an
-  // upload plus a readback to produce byte-identical output, so the copy is
-  // the cheaper of the two owned-buffer options.
-  //
-  // `swap` is false for an identity transform, so the oriented long edge is
-  // just the source's long edge and the scale is decidable without an upload.
-  if (transform.isIdentity) {
-    final longestEdge = math.max(decoded.width, decoded.height);
-    if (longEdge <= 0 || longestEdge <= longEdge) {
-      assert(
-        _sampledOpaque(decoded.rgba),
-        'identity short-circuit returns STRAIGHT RGBA where the readback path '
-        'returned PREMULTIPLIED; the two agree only for opaque pixels',
-      );
-      return PixelPayload(
-        rgba: Uint8List.fromList(decoded.rgba), // COPY -- see above (T6/SR-2)
-        width: decoded.width,
-        height: decoded.height,
-      );
-    }
-  }
-
-  // Past the short-circuit a GPU pass IS going to run: upload, draw, read
-  // back. Paced here, before the upload, for the same ownership reason as
-  // `decodedRgbaToImage`.
-  await gate();
-
-  final raw = await _imageFromPixels(decoded);
-  ui.Image? scaled;
-  try {
-    final swap = transform.quarterTurnsCw.isOdd;
-    final orientedLongEdge = swap
-        ? math.max(raw.height, raw.width)
-        : math.max(raw.width, raw.height);
-    // Never upscale: a preview smaller than the window stays its own size, so
-    // a small embedded frame does not get inflated into a bigger buffer than
-    // the pixels justify.
-    final scale = longEdge <= 0 || orientedLongEdge <= longEdge
-        ? 1.0
-        : longEdge / orientedLongEdge;
-
-    final source = transform.isIdentity && scale == 1.0
-        ? raw
-        : (scaled = await _applyTransform(raw, transform, scale));
-
-    // ponytail: rawRgba is PREMULTIPLIED where the decoder's input was
-    // straight RGBA. The two agree exactly for opaque pixels, which is every
-    // pixel a RAW decode produces. Revisit only if a decoder starts emitting
-    // alpha.
-    final data = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (data == null) {
-      throw StateError('could not read back the scaled RAW frame');
-    }
-    return PixelPayload(
-      rgba: data.buffer.asUint8List(),
-      width: source.width,
-      height: source.height,
-    );
-  } finally {
-    scaled?.dispose();
-    raw.dispose();
-  }
-}
-
 /// Full-resolution, EXIF-oriented pixels, plus the `ui.Image` that produced
 /// them WHEN a GPU pass was needed anyway.
 ///
@@ -644,8 +506,8 @@ Future<OrientedFullRes> decodedRgbaToOrientedFullRes(
     );
   }
 
-  // Same short-circuit as decodedRgbaToPixelPayload's: nothing to rotate and
-  // nothing to scale means there is nothing for the GPU to do.
+  // Short-circuit: nothing to rotate and nothing to scale means there is
+  // nothing for the GPU to do.
   if (transform.isIdentity) {
     assert(
       _sampledOpaque(decoded.rgba),
@@ -739,61 +601,6 @@ Future<OrientedFullRes> decodedRgbaToOrientedFullRes(
     // A failure must not leak the handle the caller never received.
     oriented.dispose();
     rethrow;
-  }
-}
-
-/// Window-resolution pixels derived from an ALREADY-ORIENTED GPU image.
-///
-/// BORROWS [oriented]: this function never disposes it. The caller's
-/// ownership contract for [OrientedFullRes.image] (see that typedef's doc,
-/// `:238-242`) is unchanged -- disposal stays the caller's job.
-///
-/// This exists so the window-resolution payload can be derived from the
-/// full-resolution oriented image the caller already produced (and is
-/// keeping), instead of re-materializing the decoded buffer a second time.
-Future<PixelPayload> pixelPayloadFromOrientedImage(
-  ui.Image oriented, {
-  required int longEdge,
-  CompositeGate gate = immediateCompositeGate,
-}) async {
-  final longestEdge = math.max(oriented.width, oriented.height);
-  // Never upscale: mirrors the rule in decodedRgbaToPixelPayload (`:187-195`).
-  final scale = longEdge <= 0 || longestEdge <= longEdge
-      ? 1.0
-      : longEdge / longestEdge;
-
-  if (scale == 1.0) {
-    // Identity buys nothing (AC7, `:32-37`): no draw pass, no gate.
-    final data = await oriented.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (data == null) {
-      throw StateError('could not read back the oriented RAW frame');
-    }
-    return PixelPayload(
-      rgba: data.buffer.asUint8List(),
-      width: oriented.width,
-      height: oriented.height,
-    );
-  }
-
-  // A GPU pass IS going to run: paced before the draw, same ownership reason
-  // as the other entry points in this file.
-  await gate();
-
-  const identity = _ExifTransform(0, false);
-  ui.Image? scaled;
-  try {
-    scaled = await _applyTransform(oriented, identity, scale);
-    final data = await scaled.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (data == null) {
-      throw StateError('could not read back the scaled RAW frame');
-    }
-    return PixelPayload(
-      rgba: data.buffer.asUint8List(),
-      width: scaled.width,
-      height: scaled.height,
-    );
-  } finally {
-    scaled?.dispose();
   }
 }
 

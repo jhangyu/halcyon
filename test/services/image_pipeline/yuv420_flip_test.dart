@@ -60,45 +60,27 @@ void main() {
 
   group('TC-1330..1334: the seam', () {
     test(
-      'TC-1330: neither short-circuit returns unconverted bytes — the seam is '
+      'TC-1330: the short-circuit returns converted bytes — the seam is '
       'at the conversion points, not at _imageFromPixels alone',
       () async {
-        // BOTH identity short-circuits bypass `_imageFromPixels` entirely and
-        // hand `decoded.rgba` back (one as an owned copy, one verbatim). A
-        // seam placed at that private helper would emit planar yuv from both
-        // arms — plausible-looking garbage rather than a crash, which is the
+        // The identity short-circuit bypasses `_imageFromPixels` entirely and
+        // hands `decoded.rgba` back verbatim. A
+        // seam placed at that private helper would emit planar yuv from
+        // that arm — plausible-looking garbage rather than a crash, which is the
         // exact defect that nearly shipped in v2.
         debugUpconvertConverter = spyConverter;
 
-        final payload = await decodedRgbaToPixelPayload(
-          yuvFrame(8, 8),
-          exifOrientation: 1,
-          longEdge: 0, // forces the identity short-circuit
-        );
-        expect(
-          payload.rgba.length,
-          ceyxOutputFormatByteCount(CeyxOutputFormat.rgba8, 8, 8),
-          reason: 'short-circuit 1 returned a buffer sized for the SOURCE '
-              'format, i.e. unconverted planar yuv',
-        );
-        expect(
-          payload.rgba.every((b) => b == 0xFF),
-          isTrue,
-          reason: 'short-circuit 1 returned the source bytes, not the '
-              "converter's output",
-        );
-
         final fullRes = await decodedRgbaToOrientedFullRes(
           yuvFrame(8, 8),
-          exifOrientation: 1, // identity -> short-circuit 2
+          exifOrientation: 1, // identity -> short-circuit
         );
         expect(
           fullRes.rgba.length,
           ceyxOutputFormatByteCount(CeyxOutputFormat.rgba8, 8, 8),
-          reason: 'short-circuit 2 returned unconverted planar yuv',
+          reason: 'the short-circuit returned unconverted planar yuv',
         );
         expect(fullRes.rgba.every((b) => b == 0xFF), isTrue);
-        expect(calls.length, 2, reason: 'one conversion per frame');
+        expect(calls.length, 1, reason: 'one conversion per frame');
         fullRes.releaseNative?.call();
       },
     );

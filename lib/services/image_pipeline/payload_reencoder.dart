@@ -101,7 +101,7 @@ typedef PointerYuv420PayloadEncoder =
 /// value walked 90 -> 80 -> 70; the value itself now lives in one place.
 const int kReencodeJpegQuality = kDisplayJpegQuality;
 
-/// How many times re-encoding degraded to the retained-pixels fallback.
+/// How many times re-encoding failed to produce a JPEG.
 ///
 /// Observability, not policy: a re-encode that silently failed on every item
 /// would look exactly like the pre-Phase-13 behaviour, and the whole phase
@@ -109,26 +109,11 @@ const int kReencodeJpegQuality = kDisplayJpegQuality;
 @visibleForTesting
 int reencodeFallbacks = 0;
 
-/// How many full-size JPEGs were produced by the DEFERRED path rather than
-/// inline (compressed-residency v2 Task 3). Observability twin of
-/// [reencodeFallbacks]: with both at zero the round is a no-op, and with
-/// `reencodeFallbacks` high and this at zero the deferred path is wired but
-/// never lands -- two failures that look identical in a retention capture.
-///
-/// Deliberately NOT `@visibleForTesting`, unlike its twin: the increment site
-/// is `deferred_full_size_encoder.dart`, another `lib/` file, which the
-/// annotation forbids (the twin is only ever written inside THIS file). Same
-/// convention `TierTwoScheduler.debugCatchUpEnqueueCount` records at
-/// `tier_two_scheduler.dart:145-149`.
-int deferredFullSizeEncodes = 0;
-
 /// Records one re-encode degradation from OUTSIDE this file.
 ///
 /// Exists because [reencodeFallbacks] is `@visibleForTesting` -- writable only
 /// here -- while Option D's direct-yuv420 arm degrades in `photo_source.dart`,
-/// another `lib/` file. Same convention, and same reason, as
-/// [deferredFullSizeEncodes] being deliberately un-annotated: the counter must
-/// stay one number, because "how often did the re-encode degrade" is one
+/// another `lib/` file. The counter must stay one number, because "how often did the re-encode degrade" is one
 /// question regardless of which arm degraded. A second counter would let the
 /// yuv420 arm degrade on every frame while the existing observability stayed
 /// green.
@@ -137,7 +122,6 @@ void noteReencodeFallback() => reencodeFallbacks++;
 @visibleForTesting
 void resetReencodeCounters() {
   reencodeFallbacks = 0;
-  deferredFullSizeEncodes = 0;
 }
 
 /// Turns the FULL-RESOLUTION pixels produced by ONE RAW decode into the single
@@ -151,11 +135,10 @@ void resetReencodeCounters() {
 /// afterwards: payload object identity is the ImageCache key's anchor and the
 /// tier-2 registry's readiness anchor, so a later swap orphans both.
 ///
-/// Every failure degrades to [fallback] -- window-resolution pixels for the
-/// RAW decode path, or the original encoded bytes for `normalizeEncodedPayload`
-/// (Task 2), depending on the caller -- so the item renders exactly as it did
-/// before this phase existed. Failure is never an error and never a permanent
-/// miss.
+/// Every failure degrades to [fallback] -- the original encoded bytes for
+/// `normalizeEncodedPayload`. Failure is never an error and never a permanent
+/// miss. The RAW decode path calls [reencodeFullSize] directly and reports a
+/// transient failure instead.
 ///
 /// This function's guards are not the only refusal in the pipeline: when the
 /// caller is `normalizeEncodedPayload` (`payload_normalizer.dart`, amendment
@@ -174,11 +157,34 @@ void resetReencodeCounters() {
 /// for all three.
 Future<SourcePayload> reencodePayload({
   required PayloadEncoder encoder,
-  /// A THUNK, not a value (WP1, gc-remediation 2026-09-06): building the
-  /// fallback is what allocates the ~21MB window-resolution buffer, and every
-  /// exit below that does not return it never needed it. Invoked AT MOST ONCE,
-  /// on the four failure exits only -- the success path never calls it.
+  /// A THUNK, not a value: invoked AT MOST ONCE, on a failure of
+  /// [reencodeFullSize] only -- the success path never calls it.
   required Future<SourcePayload> Function() fallback,
+  required ({Uint8List rgba, int width, int height})? fullRes,
+  int quality = kReencodeJpegQuality,
+  PointerPayloadEncoder? pointerEncoder,
+  int nativeAddress = 0,
+  Object? keepAlive,
+  int nativeBytes = 0,
+}) async =>
+    await reencodeFullSize(
+      encoder: encoder,
+      fullRes: fullRes,
+      quality: quality,
+      pointerEncoder: pointerEncoder,
+      nativeAddress: nativeAddress,
+      keepAlive: keepAlive,
+      nativeBytes: nativeBytes,
+    ) ??
+    await fallback();
+
+/// The encode itself: null when it could not produce a JPEG (no pixels, a
+/// buffer that disagrees with its dimensions, an encoder that threw, an empty
+/// result). Every null is counted in [reencodeFallbacks]. The caller decides
+/// what a failed encode means -- the RAW decode path reports a transient
+/// failure, normalisation keeps the original bytes.
+Future<EncodedPayload?> reencodeFullSize({
+  required PayloadEncoder encoder,
   required ({Uint8List rgba, int width, int height})? fullRes,
   int quality = kReencodeJpegQuality,
   /// WP3/E-WP3b (gc-remediation R2). Both default to the "not available"
@@ -203,11 +209,9 @@ Future<SourcePayload> reencodePayload({
   int nativeBytes = 0,
 }) async {
   if (fullRes == null) {
-    // Nothing to encode. Deliberately NOT falling back to encoding the
-    // window-resolution pixels: those would land in the full-size tier and
-    // silently show a low-resolution frame at 100% zoom.
+    // Nothing to encode.
     reencodeFallbacks++;
-    return await fallback();
+    return null;
   }
 
   // The native encoder trusts width*height to bound its scanline reads
@@ -218,7 +222,7 @@ Future<SourcePayload> reencodePayload({
   // mismatch (tier_two_scheduler.dart); this is the only unguarded one.
   if (fullRes.rgba.lengthInBytes != fullRes.width * fullRes.height * 4) {
     reencodeFallbacks++;
-    return await fallback();
+    return null;
   }
 
   Uint8List jpeg;
@@ -294,7 +298,7 @@ Future<SourcePayload> reencodePayload({
       );
     }
     reencodeFallbacks++;
-    return await fallback();
+    return null;
   }
   if (PerfLog.enabled) {
     PerfLog.log(
@@ -304,7 +308,7 @@ Future<SourcePayload> reencodePayload({
   }
   if (jpeg.isEmpty) {
     reencodeFallbacks++;
-    return await fallback();
+    return null;
   }
 
   // The dimensions are those of the frame that was ENCODED, i.e. the

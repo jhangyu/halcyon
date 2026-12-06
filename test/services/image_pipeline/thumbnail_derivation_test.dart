@@ -42,15 +42,6 @@ void main() {
     expect(tile.height, 150);
   });
 
-  test('PixelPayload shrinks to a JPEG with long edge 200', () async {
-    final tile = await deriveThumbnail(
-      PixelPayload(rgba: _rgbaFrame(300, 600), width: 300, height: 600),
-    );
-    final decoded = _decodeTile(tile);
-    expect(decoded.height, 200);
-    expect(decoded.width, 100);
-  });
-
   test('undecodable bytes throw and never come back as a tile', () async {
     final garbage = Uint8List.fromList(List<int>.filled(64, 7));
     await expectLater(

@@ -276,7 +276,21 @@ void main() {
     expect(thrown.ledger.inFlightBytes, 0);
   });
 
-  test('a full-size encode failure stores nothing and marks full-size transient, thumbnail unchanged', () async {
+  test('a full-size encode failure stores nothing and marks full-size transient, a present thumbnail stays', () async {
+    final rig = _Rig(
+      path: '/x/a.dng',
+      decoder: (_) async => _frame(),
+      encoder: throwingPayloadEncoder,
+    );
+    rig.tiles.add('a');
+    await rig.run('a', main: false);
+
+    expect(rig.stored, isEmpty);
+    expect(rig.states.full('a'), PayloadAxis.failedTransient);
+    expect(rig.states.thumb('a'), PayloadAxis.present);
+  });
+
+  test('a full-size encode failure with no thumbnail marks both axes transient', () async {
     final rig = _Rig(
       path: '/x/a.dng',
       decoder: (_) async => _frame(),
@@ -287,7 +301,7 @@ void main() {
     expect(rig.stored, isEmpty);
     expect(rig.events, isEmpty);
     expect(rig.states.full('a'), PayloadAxis.failedTransient);
-    expect(rig.states.thumb('a'), PayloadAxis.none);
+    expect(rig.states.thumb('a'), PayloadAxis.failedTransient);
   });
 
   test(

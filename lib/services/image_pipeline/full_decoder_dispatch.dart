@@ -74,8 +74,8 @@ Future<DecodedRgba> decodeTiffBytes(Uint8List bytes, {int? maxDim}) async {
   }
   final expectedLength = decoded.width * decoded.height * 4;
   if (decoded.rgba.length != expectedLength) {
-    // Mirrors decodeDngFull's check: PixelPayload's assert and
-    // _imageFromPixels' invariant both depend on this holding.
+    // Mirrors decodeDngFull's check: _imageFromPixels' invariant depends on
+    // this holding.
     throw StateError(
       'TIFF length mismatch: rgba.length=${decoded.rgba.length} but '
       'width*height*4=$expectedLength (width=${decoded.width}, '

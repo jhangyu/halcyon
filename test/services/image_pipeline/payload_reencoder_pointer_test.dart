@@ -21,8 +21,8 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 
 void main() {
   group('payload_reencoder_pointer_test.dart (WP3b)', () {
-    PixelPayload pixelsRe(int w, int h) =>
-        PixelPayload(rgba: Uint8List(w * h * 4), width: w, height: h);
+    EncodedPayload fallbackRe(int w, int h) =>
+        EncodedPayload(Uint8List(w * h));
 
     setUp(resetReencodeCounters);
 
@@ -46,7 +46,7 @@ void main() {
           return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
         },
         nativeAddress: 0xDEAD,
-        fallback: () async => pixelsRe(10, 10),
+        fallback: () async => fallbackRe(10, 10),
         fullRes: (rgba: Uint8List(40 * 40 * 4), width: 40, height: 40),
       );
       expect(result, isA<EncodedPayload>());
@@ -75,7 +75,7 @@ void main() {
           return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
         },
         nativeAddress: 0, // rotated path / legacy arm: no native buffer
-        fallback: () async => pixelsRe(10, 10),
+        fallback: () async => fallbackRe(10, 10),
         fullRes: (rgba: Uint8List(40 * 40 * 4), width: 40, height: 40),
       );
       expect(result, isA<EncodedPayload>());
@@ -85,8 +85,8 @@ void main() {
     });
 
     // TC-1082
-    test('pointer-path native-unavailable failure still degrades to the pixel fallback', () async {
-      final fallback = pixelsRe(10, 10);
+    test('pointer-path native-unavailable failure still degrades to the fallback', () async {
+      final fallback = fallbackRe(10, 10);
       final result = await reencodePayload(
         encoder: (rgba, {required width, required height, required quality}) async =>
             Uint8List(width * height),
@@ -125,7 +125,7 @@ void main() {
         },
         nativeAddress: 0xDEAD,
         keepAlive: handle,
-        fallback: () async => pixelsRe(10, 10),
+        fallback: () async => fallbackRe(10, 10),
         fullRes: (rgba: Uint8List(40 * 40 * 4), width: 40, height: 40),
       );
       expect(identical(seenKeepAlive, handle), isTrue);
