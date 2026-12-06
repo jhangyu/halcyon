@@ -4,41 +4,16 @@ import 'package:ceyx/ceyx.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../models/photo_item.dart';
-import '../../models/supported_photo_formats.dart';
-import 'photo_source.dart' show SourceCost;
 import 'lane_priority.dart' show laneRankForDistance;
+import 'original_decode_jobs.dart' show DisplaySurfaceFactory;
 import 'prefetch_scheduler.dart'
     show kFullResolutionBandAfter, kFullResolutionBandBefore;
-import 'still_decode_service.dart' show isStillRoutePath;
 
-/// THE ONE PREDICATE that decides which files the full-resolution viewer
-/// shows through the native GPU display surface. Every caller --
-/// [DisplaySurfaceBand] and, through it, the tier-2 scheduler's skip -- asks
-/// this function.
-///
-/// Design (Halcyon README, "RAW format support and decode routing"): a file
-/// with a usable embedded full-size preview, a JPEG, or any everyday format
-/// shows through the tier-2 payload path. Only a file the RAW engine decodes
-/// AND whose bytes request ends in `NativeImageNeedsRawDecode` (no embedded
-/// preview reaches the viewport long edge) goes to the surface. That verdict
-/// is [SourceCost.expensive], the same measurement the loader's preview floor
-/// mirrors; [measureCost] supplies it (memoised by the caller).
-Future<bool> viewsThroughDisplaySurface(
-  String path, {
-  required Future<SourceCost?> Function() measureCost,
-}) async =>
-    !isStillRoutePath(path) &&
-    !SupportedPhotoFormats.isBitmapDecodePath(path) &&
-    SupportedPhotoFormats.isDecodablePath(path) &&
-    await measureCost() == SourceCost.expensive;
+export 'original_decode_jobs.dart'
+    show DisplaySurfaceFactory, viewsThroughDisplaySurface;
 
 /// Answers [viewsThroughDisplaySurface] for [item].
 typedef DisplaySurfaceVerdict = Future<bool> Function(PhotoItem item);
-
-/// Allocates a display surface registered as a Flutter texture. Production
-/// passes `() => CeyxDisplaySurface.create(1, 1)`; `decodeFile` resizes it to
-/// the decoded extent (keeping its engine handle when the frame fits).
-typedef DisplaySurfaceFactory = Future<CeyxDisplaySurface> Function();
 
 /// The EXIF orientation (1..8) the decode kernel applies for [item].
 typedef DisplayOrientationFor = Future<int> Function(PhotoItem item);

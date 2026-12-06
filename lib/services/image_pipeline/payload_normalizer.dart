@@ -1,5 +1,3 @@
-import 'dart:async';
-import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -49,73 +47,6 @@ void resetNormalizeCounters() {
 /// replaces.
 @visibleForTesting
 EncodedRgbaDecoder? debugEncodedRgbaDecoderOverride;
-
-/// Bounds how many normalisations hold a full-resolution RGBA buffer at once.
-///
-/// Cheap items load in PARALLEL across the whole retention window, and one
-/// 7008x4672 frame is ~131 MB of RGBA (measured, `payload-bench-report.md`).
-/// Without this, a 9-slot window of JPGs would hold nine of them at once.
-/// At the default width of 2, the transient ceiling this gate itself
-/// contributes is DERIVED (not measured): 2 x 131 MB =~ 262 MB, on top of
-/// whichever lane decodes and payload-budget bytes are resident at the same
-/// moment.
-///
-/// Widening takes effect for the next acquirer; NARROWING never pre-empts a
-/// body already running -- the same rule `DecodeLane.width` follows, for the
-/// same reason (nothing in flight is cancellable).
-class NormalizeGate {
-  NormalizeGate({int width = 2}) : _width = width < 1 ? 1 : width;
-
-  int _width;
-  int _running = 0;
-  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
-
-  int get width => _width;
-
-  set width(int value) {
-    _width = value < 1 ? 1 : value;
-    _admit();
-  }
-
-  /// How many bodies are executing right now.
-  int get runningCount => _running;
-
-  /// PERMIT TRANSFER, not "wake up and take a slot": a body that waits has its
-  /// slot accounted for by [_admit] at the moment it is released. If the
-  /// resumed body incremented `_running` itself there would be a gap between
-  /// release and resume in which `_running` under-reports, and a second
-  /// `_admit` in that gap would over-issue permits.
-  Future<T> run<T>(Future<T> Function() body) async {
-    if (_running < _width) {
-      _running++;
-    } else {
-      final waiter = Completer<void>();
-      _waiting.add(waiter);
-      await waiter.future; // the permit is already counted in `_running`
-    }
-    try {
-      return await body();
-    } finally {
-      _running--;
-      _admit();
-    }
-  }
-
-  void _admit() {
-    while (_running < _width && _waiting.isNotEmpty) {
-      _running++;
-      _waiting.removeFirst().complete();
-    }
-  }
-}
-
-/// The process-wide gate. One per process because the thing it bounds --
-/// resident full-resolution RGBA -- is a process-wide resource.
-///
-/// No production wiring sets [NormalizeGate.width] from the decode lane's
-/// width: the gate keeps its own default and the two are independently
-/// configured (amendment E-M2).
-final NormalizeGate normalizeGate = NormalizeGate();
 
 /// Production [EncodedRgbaDecoder]: the engine's own codec, full size.
 Future<({Uint8List rgba, int width, int height})?> decodeEncodedToRgba(
@@ -190,7 +121,6 @@ Future<SourcePayload> normalizeEncodedPayload({
   required PayloadEncoder encoder,
   int quality = kReencodeJpegQuality,
   EncodedRgbaDecoder? decodeToRgba,
-  NormalizeGate? gate,
 }) async {
   // Resolved at call time, not as a default argument: Task 3 needs an
   // override seam that `PhotoSource` does not thread through its own
@@ -200,34 +130,31 @@ Future<SourcePayload> normalizeEncodedPayload({
   if (encoded.lengthInBytes <= kNormalizePassthroughMaxBytes) {
     return EncodedPayload(encoded);
   }
-  final effectiveGate = gate ?? normalizeGate;
   final fallback = EncodedPayload(encoded);
-  return effectiveGate.run(() async {
-    final decoded = await decode(encoded);
-    final result = await reencodePayload(
-      encoder: encoder,
-      // WP1 made this parameter a thunk. Normalisation's fallback is a value
-      // that already exists (the original bytes, allocated above), so the
-      // thunk just hands the SAME object back -- which is what keeps the
-      // `identical(result, fallback)` degradation check below working.
-      fallback: () async => fallback,
-      fullRes: decoded,
-      quality: quality,
-    );
-    if (identical(result, fallback)) {
-      // reencodePayload already degraded to our own fallback and already
-      // counted it in `reencodeFallbacks` -- nothing left for us to do.
-      return result;
-    }
-    if (result is EncodedPayload &&
-        result.bytes.lengthInBytes >= encoded.lengthInBytes) {
-      // Never make a payload bigger. A camera JPEG already smaller than our
-      // q70 output is one worth keeping exactly as it is. This refusal is
-      // normalisation-specific: `reencodePayload` never sees the original
-      // encoded length, only the caller does.
-      normalizeFallbacks++;
-      return fallback;
-    }
+  final decoded = await decode(encoded);
+  final result = await reencodePayload(
+    encoder: encoder,
+    // WP1 made this parameter a thunk. Normalisation's fallback is a value
+    // that already exists (the original bytes, allocated above), so the
+    // thunk just hands the SAME object back -- which is what keeps the
+    // `identical(result, fallback)` degradation check below working.
+    fallback: () async => fallback,
+    fullRes: decoded,
+    quality: quality,
+  );
+  if (identical(result, fallback)) {
+    // reencodePayload already degraded to our own fallback and already
+    // counted it in `reencodeFallbacks` -- nothing left for us to do.
     return result;
-  });
+  }
+  if (result is EncodedPayload &&
+      result.bytes.lengthInBytes >= encoded.lengthInBytes) {
+    // Never make a payload bigger. A camera JPEG already smaller than our
+    // q70 output is one worth keeping exactly as it is. This refusal is
+    // normalisation-specific: `reencodePayload` never sees the original
+    // encoded length, only the caller does.
+    normalizeFallbacks++;
+    return fallback;
+  }
+  return result;
 }
