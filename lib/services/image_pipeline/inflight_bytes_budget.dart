@@ -51,8 +51,7 @@ class InflightBytesBudget {
   /// the lane slot TOGETHER, all-or-nothing, at dispatch. A task therefore
   /// never holds one resource while waiting for the other, which is the
   /// hold-and-wait condition the old post-decode acquire avoided by giving up
-  /// on bounding transient bytes at all
-  /// (`image_preload_controller.dart`'s former `_finishOffLane` note).
+  /// on bounding transient bytes at all.
   ///
   /// Head-of-queue fairness is shared with [acquire]: a non-empty waiter queue
   /// refuses a try-admission, so a stream of try-callers cannot starve a parked

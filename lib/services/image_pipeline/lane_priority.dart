@@ -131,9 +131,8 @@ int sidebarPriorityFor({
 /// Produces exactly the user-ruled start order 0, +1, -1, +2, -2, +3, -3, +4,
 /// +5 (2026-08-26 ruling): forward before backward at equal absolute distance,
 /// because browsing is overwhelmingly forwards -- the same asymmetry the
-/// retention window (-3..+5) already encodes. Moved here from
-/// `decode_lane.dart` so every input to a lane priority comes from this file;
-/// the old alias was deleted 2026-10-02.
+/// retention window (-3..+5) already encodes. Every input to a lane
+/// priority comes from this file.
 int laneRankForDistance(int signedDistance) {
   final d = signedDistance.abs();
   if (d == 0) return 0;

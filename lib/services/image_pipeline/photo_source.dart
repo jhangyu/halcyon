@@ -47,7 +47,7 @@ enum SourceCost {
 /// [fullRes] is full-resolution, orientation-ALREADY-applied RGBA8 pixels
 /// from the SAME FFI decode that produced [payload]. Since the q70 decouple it
 /// is NOT a display source: tier-2 is published by decoding the q70 payload
-/// (`TierTwoScheduler.publishFromPayload`). It is NULL on the planar-encode
+/// from the payload. It is NULL on the planar-encode
 /// success arm, on the cheap/encoded paths and on the step-3b legacy fallback,
 /// and non-null only on the arms that still materialise RGBA (the rotated/GPU
 /// pass, the encode-failure degrade arm, non-yuv420 formats, Dart-heap
@@ -348,8 +348,7 @@ class PhotoSource {
           // is not that, and materialising it would cost a full-resolution
           // frame for every cheap item in the window -- `imageCacheBudgetBytes`
           // is sized for five, and this plan may not re-derive it. Cheap items
-          // reach tier-2 through `TierTwoScheduler.publishFromPayload` like
-          // every other item.
+          // reach tier-2 from the payload like every other item.
           fullRes: null,
           observedCost: SourceCost.cheap,
           deferred: false,

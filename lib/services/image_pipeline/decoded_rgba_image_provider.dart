@@ -173,7 +173,7 @@ void debugResetUpconvertSeam() {
 /// owns a POOLED destination slot whose `releaseNative` is idempotent. The
 /// existing release sites (`decodedRgbaToImage`'s `finally`,
 /// `decodedRgbaToOrientedFullRes`'s `finally` and its identity short-circuit's
-/// record, `_finishOffLane`'s callback) therefore keep working unchanged: they
+/// record, the identity-path callback) therefore keep working unchanged: they
 /// were always "release whatever this frame carries", and after the seam the
 /// frame they see carries the destination.
 ///
@@ -386,7 +386,7 @@ Future<ui.Image> _imageFromPixels(DecodedRgba decoded, {String? src}) {
 /// decode (every Dart-heap decode and every test fake). Null means "nothing to
 /// release", NEVER "leak" -- the pool's `NativeFinalizer` is the safety net.
 /// It rides on THIS record rather than on `DecodedRgba` because the single
-/// release site, `_finishOffLane`'s `finally`, can reach `decode.fullRes` and
+/// release site, the `finally` in `OriginalDecodeJobs`, can reach `decode.fullRes` and
 /// nothing else decode-scoped; `DecodedRgba` is not retained past
 /// `decodePhase`.
 typedef OrientedFullRes = ({
@@ -523,7 +523,7 @@ Future<OrientedFullRes> decodedRgbaToOrientedFullRes(
       // deliberately kept by T6). Since the q70 decouple nothing downstream
       // reads it -- tier-2 is published by decoding the q70 payload -- so the
       // release handle travels with the record and the controller's terminal
-      // net in `_finishOffLane` is what returns it.
+      // net in `OriginalDecodeJobs` is what returns it.
       // There is no longer a release GUARD to describe here -- T8 deleted
       // `canReleaseNativeBuffer`, because the only pair it refused became
       // unconstructible once T6 made the retained payload an owned copy.
@@ -555,7 +555,7 @@ Future<OrientedFullRes> decodedRgbaToOrientedFullRes(
   }
   // SR-3 (mem8 T7), rotated path: the materialize above is the last read of
   // the pooled native slot, so it goes back at that `finally` rather than at
-  // the end of `_finishOffLane`.
+  // the end of the job in `OriginalDecodeJobs`.
   // `_imageFromPixels` completes only when `ui.decodeImageFromPixels`'s
   // callback has fired, i.e. when the ENGINE HAS COPIED the pixels out of
   // `decoded.rgba`. That copy is the assumption this release rests on -- if it

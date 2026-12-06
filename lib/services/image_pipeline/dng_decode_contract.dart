@@ -77,12 +77,10 @@ class DecodedRgba {
   ///     around the gate and the materialize, so a refused pacing slot or a
   ///     rejected buffer returns the slot too (T8 follow-up, reviewer SF-1);
   ///     the record it returns then carries a null handle (T7).
-  ///   * `decodedRgbaToImage` -- the same `finally` shape, covering the
-  ///     catch-up upgrade in `TierTwoScheduler._upgradeFullRes`, which had NO
-  ///     release site at all before T8.
-  ///   * `_finishOffLane`'s identity-path callback -- fired by the piggyback
+  ///   * `decodedRgbaToImage` -- the same `finally` shape.
+  ///   * the identity-path callback -- fired by the piggyback
   ///     materialize, the last read of the transiently aliased buffer (T7).
-  /// `_finishOffLane`'s terminal `finally` is a NET, not a sixth owner: it
+  /// The terminal `finally` in `OriginalDecodeJobs` is a NET, not a sixth owner: it
   /// covers the paths reaching none of the above (window-moved skip, encode
   /// throw, refused publish, null payload) and is suppressed by a flag when
   /// the callback already fired.

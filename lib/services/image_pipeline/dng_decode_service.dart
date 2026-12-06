@@ -181,7 +181,7 @@ void ensureHalcyonDecodePoolConfigured() {
 /// cancellable, so the running work finishes and its RESULT is dropped at the
 /// pool boundary — without materialising the ~20MB payload, which is the
 /// expensive half. The consumer-side folder gate in
-/// `ImagePreloadController._completeOutcome` is the other half: it refuses the
+/// `OriginalDecodeJobs` (its `stale()` check) is the other half: it refuses the
 /// resulting throw, so a superseded decode can never write a permanent-miss
 /// latch into the newly opened folder's state.
 void bumpHalcyonDecodePoolGeneration() {
