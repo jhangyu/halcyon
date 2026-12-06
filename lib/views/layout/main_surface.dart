@@ -38,7 +38,7 @@ class PhotoStripModel {
     required this.recycleMode,
     required this.onSelect,
     required this.payloadFor,
-    this.tilesChanged = const _NeverFiring(),
+    required this.tilesChanged,
     required this.onVisibleRange,
   });
 
@@ -51,25 +51,11 @@ class PhotoStripModel {
   /// Fires when any row's tile object changed. ONE long-lived notifier for
   /// the whole strip: each [StripTile] listens to it and rebuilds only when
   /// its own row's tile identity differs from the one it last built.
-  ///
-  /// Defaults to a never-firing constant, so a theme widget test that supplies
-  /// its payloads directly needs no pipeline.
   final Listenable tilesChanged;
 
   /// AD-014 contract: the strip reports the PURE visible index range once per
   /// frame; prefetch margin is the controller's business, not the view's.
   final void Function(int firstIndex, int lastIndex) onVisibleRange;
-}
-
-/// The never-firing default for [PhotoStripModel.tilesChanged].
-class _NeverFiring implements Listenable {
-  const _NeverFiring();
-
-  @override
-  void addListener(VoidCallback listener) {}
-
-  @override
-  void removeListener(VoidCallback listener) {}
 }
 
 /// One strip row. Listens to [PhotoStripModel.tilesChanged] and rebuilds only
