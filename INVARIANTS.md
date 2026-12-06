@@ -78,10 +78,11 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 
 ## INV-4 Single decoded tier: full resolution only, band −1..+2, budget 422 MiB accepted
 
-- **行為**: The image pipeline keeps exactly one decoded-pixels tier — full resolution from the retained q70 payload — over
-  the asymmetric band {cur−1 .. cur+2} (4 slots). No viewport/window-resolution decode tier may be reintroduced. The
+- **行為**: Exactly one decoded-pixels tier in `ImageCache`: full resolution decoded from the retained full-size payload
+  (queue 3), over the band {cur−1 .. cur+2} (4 slots, main included). The main image without a payload is shown by
+  queue 1's screen output (INV-10) until it changes. No viewport/window-resolution tier may return. The
   resulting image-cache budget increase 382 → 422 MiB (3×(96+19.4)MB → 4×96MB working set, ×1.15) is explicitly accepted
-  by the user: "多這個41mb記憶體佔用沒問題，至少換到的是有用的東西" (2026-10-04). This increase must still not break
+  by the user: "多這個41mb記憶體佔用沒問題，至少換到的是有用的東西" (2026-10-04). Budget 422 MiB unchanged. This increase must still not break
   INV-1 (Windows idle/folder-switch memory drops): the tier-removal implementer must state INV-1 impact in the Phase 2
   review, and any later change claiming INV-1 regression traces back here.
   User ruling 2026-10-04 (P-4): minimum target RAM is 4 GiB; the budget is the derived band need (422 MiB at 24 MP) on
@@ -90,7 +91,7 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **適用平台**: all (pure Dart pipeline; same path everywhere).
 - **驗證方式**: `flutter test test/services/image_pipeline/full_res_band_test.dart` (band coverage, slot count 4, budget
   formula); grep `lib/` for `tierOne|kWindowResolutionImageByteCost` → zero hits.
-- **對應測試名**: TC-1461..TC-1465 (`full_res_band_test.dart`), TC-1460 double-skip regression (`full_res_convergence_test.dart:69`).
+- **對應測試名**: TC-1461..TC-1465 (`full_res_band_test.dart`), TC-1460 double-skip regression (`full_res_convergence_test.dart`), `queue 3 display resolves the payload into ImageCache and reports ready` (`full_size_display_test.dart`).
 - **裁決出處**: user rulings 2026-10-04 (this session): "1->拔掉視窗解析度 全解析度窗改-1~+2" and the 41 MiB acceptance
   quoted above; contract `docs/logs/2026-10-04/viewport-tier-removal-contract.md`.
 
@@ -133,11 +134,12 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 
 ## INV-8 Default decode lane width is 2
 
-- **行為**: `kDefaultDecodeLaneWidth` (`lib/services/image_pipeline/retention_policy.dart:150`) stays 2; the configurable range
-  is 1..8. The earlier contract wording "unconfigured default is 4" (2026-09-05) is superseded and must not be reinstated.
+- **行為**: The width of queue 2 (decode of non-main photos) is `kDefaultDecodeLaneWidth` = 2, range 1..8.
+  The constant is in `lib/services/image_pipeline/retention_policy.dart:150`. Queue 1 (main image) has
+  width 1. At most width + 1 original decodes run at once. The earlier contract wording "unconfigured default is 4" (2026-09-05) is superseded and must not be reinstated.
 - **適用平台**: all (same Dart constant everywhere).
 - **驗證方式**: `flutter test test/services/image_pipeline/retention_test.dart`.
-- **對應測試名**: TC-347 `decode lane width has a fixed 1..8 range, no CPU/memory-derived ceiling` (`retention_test.dart:115`).
+- **對應測試名**: TC-347 `decode lane width has a fixed 1..8 range, no CPU/memory-derived ceiling` (`retention_test.dart`).
 - **裁決出處**: user ruling 2026-10-23 (R1).
 
 ## INV-9 A capped export sizes its embedded-preview need by the export long edge
@@ -155,18 +157,20 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 
 ## INV-10 Full-resolution RAW decodes go into the native GPU display surface
 
-- **行為**: In the full-resolution viewer, RAW decodes show through the native GPU display surface of the ceyx plugin, on
-  every platform. Non-RAW formats (TIFF/HEIC/AVIF/JPG/PNG/WebP) load in pure Dart and may use `decodeImageFromPixels` at
-  full resolution (`tier_two_scheduler.dart:969` -> `decoded_rgba_image_provider.dart`). Thumbnail paths also use
-  `decodeImageFromPixels`.
+- **行為**: The GPU display surface shows only the main image, and only while that image has no full-size payload:
+  queue 1 decodes the RAW file into the one surface first, then decodes it again into memory for the payload. The
+  surface is the native display surface of the ceyx plugin. Every other display (main image with a payload, swipe neighbours, band) comes from
+  the full-size payload (queue 3). Non-RAW formats use their own decoder for queue 1's screen step and may use
+  `decodeImageFromPixels` (`decoded_rgba_image_provider.dart`). Never `decodeImageFromPixels` on a RAW decode path.
 - **適用平台**: all platforms with the ceyx native library.
-- **驗證方式**: grep `lib/` for `decodeImageFromPixels` finds code hits only in `raw_pixels_image.dart` (thumbnails) and
-  `decoded_rgba_image_provider.dart` (the non-RAW full-resolution path), never on a RAW decode path (the other hits are
-  comments); flutter analyze = 0 issues.
-- **對應測試名**: none — code review and grep.
+- **驗證方式**: grep `lib/` for `decodeImageFromPixels` finds code hits only in `decoded_rgba_image_provider.dart` (the
+  non-RAW path), never on a RAW decode path (the other hits are comments); one `CeyxDisplaySurface.create` call site in
+  `lib/`; flutter analyze = 0 issues.
+- **對應測試名**: `queue 1 encoded bitstream reads the bytes once and gives the same object to the screen and to the encoder`, `queue 1 bitmap or still shows an image output and builds the payload with the full decoder` (`original_decode_jobs_test.dart`); `main without payload goes to queue 1, a window photo to queue 2` (`queue_routing_test.dart`).
 - **裁決出處**: user ruling 2026-10-23 (D9): RAW full-resolution viewer decodes move to the native GPU display surface.
   Amended by user ruling 2026-10-25 (option a): the invariant matches the code and README.md:803, so non-RAW formats stay
-  on the pure-Dart path with `decodeImageFromPixels` at full resolution.
+  on the pure-Dart path with `decodeImageFromPixels` at full resolution. Amended by user ruling 2026-12-06: the display
+  range shrinks from 4 photos to the main image only (queue 1 screen output).
 
 ## INV-11 Decode device option and effective parallelism are shown to the user
 
@@ -356,11 +360,14 @@ release contains it yet.
   thumbnails never keep a full-size payload alive (the payload retention set counts only the window). A folder switch
   clears it. Decoded thumbnails never enter Flutter's image cache; they exist only while a thumbnail is on screen. This supersedes
   user ruling 2026-08-30 ("scrolling fills the payload cache") for thumbnails served from the retention area only.
+  The thumbnail payload state is independent of the full-size payload state. A tile evicted while its full-size payload
+  is still resident is remade from that payload (queue 5), never from the original file. Decoded thumbnails are
+  produced by queue 4 for rows on screen only.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0; macOS perf log `sidebar.retention|...|servedFromRetention=` > 0 on
   scroll-back with no repeated production request (`docs/logs/2026-12-05/sidebar-cache-impl-test-evidence.md`, ceyx).
-- **對應測試名**: `TC-374 INV-25: window tiles plus a 64 MiB retention area evicted farthest from the current photo first` (`test/services/image_pipeline/sidebar_test.dart`); `TC-1486 decoded thumbnails never enter the global ImageCache` (`test/views/photo_thumbnail_test.dart`).
-- **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap); user ruling 2026-12-06: over 64 MiB, evict the thumbnail farthest from the current photo first).
+- **對應測試名**: `TC-374 INV-25: window tiles plus a 64 MiB retention area evicted farthest from the current photo first`, `TC-1486 decoded thumbnails never enter the global ImageCache`, `recoverThumbnail derives from the resident payload and does nothing when none is resident` (`test/services/image_pipeline/sidebar_thumbnails_test.dart`); `full-size present, thumbnail missing: queue 5 without the 100 ms hold, never while the thumbnail is producing` (`queue_routing_test.dart`).
+- **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap); user ruling 2026-12-06: over 64 MiB, evict the thumbnail farthest from the current photo first); user ruling 2026-12-06: queue 5 recovery from the full-size payload.
 
 ## INV-27 Layout is chosen by window geometry, not by platform
 
@@ -501,30 +508,57 @@ release contains it yet.
 
 ## INV-37 Sidebar thumbnails come only from the shared full-size payload
 
-- **行為**: A sidebar thumbnail is derived only from the shared full-size payload that the main image also uses.
-  There is no second producer (no separate small-size decode, no separate embedded-preview read for the sidebar). A
-  small-size decode is not faster than the payload path and costs a second decode of the same file. Once a payload is
-  resident, its thumbnail derivation starts at once and is never serialised behind other thumbnail work or
-  navigation decodes: shrinking a resident payload is cheaper than any RAW decode, so a thumbnail that appears long
-  after its payload is a defect. A transient failure (timeout, cancellation, superseded work) is retried the next
-  time the row is needed; only an unreadable file (corrupt or unsupported) is marked as a permanent miss for the folder.
-  A derivation that has not settled after 2 seconds counts as a transient failure. Payload production for sidebar rows
-  is requested only after the sidebar has been still for 100 ms; shrinking an already-resident payload is never delayed.
+- **行為**: A sidebar thumbnail payload is derived only from the photo's full-size payload: in the same queue-1/2 job
+  right after the full-size payload is stored, or by queue 5 (recovery) from a resident full-size payload. There is no
+  second producer and no decode of the original for the sidebar. Thumbnail work never waits behind original-file
+  decodes. Transient failures (timeout, encoder, memory, superseded) are retried only on the next trigger event; only an
+  unreadable file is a permanent miss for the folder. A derivation not settled 2 s after its start is a transient
+  failure; a late success still writes. Payload production for sidebar rows is requested only after the sidebar has been
+  still for 100 ms.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0.
-- **對應測試名**: `(a) a landing with no further range report produces a tile`, `(b) cascade regression: 300 browse steps with slow shrinks, then idle, every visible row has a tile`, `(d) a throwing producer latches nothing, the next reconcile requests again`, `(f) a shrink past 2 s is retried by the next reconcile, and its late success still writes`, `(g) no production request until the sidebar is still 100 ms; resident shrink starts before`, `a row that has a tile is never shrunk again by any trigger` (`test/services/image_pipeline/sidebar_test.dart`); `a transient throw is not latched and the next pass decodes it` (`test/services/image_pipeline/transient_decode_test.dart`).
+- **對應測試名**: `(a) makeThumbnail stores a tile and reports thumb settled`, `(c) a payload evicted during makeThumbnail still becomes a tile`, `(f) a thumbnail past 2 s is reported transient, and its late success still writes`, `(g) the still callback fires only after the sidebar is still 100 ms` (`test/services/image_pipeline/sidebar_thumbnails_test.dart`); `a sidebar-only row is requested only after the sidebar is still, and never demotes a navigation rank`, `unreadable photos get no entry; a transient failure is not retried when the clock advances, and is retried on the next trigger` (`test/services/image_pipeline/queue_routing_test.dart`).
 - **裁決出處**: user ruling 2026-08-30 (derive from the payload, never a second producer), reconfirmed 2026-12-06
   (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md`).
 
 ## INV-38 Decode work is served nearest-first in both directions
 
-- **行為**: Every decode queue is ordered by distance, nearest first, alternating both directions; it never serves all
-  of one direction before the other. Main image: the selected photo first, then distance 1 ahead, 1 behind, 2 ahead,
-  2 behind, and so on. Sidebar: rows on screen first, ordered by distance from the centre of the visible range; then
-  off-screen rows by distance from the nearer visible edge, both sides alternating. Band order across queues is
-  selected photo > rest of the main-image window > full-resolution upgrades > sidebar rows on screen > sidebar rows off
-  screen > deferred full-size encodes.
+- **行為**: Every queue is ordered nearest-first, alternating both directions (queue 3: distance from the main image;
+  queue 4: sidebar rule). It never serves all of one direction before the other: main image order is 0, +1, −1, +2, −2 …;
+  sidebar rows on screen come first, ordered by distance from the centre of the visible range, then off-screen rows by
+  distance from the nearer visible edge, both sides alternating. Queue 1 holds only the main image and is served before queue 2. Queue 2 order:
+  rest of the main-image window > sidebar rows on screen > sidebar rows off screen. A photo's rank is the best of its
+  current demands; a sidebar request never demotes a navigation entry.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0.
-- **對應測試名**: `INV-38: sidebar rows are served nearest-first, alternating` (`test/services/image_pipeline/lane_priority_test.dart`); `(h) a pending navigation-priority entry is never re-ranked` (`test/services/image_pipeline/sidebar_test.dart`).
+- **對應測試名**: `INV-38: sidebar rows are served nearest-first, alternating` (`test/services/image_pipeline/lane_priority_test.dart`); `a sidebar-only row is requested only after the sidebar is still, and never demotes a navigation rank` (`test/services/image_pipeline/queue_routing_test.dart`).
 - **裁決出處**: user ruling 2026-12-06 (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md` section 六).
+
+## INV-39 Image work runs in five queues with one routing rule
+
+- **行為**: Image work runs in five queues: (1) main image without payload: screen decode first, then memory decode and
+  compression; (2) other photos without payload: memory decode and compression; (3) full-size payload → display
+  pixels; (4) thumbnail payload → sidebar pixels; (5) full-size payload present, thumbnail missing → thumbnail remade
+  from the full-size payload, never from the original. Routing on every trigger event: has a full-size payload → use
+  it, never decode the original again; else main → queue 1; else → queue 2. Each queue holds at most one entry per
+  photo; queues 1 and 2 together hold at most one; queues 3, 4 and 5 are not deduplicated against each other, and a
+  photo may be in queue 1 or 2 and queue 4 at once. Encoded-bitstream photos (JPG/PNG/WebP, and RAW with an embedded
+  preview large enough) obtain their JPEG bytes once in queue 1/2 (file bytes or extracted preview): queue 1 sends those
+  same bytes to the screen and builds the payload from them. A stored payload JPEG that cannot be decoded (queues 3
+  and 5) is discarded and remade once from the original with the RAW decoder; if that also fails the photo is marked
+  unreadable (permanent). A byte reservation belongs to one running job and is released exactly once. No queue retries
+  on a timer; a transient failure is retried on the next trigger event (main image change, sidebar range change,
+  payload evicted, folder switch, file delete/move/rename). The thumbnail encoder never refuses work for the session.
+  If it cannot start any worker the status line says so at most once per folder open. Rename and rename-undo move each
+  photo's payload, thumbnail and state from the old id to the new id using the rename id map, with no re-decode and no
+  per-file size/mtime check on reload; files changed by other programs are not detected. Decoding a stored payload JPEG
+  takes 15–20 ms (user record), far faster and steadier than decoding the RAW.
+- **適用平台**: all (same Dart code everywhere).
+- **驗證方式**: `python3 scripts/run_tests.py` RC=0; grep `lib/` for `DecodeLane|PublicationPacer|DisplaySurfaceBand|PixelPayload` = 0 hits.
+- **對應測試名**: `request on a running id adds no entry and the ledger returns to zero`, `closing a ticket twice releases once` (`test/services/image_pipeline/photo_queue_test.dart`); `a photo with a full-size payload gets no queue 1 or 2 entry`, `queues 1 and 2 never hold one photo twice`, `thumbnail present, full-size evicted, main: queue 1 and queue 4 at once`, `full-size present, thumbnail missing: queue 5 without the 100 ms hold, never while the thumbnail is producing`, `a broken payload is remade once with the full decoder, then marked unreadable` (`test/services/image_pipeline/queue_routing_test.dart`); `a photo requested again while its decode runs releases its bytes exactly once` (`test/services/image_pipeline/leak_regression_test.dart`).
+- **裁決出處**: user rulings 2026-12-06 (five-queue pipeline): a photo with a payload is never decoded from the original
+  again; only queues 1 and 2 are deduplicated and a photo may be in queue 2 and queue 4 at once; the display surface
+  shrinks to the main image only; a broken stored payload is remade once from the original with the RAW decoder, then
+  unreadable; encoded-bitstream photos read their bytes once; thumbnail encoder start failure shows the status message
+  「縮圖編碼器無法啟動，部分縮圖暫時無法顯示」 once per folder open; rename and rename-undo remap payloads by id map;
+  payload JPEG decode measured at 15–20 ms.
