@@ -59,6 +59,7 @@ void main() {
         notify: () {},
         pauseFileReads: () async {},
         resumeFileReads: () {},
+        remapIds: (_) {},
       );
       return (coordinator: coordinator, messages: messages);
     }
@@ -120,6 +121,7 @@ void main() {
         notify: () {},
         pauseFileReads: () async {},
         resumeFileReads: () {},
+        remapIds: (_) {},
       );
       var lastRenamingFailed = 0;
       coordinator.progress.addListener(() {
@@ -185,6 +187,7 @@ void main() {
         notify: () {},
         pauseFileReads: () async {},
         resumeFileReads: () {},
+        remapIds: (_) {},
       );
 
       await coordinator.renameByExif(
@@ -297,6 +300,7 @@ void main() {
         notify: () {},
         pauseFileReads: () async {},
         resumeFileReads: () {},
+        remapIds: (_) {},
       );
       await firstCoordinator.renameByExif(
         const RenameRule(RenameRule.kDefaultTemplate),
@@ -431,6 +435,7 @@ void main() {
           events.add('pause');
         },
         resumeFileReads: () {},
+        remapIds: (_) {},
         statFile: (file) {
           events.add('stat');
           return file.stat();
@@ -580,4 +585,95 @@ void main() {
     });
   });
 
+  group('RenameCoordinator remap call', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      tempDir = await Directory.systemTemp.createTemp('halcyon_rename_remap_');
+    });
+
+    tearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    /// [events] records remap maps and reloads in call order. [onStatus]
+    /// lets a test act between planning and the first file move.
+    RenameCoordinator build(
+      List<PhotoItem> items,
+      List<Object> events, {
+      void Function(StatusMessage message)? onStatus,
+    }) => RenameCoordinator(
+      statusStore: PhotoStatusStore(),
+      itemsOf: () => items,
+      dirOf: () => tempDir,
+      selectedIdOf: () => items.first.id,
+      readMetadata: (its, {onProgress, isCancelled}) async => {
+        for (final item in its)
+          item.id: ExifMetadata(captureDate: DateTime(2026, 4, 7, 9, 3, 5)),
+      },
+      showStatus: onStatus ?? (_) {},
+      reloadFolder: (d, {targetSelectionId}) async => events.add('reload'),
+      notify: () {},
+      pauseFileReads: () async {},
+      resumeFileReads: () {},
+      remapIds: (map) => events.add(Map.of(map)),
+    );
+
+    PhotoItem item(String id) =>
+        PhotoItem(id: id, files: [File(p.join(tempDir.path, '$id.JPG'))]);
+
+    test('rename and undo remap their id maps before the reload', () async {
+      await File(p.join(tempDir.path, 'A.JPG')).writeAsBytes(<int>[1]);
+      final events = <Object>[];
+      final coordinator = build([item('A')], events);
+
+      await coordinator.renameByExif(
+        const RenameRule(RenameRule.kDefaultTemplate),
+        isCustom: false,
+      );
+      expect(events, [
+        {'A': '2026-04-07-09-03-05'},
+        'reload',
+      ]);
+
+      events.clear();
+      await coordinator.undoRename();
+      expect(events, [
+        {'2026-04-07-09-03-05': 'A'},
+        'reload',
+      ]);
+    });
+
+    test('a refused rename is not remapped; only the landed one is', () async {
+      await File(p.join(tempDir.path, 'A.JPG')).writeAsBytes(<int>[1]);
+      await File(p.join(tempDir.path, 'B.JPG')).writeAsBytes(<int>[1]);
+      final events = <Object>[];
+      // A takes the rendered name, B is planned onto '<name>-1.JPG'. A
+      // non-empty directory created there after A lands makes B's move throw.
+      final coordinator = build(
+        [item('A'), item('B')],
+        events,
+        onStatus: (message) {
+          if (message.actionLabel != '取消') return;
+          final blocked = Directory(
+            p.join(tempDir.path, '2026-04-07-09-03-05-1.JPG'),
+          );
+          if (!blocked.existsSync()) {
+            blocked.createSync();
+            File(p.join(blocked.path, 'x')).writeAsStringSync('x');
+          }
+        },
+      );
+
+      await coordinator.renameByExif(
+        const RenameRule(RenameRule.kDefaultTemplate),
+        isCustom: false,
+      );
+      expect(events, [
+        {'A': '2026-04-07-09-03-05'},
+        'reload',
+      ]);
+    });
+  });
 }

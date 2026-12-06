@@ -187,6 +187,7 @@ class AppState extends ChangeNotifier {
       notify: notifyListeners,
       pauseFileReads: _pauseFileReads,
       resumeFileReads: _resumeFileReads,
+      remapIds: _preloadController.remapIds,
     );
     // Derived once, from the policy main.dart already probed for. No second
     // RAM probe, and an injected controller cannot drift from it.
@@ -748,19 +749,19 @@ class AppState extends ChangeNotifier {
       if (_items.isNotEmpty) {
         if (targetSelectionId != null &&
             _items.any((item) => item.id == targetSelectionId)) {
-          selectItem(targetSelectionId);
+          _selectFromScan(targetSelectionId);
         } else if (targetFallbackIndex != null &&
             targetFallbackIndex < _items.length) {
-          selectItem(_items[targetFallbackIndex].id);
+          _selectFromScan(_items[targetFallbackIndex].id);
         } else if (lastViewedId != null &&
             _items.any((item) => item.id == lastViewedId)) {
-          selectItem(lastViewedId);
+          _selectFromScan(lastViewedId);
         } else if (targetFallbackIndex != null && _items.isNotEmpty) {
-          selectItem(
+          _selectFromScan(
             _items.last.id,
           ); // Fallback to last item if index is out of bounds
         } else {
-          selectItem(_items.first.id);
+          _selectFromScan(_items.first.id);
         }
         // Warm the top of the list for a sidebar that hasn't laid out yet
         // (and for headless callers). Once the sidebar builds a frame it
@@ -773,6 +774,19 @@ class AppState extends ChangeNotifier {
       debugPrint("Error loading directory: $e");
       showStatus(StatusMessage('無法讀取此卷宗：$e'));
     }
+  }
+
+  /// The scan's own selection. While file reads are paused (a rename or undo
+  /// batch reloading its folder) it is only recorded and published, and
+  /// [_resumeFileReads] starts its reads once. User navigation goes through
+  /// [selectItem], which a pause still refuses.
+  void _selectFromScan(String id) {
+    if (!_fileReadsPaused) {
+      selectItem(id);
+      return;
+    }
+    _selectedItemID = id;
+    notifyListeners();
   }
 
   void selectItem(String id) {
@@ -1185,8 +1199,9 @@ class AppState extends ChangeNotifier {
     await _preloadController.quiesce();
   }
 
-  /// Lifts [_pauseFileReads] and replays the work it suppressed. Idempotent:
-  /// the coordinator calls it before its reload and again in `finally`.
+  /// Lifts [_pauseFileReads] and replays the work it suppressed, once, on the
+  /// current item list and selection (the coordinator calls it after its
+  /// same-folder reload, so that is the post-rename list). Idempotent.
   void _resumeFileReads() {
     if (!_fileReadsPaused) return;
     _fileReadsPaused = false;

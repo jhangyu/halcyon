@@ -41,6 +41,7 @@ class RenameCoordinator {
     required this._notify,
     required this._pauseFileReads,
     required this._resumeFileReads,
+    required this._remapIds,
     @visibleForTesting FileStatProbe statFile = _statFile,
   }) : _stat = statFile;
 
@@ -65,9 +66,15 @@ class RenameCoordinator {
   /// makes the rename fail with a sharing violation.
   final Future<void> Function() _pauseFileReads;
 
-  /// Undoes [_pauseFileReads]. Idempotent: called before the reload and
-  /// again in `finally` so every exit path resumes.
+  /// Undoes [_pauseFileReads]. Called in `finally`, after the same-folder
+  /// reload, so every exit path resumes and reads start on the new list.
   final VoidCallback _resumeFileReads;
+
+  /// Moves each photo's payload, thumbnail and state from its old id to its
+  /// new id in the image pipeline, so the same-folder reload keeps them and
+  /// never shows old content under a reused name (A<->B swap). Called with
+  /// landed renames only, before the reload; no decode.
+  final void Function(Map<String, String> oldToNew) _remapIds;
 
   final FileStatProbe _stat;
 
@@ -236,11 +243,16 @@ class RenameCoordinator {
         keepOriginal: applied.partialIdMap.keys.toSet(),
       );
       await _statusStore.saveRenameRule(dir, isCustom ? rule.template : null);
+      // Only fully landed plans: a half-applied plan still has files under
+      // the old id, so its pipeline content stays there.
+      _remapIds(applied.idMap);
 
       // A partial plan landed at least one file under the new id, so the
       // reload finds it there; the old id may be gone.
       final selectedId = _selectedIdOf();
-      _resumeFileReads();
+      // Reloaded while reads are still paused: resuming first would replay
+      // the preload on the pre-rename list and decode the old names again.
+      // `finally` resumes once, on the reloaded list.
       await _reloadFolder(
         dir,
         targetSelectionId:
@@ -357,9 +369,15 @@ class RenameCoordinator {
     // "some moves of a group landed, one didn't" split can occur at undo
     // scope. `idMap` alone is therefore the complete OUTCOME for undo.
     await _statusStore.remapKeys(dir, outcome.idMap);
+    _remapIds(outcome.idMap);
 
-    _resumeFileReads();
-    await _reloadFolder(dir);
+    // Still paused, as in [renameByExif]; the caller's `finally` resumes.
+    // The selection follows its photo back to the restored name.
+    final selectedId = _selectedIdOf();
+    await _reloadFolder(
+      dir,
+      targetSelectionId: outcome.idMap[selectedId] ?? selectedId,
+    );
 
     // A partially-refused undo (e.g. an original name now occupied by an
     // unrelated file, see 26db896) must be visible, not plain success.
