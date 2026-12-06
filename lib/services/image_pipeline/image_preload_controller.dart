@@ -58,28 +58,6 @@ const Duration tierTwoNavigationDebounce = Duration(milliseconds: 250);
 /// and the caller fails loudly instead of waiting forever.
 const Duration kQuiesceFailFastCap = Duration(seconds: 30);
 
-/// How long a notifier survives after a view last asked for it, even once its
-/// id has left the retention union.
-///
-/// Sized to the sidebar's scroll debounce: a row built during that window has
-/// called `stateFor` but its id is not in the sidebar's wanted set yet (the set
-/// is rewritten only inside the timer), so a navigation-side sweep in the same
-/// window used to dispose a notifier a live row was already holding --
-/// silently, since every later `_markStage` for a missing id early-returns.
-/// Deliberately NOT the sidebar's own constant: this bounds NOTIFIER LIFETIME,
-/// not scroll settling, and the two must be free to move apart.
-///
-/// The notifier map's bound therefore becomes "retention union + ids touched
-/// within this grace", which is still finite: a deferred id is collected by the
-/// NEXT sweep after its grace expires, and sweeps run from both contributors to
-/// the union. No new timer is introduced -- a second lifetime authority is
-/// exactly what this map does not need.
-const Duration kPayloadStateDisposalGrace = Duration(milliseconds: 100);
-
-/// Rows of sidebar thumbnails fetched (and kept cached) beyond each edge of
-/// the visible range. See [ImagePreloadController.preloadThumbnails].
-const int thumbnailPrefetchMargin = 20;
-
 /// Long edge requested from [PhotoSource] before the view has reported its
 /// real viewport size. Matches the native preview cap, so the first pass asks
 /// for the same thing the native bridge would have produced anyway.
@@ -150,7 +128,7 @@ class ImagePreloadController {
        ),
        _encodePublishTailBytes = InflightBytesBudget(
          maxBytes: encodePublishTailByteBudget(
-           encodeStageWidth: StageWidths.derive(decodeLaneWidth).encode,
+           encodeStageWidth: StageWidths.fromLaneWidth(decodeLaneWidth).encode,
          ),
        ),
        _frameHook = scheduleFrameCallback,
@@ -164,14 +142,14 @@ class ImagePreloadController {
          pointerYuv420PayloadEncoder: pointerYuv420PayloadEncoder,
          compositeGate: compositeGate,
        ),
-       _stageWidths = StageWidths.derive(decodeLaneWidth),
+       _stageWidths = StageWidths.fromLaneWidth(decodeLaneWidth),
        _decodeLaneWidthAtBuild = decodeLaneWidth,
        // Same derivation as `_stageWidths` above -- recomputed rather than
        // read off it because an initialiser list cannot read `this`. The
        // constructor body's `_applyStageWidths` re-pushes it anyway; building
        // it at the derived width just means it is never briefly wrong.
        _encodeStage = EncodeStage(
-         width: StageWidths.derive(decodeLaneWidth).encode,
+         width: StageWidths.fromLaneWidth(decodeLaneWidth).encode,
        ) {
     _surfaceBand = DisplaySurfaceBand(
       viewsThroughSurface: (item) {
@@ -213,12 +191,7 @@ class ImagePreloadController {
     // lane and the pool would otherwise disagree (lane = this constructor's
     // value, pool = its own construction default), and any decode admitted in
     // that window is bounded by the wrong number.
-    //
-    // `pushSidebar: false` because [_sidebar] is `late final` and its closures
-    // capture `this`: touching it here would force it into existence during
-    // construction. It is born at the right width instead, from
-    // `deriveQueueWidth: _stageWidths.derive` in its own initialiser.
-    _applyStageWidths(_stageWidths, pushSidebar: false);
+    _applyStageWidths(_stageWidths);
   }
 
   /// How far retention reaches and how many bytes it may hold. Sized from
@@ -262,11 +235,12 @@ class ImagePreloadController {
   Listenable get progress => _progress;
 
   /// Whether no pipeline work is queued, running or armed to start: no
-  /// pending navigation pass, no lane/encode/derive body, no tracked off-lane
-  /// future, no publish waiting for a frame, no full-size decode in flight and
-  /// no display-surface verdict sweep or decode running.
-  /// A debounce timer that has not fired is NOT covered: whoever owns the
-  /// clock decides when it fires.
+  /// pending navigation pass, no lane/encode body, no tracked off-lane future
+  /// (sidebar shrinks included), no publish waiting for a frame, no full-size
+  /// decode in flight, no display-surface verdict sweep or decode running, and
+  /// no armed sidebar production timer (it is about to issue payload requests).
+  /// The tier-2 navigation debounce is NOT covered: whoever owns the clock
+  /// decides when it fires.
   bool get isIdle =>
       !_intentPassScheduled &&
       _pendingIntent == null &&
@@ -275,7 +249,7 @@ class ImagePreloadController {
       !_decodeLane.isBusy &&
       _encodeStage.pendingCount == 0 &&
       _encodeStage.runningCount == 0 &&
-      _sidebar.isDeriveQueueIdle &&
+      !_sidebar.isRequestTimerArmed &&
       _pacer.queuedCount == 0 &&
       !_tierTwo.hasPendingDecode &&
       _surfaceBand.isIdle;
@@ -299,7 +273,7 @@ class ImagePreloadController {
     final idle = Completer<void>();
     void check() {
       _tierTwoScheduler.cancelArmedTimer();
-      _sidebar.cancelArmedTimer();
+      _sidebar.cancelRequestTimer();
       if (isIdle && !idle.isCompleted) idle.complete();
     }
 
@@ -372,16 +346,16 @@ class ImagePreloadController {
   StageWidths _stageWidths;
 
   /// Live setting change from the settings page. Values below 1 clamp to 1,
-  /// once, inside [StageWidths.derive]. There is no upper clamp here: the
+  /// once, inside [StageWidths.fromLaneWidth]. There is no upper clamp here: the
   /// ceiling on the user's setting belongs to `AppState`, where the
   /// preference is read (lead ruling 2026-09-06, TC-966).
   ///
   /// P2: the number the user sets is the ONE input every stage width derives
-  /// from -- lane, native pool, encode stage and the sidebar derive queue.
+  /// from -- lane, native pool and encode stage.
   /// The lane still owns near-to-far ORDER (the pool is FIFO and knows nothing
   /// about the selected index); the pool owns worker lifetime and the dylib.
   void setDecodeLaneWidth(int width) =>
-      _applyStageWidths(StageWidths.derive(width));
+      _applyStageWidths(StageWidths.fromLaneWidth(width));
 
   /// THE single write path for every stage width.
   ///
@@ -394,12 +368,9 @@ class ImagePreloadController {
   /// call's clamped width, which a "skip the redundant push" short-circuit
   /// turns into a stale read (or, on the first call, no element at all).
   /// Suppressing pushes would also be a behaviour change at default widths,
-  /// which P2 forbids. The two added pushes are idempotent setters, so
-  /// pushing unconditionally costs nothing.
-  ///
-  /// [pushSidebar] exists only so the constructor's call does not force the
-  /// `late final` [_sidebar] into existence.
-  void _applyStageWidths(StageWidths widths, {bool pushSidebar = true}) {
+  /// which P2 forbids. The added pushes are idempotent setters, so pushing
+  /// unconditionally costs nothing.
+  void _applyStageWidths(StageWidths widths) {
     _stageWidths = widths;
     _decodeLane.width = widths.decodeLane;
     decodePoolWidthSink(_decodeLane.width);
@@ -420,7 +391,6 @@ class ImagePreloadController {
     _encodePublishTailBytes.maxBytes = encodePublishTailByteBudget(
       encodeStageWidth: widths.encode,
     );
-    if (pushSidebar) _sidebar.setDeriveQueueWidth(widths.derive);
   }
 
   /// Seam for the process-wide pool-width push. Overridable so a test can
@@ -444,8 +414,8 @@ class ImagePreloadController {
   /// `late final` because every closure below captures `this`.
   late final SidebarThumbnailController _sidebar = SidebarThumbnailController(
     peekPayload: _cache.peek,
-    hasPayload: _cache.contains,
-    isPreviewPermanentMiss: _permanentMisses.contains,
+    isUnreadable: _permanentMisses.contains,
+    currentId: () => _selectedId,
     decodeLane: _decodeLane,
     ensurePayload: (item) => _ensurePayload(
       item,
@@ -453,13 +423,16 @@ class ImagePreloadController {
       notifyLoaded: null,
       onSerialLane: true,
     ),
-    retentionIds: () => _retentionIds,
-    republishEvictionPriority: _republishEvictionPriority,
-    progress: _progress,
+    onDemandChanged: () {
+      _republishEvictionPriority();
+      _prunePayloadRequests();
+    },
+    track: _progress.track,
     createTimer: _signallingTimer,
-    onTileLanded: _markThumbnailReady,
-    deriveQueueWidth: _stageWidths.derive,
   );
+
+  /// The strip's one repaint signal: fires when any row's tile changed.
+  Listenable get thumbnailsChanged => _sidebar.tilesChanged;
 
   /// The JPEG re-encode's own bounded stage. Deliberately NOT the [DecodeLane]:
   /// the encode measured 89ms median and used to hold a decode slot for all of
@@ -736,17 +709,6 @@ class ImagePreloadController {
   // ---------------------------------------------------------------------------
   final Map<String, PayloadStateNotifier> _payloadStates = {};
 
-  /// When each id was last handed to a view through [stateFor]. Entries are
-  /// dropped with their notifier, so this map is bounded by [_payloadStates].
-  final Map<String, DateTime> _payloadStateTouchedAt = {};
-
-  /// Seam for the grace period's clock, same shape as [decodePoolWidthSink]:
-  /// a test can advance time without a faked engine clock (FakeAsync plus a
-  /// real engine future hangs forever, so it is not an option here).
-  /// Production code never assigns it.
-  @visibleForTesting
-  static DateTime Function() payloadStateClock = DateTime.now;
-
   /// [id]'s payload readiness, for a view to listen to instead of rebuilding
   /// on the app-wide notification.
   ///
@@ -758,9 +720,6 @@ class ImagePreloadController {
   ValueListenable<PayloadState> stateFor(String id) => _notifierFor(id);
 
   PayloadStateNotifier _notifierFor(String id) {
-    // Stamped on every call, creation and re-read alike: a re-read is equally
-    // the signal that a live view is holding this id.
-    _payloadStateTouchedAt[id] = payloadStateClock();
     return _payloadStates.putIfAbsent(
       id,
       () => PayloadStateNotifier(_derivedStateFor(id)),
@@ -772,31 +731,20 @@ class ImagePreloadController {
   /// starts listening to an item that landed BEFORE it was built paints the
   /// photo instead of a spinner.
   PayloadState _derivedStateFor(String id) {
-    final thumbnailReady = _sidebar.thumbnailPayloadFor(id) != null;
     if (_permanentMisses.contains(id)) {
-      return PayloadState(
-        stage: PayloadStage.failed,
-        thumbnailReady: thumbnailReady,
-      );
+      return const PayloadState(stage: PayloadStage.failed);
     }
     if (_cache.contains(id)) {
       return PayloadState(
         stage: _tierTwo.isReady(id)
             ? PayloadStage.tierTwoReady
             : PayloadStage.payloadReady,
-        thumbnailReady: thumbnailReady,
       );
     }
     if (_claims.isHeld(id)) {
-      return PayloadState(
-        stage: PayloadStage.decoding,
-        thumbnailReady: thumbnailReady,
-      );
+      return const PayloadState(stage: PayloadStage.decoding);
     }
-    return PayloadState(
-      stage: PayloadStage.absent,
-      thumbnailReady: thumbnailReady,
-    );
+    return const PayloadState.absent();
   }
 
   /// Moves [id] FORWARD to [stage]. Never backwards, and never out of
@@ -845,41 +793,21 @@ class ImagePreloadController {
     notifier.trySetValue(_derivedStateFor(id));
   }
 
-  /// The sidebar wrote a derived tile for [id]. A separate axis from the stage
-  /// ladder -- see [PayloadState.thumbnailReady].
-  void _markThumbnailReady(String id) {
-    _progress.markSettled();
-    final notifier = _payloadStates[id];
-    if (notifier == null) return;
-    notifier.trySetValue(notifier.value.copyWith(thumbnailReady: true));
-  }
-
   /// Disposes and drops every notifier whose id has left the retention union.
   ///
   /// THE lifetime rule (plan risk R7): notifiers are disposed here and nowhere
   /// else on the steady-state path, so a widget listening to an id inside the
   /// union can never meet a disposed notifier. Called from
   /// [_republishEvictionPriority], which both contributors to the union (the
-  /// navigation pass and the sidebar sweep) already call whenever their half
-  /// changes.
+  /// navigation pass and the sidebar's demand change) already call whenever
+  /// their half changes. Only the viewer and its neighbour photos read these
+  /// notifiers, and their ids are in the navigation window.
   void _sweepPayloadStates() {
     if (_payloadStates.isEmpty) return;
     final keep = _retentionIds;
-    final now = payloadStateClock();
     _payloadStates.removeWhere((id, notifier) {
       if (keep.contains(id)) return false;
-      // A row that asked for this state moments ago is live even though the
-      // sidebar's wanted set has not caught up yet (the set is rewritten only
-      // inside its 100ms debounce). Disposing here is the orphan bug; the NEXT
-      // sweep after the grace expires collects it, and sweeps run from both
-      // contributors to the union, so nothing is kept indefinitely.
-      final touchedAt = _payloadStateTouchedAt[id];
-      if (touchedAt != null &&
-          now.difference(touchedAt) < kPayloadStateDisposalGrace) {
-        return false;
-      }
       notifier.dispose();
-      _payloadStateTouchedAt.remove(id);
       return true;
     });
   }
@@ -889,8 +817,6 @@ class ImagePreloadController {
       notifier.dispose();
     }
     _payloadStates.clear();
-    // A folder reload destroys everything: the grace period does not apply.
-    _payloadStateTouchedAt.clear();
   }
 
   // Callbacks from callers who selected an item while its load was already in
@@ -906,8 +832,8 @@ class ImagePreloadController {
   Set<String> _navRetentionIds = {};
 
   // The union of the navigation demand and the SIDEBAR's demand
-  // ([SidebarThumbnailController.wantedIds] -- the visible range +/-
-  // thumbnailPrefetchMargin).
+  // ([SidebarThumbnailController.payloadDemand] -- rows of the visible range
+  // +/- thumbnailPrefetchMargin that have no tile and are not unreadable).
   //
   // USER RULING 2026-08-30 (contract D5, "捲動亦填充 payload"): scrolling fills
   // the payload cache too, so the sidebar is a second contributor to WHAT IS
@@ -917,7 +843,8 @@ class ImagePreloadController {
   //
   // A getter, not a third stored set, so the two contributors can never
   // disagree with what the cache is actually asked to retain.
-  Set<String> get _retentionIds => _navRetentionIds.union(_sidebar.wantedIds);
+  Set<String> get _retentionIds =>
+      _navRetentionIds.union(_sidebar.payloadDemand);
 
   @visibleForTesting
   Set<String> get debugRetentionIds => _retentionIds;
@@ -926,8 +853,8 @@ class ImagePreloadController {
   // the sets are: republished whenever either changes.
   List<String> _navPriorityIds = [];
 
-  /// Navigation ids near-to-far FIRST, then sidebar-only ids by distance from
-  /// the viewport's first visible row.
+  /// Navigation ids near-to-far FIRST, then sidebar-only ids in the sidebar's
+  /// own nearest-first order (INV-38).
   ///
   /// `PhotoPayloadCache._pickVictim` evicts from the FAR end, so a
   /// whole-folder scroll evicts its own oldest, farthest tiles long before it
@@ -939,7 +866,7 @@ class ImagePreloadController {
     for (final id in _navPriorityIds) {
       if (seen.add(id)) order.add(id);
     }
-    for (final id in _sidebar.priorityIds) {
+    for (final id in _sidebar.payloadDemandOrder) {
       if (seen.add(id)) order.add(id);
     }
     return order;
@@ -1367,16 +1294,13 @@ class ImagePreloadController {
     final startIdx = intent.thumbStartIdx;
     final endIdx = intent.thumbEndIdx;
     if (thumbItems != null && startIdx != null && endIdx != null) {
-      // Unawaited by design: the sidebar's own contract is "the sweep has been
-      // SCHEDULED", and its 100ms debounce owns the rest.
-      _progress.track(
-        _sidebar.preloadThumbnails(
-          items: thumbItems,
-          startIdx: startIdx,
-          endIdx: endIdx,
-        ),
-      );
+      // Snapshot for the same reason as the navigation pass: the caller's list
+      // is live and a folder reload clears it.
+      _sidebar.setRange(List<PhotoItem>.of(thumbItems), startIdx, endIdx);
     }
+    // Every pass, navigation-only ones included: a navigation can make a
+    // sidebar payload resident or change the current photo.
+    _sidebar.reconcile();
   }
 
   /// Records the navigation intent. A burst of calls in one turn of the event
@@ -1452,10 +1376,7 @@ class ImagePreloadController {
     // flushes any parked `notifyLoaded` the removed body would have fired
     // (the refusal path does that today; a removed body cannot).
     _windowGeneration++;
-    debugPrunedQueuedCount += _decodeLane.prunePending(
-      (key) => key.$1 != LaneTaskKind.payload || _retentionIds.contains(key.$2),
-      onDropped: (key) => _flushPendingNotifies(key.$2),
-    );
+    _prunePayloadRequests();
     // The tier-2 id set moves NOW, not when the debounce fires: a serial decode
     // can land at any moment and its payload publish needs a truthful answer
     // to "is this item in the full-size window" (see
@@ -2410,7 +2331,6 @@ class ImagePreloadController {
       _permanentMisses.add(id);
       // PHASE 5: terminal for this folder, exactly like the latch it mirrors.
       _markStage(id, PayloadStage.failed);
-      _sidebar.onPayloadMiss(id);
       // DIAGNOSTIC (2026-09-02). THE latch: from here nothing re-asks about
       // this item until the folder reloads (`_earlyResolve`'s permanent-miss
       // branch), so whatever caused this one failure is frozen for the whole
@@ -2611,39 +2531,32 @@ class ImagePreloadController {
   /// Loads sidebar thumbnails for the VISIBLE range [startIdx]..[endIdx],
   /// plus [thumbnailPrefetchMargin] rows of prefetch on each side.
   ///
-  /// Forwards to [SidebarThumbnailController.preloadThumbnails], which owns
-  /// the whole sweep -- see there for the ordering rationale and for what the
-  /// returned Future does and does not promise.
-  /// [notifyLoaded] is OPTIONAL since Phase 5 commit B: production passes
-  /// nothing, because a landed tile wakes its own row through [stateFor]. It
-  /// survives for the sidebar's own unit tests, which use it to observe a
-  /// sweep without building a controller-level listener.
+  /// PHASE 6: the viewport half of the same intent record the navigation
+  /// entrance writes, so a frame that reports a new visible range AND a new
+  /// selection produces one pass, in a defined order (window, then sidebar).
   Future<void> preloadThumbnails({
     required List<PhotoItem> items,
     required int startIdx,
     required int endIdx,
-    VoidCallback? notifyLoaded,
   }) async {
-    // PHASE 6: the viewport half of the same intent record the navigation
-    // entrance writes, so a frame that reports a new visible range AND a new
-    // selection produces one pass, in a defined order (window, then sweep).
-    //
-    // [notifyLoaded] bypasses the record deliberately: it is only ever
-    // non-null in the sidebar's own unit tests, which call this to observe a
-    // single sweep and would learn nothing from a coalesced one.
-    if (notifyLoaded != null) {
-      return _sidebar.preloadThumbnails(
-        items: items,
-        startIdx: startIdx,
-        endIdx: endIdx,
-        notifyLoaded: notifyLoaded,
-      );
-    }
     final intent = _pendingIntent ??= _PendingIntent();
     intent.thumbItems = items;
     intent.thumbStartIdx = startIdx;
     intent.thumbEndIdx = endIdx;
     _scheduleIntentPass();
+  }
+
+  /// THE one rule that drops queued (not yet dispatched) payload requests:
+  /// every payload key whose id left the retention union goes. Shared by the
+  /// navigation pass and the sidebar's demand changes, so a row that scrolled
+  /// away and a photo navigation left behind are pruned the same way. Flushes
+  /// any parked `notifyLoaded` a removed body would have fired.
+  void _prunePayloadRequests() {
+    final keep = _retentionIds;
+    debugPrunedQueuedCount += _decodeLane.prunePending(
+      (key) => key.$1 != LaneTaskKind.payload || keep.contains(key.$2),
+      onDropped: (key) => _flushPendingNotifies(key.$2),
+    );
   }
 }
 

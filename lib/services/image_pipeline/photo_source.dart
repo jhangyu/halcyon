@@ -452,10 +452,9 @@ class PhotoSource {
           // P0 (docs/logs/2026-09-05/pool-round-contract.md AC7 /
           // pipeline-architecture-v2.md §5-P0): `decode.ffi` measures the
           // native FFI decode call itself -- DELIBERATELY a different event
-          // name from `materialize`, which is now emitted at the
-          // architecture doc's own 4 sites (decoded_rgba_image_provider.dart,
-          // raw_pixels_image.dart, tier_two_scheduler.dart,
-          // sidebar_thumbnail_codec.dart) so the two measurements are not
+          // name from `materialize`, which is emitted at its own sites
+          // (decoded_rgba_image_provider.dart, raw_pixels_image.dart and
+          // the other RGBA hand-off points) so the two measurements are not
           // conflated: this is FFI/decode wall time, `materialize` is the
           // GPU-texture/engine-buffer hand-off cost.
           final materializeStartUs = PerfLog.enabled ? PerfLog.us : 0;

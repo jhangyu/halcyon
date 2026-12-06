@@ -22,8 +22,8 @@ enum PayloadStage {
   /// the retention union and its notifier is re-created on demand.
   absent,
 
-  /// A producer has claimed this id (the detail path's `_loadingKeys` claim,
-  /// or a serial-lane enqueue). The view may show a spinner.
+  /// A producer has claimed this id (a `PayloadClaim`, or a serial-lane
+  /// enqueue). The view may show a spinner.
   decoding,
 
   /// A payload is retained but its full-size entry is not resident yet. The
@@ -46,45 +46,29 @@ enum PayloadStage {
 /// Immutable with value equality, which is load-bearing: the backing
 /// [ValueNotifier] only notifies when the new value differs, so a landing that
 /// changes nothing observable does not rebuild anybody.
-///
-/// [thumbnailReady] is a second, INDEPENDENT axis rather than another
-/// [PayloadStage] value, because the sidebar tile is derived from the payload
-/// and lands after it: an item can be `payloadReady` with no tile yet (the
-/// derive queue has not reached it) and the sidebar tile must still learn when
-/// its own tile is written. Folding it into the stage ladder would either
-/// order two events that are not ordered, or make the ladder non-monotonic.
 @immutable
 class PayloadState {
-  const PayloadState({required this.stage, this.thumbnailReady = false});
+  const PayloadState({required this.stage});
 
   /// The state every id starts in and returns to after eviction.
-  const PayloadState.absent() : stage = PayloadStage.absent, thumbnailReady = false;
+  const PayloadState.absent() : stage = PayloadStage.absent;
 
   final PayloadStage stage;
 
-  /// True once the sidebar has written a derived tile for this item.
-  final bool thumbnailReady;
-
   bool get hasFailed => stage == PayloadStage.failed;
 
-  PayloadState copyWith({PayloadStage? stage, bool? thumbnailReady}) =>
-      PayloadState(
-        stage: stage ?? this.stage,
-        thumbnailReady: thumbnailReady ?? this.thumbnailReady,
-      );
+  PayloadState copyWith({PayloadStage? stage}) =>
+      PayloadState(stage: stage ?? this.stage);
 
   @override
   bool operator ==(Object other) =>
-      other is PayloadState &&
-      other.stage == stage &&
-      other.thumbnailReady == thumbnailReady;
+      other is PayloadState && other.stage == stage;
 
   @override
-  int get hashCode => Object.hash(stage, thumbnailReady);
+  int get hashCode => stage.hashCode;
 
   @override
-  String toString() =>
-      'PayloadState(${stage.name}, thumbnailReady: $thumbnailReady)';
+  String toString() => 'PayloadState(${stage.name})';
 }
 
 /// The map's value type. Two things a plain [ValueNotifier] does not give:

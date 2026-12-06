@@ -654,7 +654,7 @@ class PhotoExportService {
 /// `img.Image.fromBytes` reads from the START of the ByteBuffer unless told
 /// otherwise -- so omitting them silently reads the wrong bytes with the
 /// wrong channel order. The correct shape is the one
-/// `sidebar_thumbnail_codec.dart:_encodeJpeg` already uses.
+/// `jpeg_encoder.dart`'s encode worker already uses.
 ///
 /// Returns null when the buffer and the dimensions disagree, rather than
 /// constructing a mis-sized image whose pixels are meaningless.

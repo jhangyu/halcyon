@@ -94,8 +94,8 @@ typedef PointerYuv420PayloadEncoder =
 /// q90 -> q80 (2026-08-30, same ruling family) for the same display-only
 /// argument.
 ///
-/// The SAME number as `sidebar_thumbnail_codec.dart`'s tile quality, by
-/// construction rather than by coincidence: both are display-only encodes and
+/// The SAME number as the sidebar tile quality (`deriveThumbnail` in
+/// `thumbnail_derivation.dart`), by construction rather than by coincidence: both are display-only encodes and
 /// both read [kDisplayJpegQuality] (`jpeg_encoder.dart`), the single source of
 /// truth introduced on 2026-08-30. The historical note above records why the
 /// value walked 90 -> 80 -> 70; the value itself now lives in one place.

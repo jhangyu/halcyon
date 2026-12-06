@@ -11,7 +11,6 @@ class StageWidths {
   const StageWidths({
     required this.decodeLane,
     required this.encode,
-    required this.derive,
   });
 
   /// The ONE derivation. Clamps its input exactly once, here, so each stage's
@@ -28,14 +27,13 @@ class StageWidths {
   ///
   /// EQUAL WIDTHS (binding user ruling 2026-09-06). Every stage pool is
   /// exactly as wide as the one number the user configured: the earlier
-  /// revision pinned the encode stage and the sidebar derive queue at 2
-  /// regardless of that setting, which contradicted the written spec ("all
-  /// stage pool widths derive from the one decode parameter"). A future
-  /// non-identity ratio, if one is ever justified by measurement, goes HERE
-  /// and nowhere else.
-  factory StageWidths.derive(int decodeLaneWidth) {
+  /// revision pinned the encode stage at 2 regardless of that setting, which
+  /// contradicted the written spec ("all stage pool widths derive from the one
+  /// decode parameter"). A future non-identity ratio, if one is ever justified
+  /// by measurement, goes HERE and nowhere else.
+  factory StageWidths.fromLaneWidth(int decodeLaneWidth) {
     final width = decodeLaneWidth < 1 ? 1 : decodeLaneWidth;
-    return StageWidths(decodeLane: width, encode: width, derive: width);
+    return StageWidths(decodeLane: width, encode: width);
   }
 
   /// Bound on concurrent real (RAW) decodes; also sizes the native decode pool.
@@ -44,20 +42,16 @@ class StageWidths {
   /// Bound on concurrent JPEG/WebP re-encodes (`EncodeStage`).
   final int encode;
 
-  /// Bound on concurrent sidebar tile derivations (`DeriveQueue`).
-  final int derive;
-
   @override
   bool operator ==(Object other) =>
       other is StageWidths &&
       other.decodeLane == decodeLane &&
-      other.encode == encode &&
-      other.derive == derive;
+      other.encode == encode;
 
   @override
-  int get hashCode => Object.hash(decodeLane, encode, derive);
+  int get hashCode => Object.hash(decodeLane, encode);
 
   @override
   String toString() =>
-      'StageWidths(decodeLane: $decodeLane, encode: $encode, derive: $derive)';
+      'StageWidths(decodeLane: $decodeLane, encode: $encode)';
 }

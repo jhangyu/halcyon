@@ -5,11 +5,14 @@ import 'package:flutter/foundation.dart';
 import '../../models/photo_item.dart';
 import '../../perf/perf_log.dart';
 import 'decode_lane.dart';
-import 'image_preload_controller.dart' show thumbnailPrefetchMargin;
 import 'lane_priority.dart';
 import 'photo_payload.dart';
 import 'pipeline_progress.dart';
 import 'thumbnail_derivation.dart';
+
+/// Rows of sidebar thumbnails fetched (and kept) beyond each edge of the
+/// visible range.
+const int thumbnailPrefetchMargin = 20;
 
 /// Upper bound on the bytes the sidebar keeps for tiles outside the window.
 const int kSidebarThumbnailRetentionAreaByteBudget = 64 * 1024 * 1024;
@@ -290,6 +293,10 @@ class SidebarThumbnailController {
       'msg=${message.substring(0, message.length.clamp(0, 200))}',
     );
   }
+
+  /// Whether the production timer is armed, i.e. a [reconcile] that may issue
+  /// payload requests is still due. The pipeline's idle check reads this.
+  bool get isRequestTimerArmed => _requestTimer != null;
 
   /// Disarms the production timer (quiesce).
   void cancelRequestTimer() {

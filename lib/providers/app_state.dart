@@ -49,12 +49,9 @@ import '../services/rename/rename_progress.dart';
 const Duration kSelectionExifDebounce = Duration(milliseconds: 250);
 
 class AppState extends ChangeNotifier {
-  // PHASE 5 (commit B): the sidebar's strip-wide landing signal
-  // (`thumbnailsRevision`, a ValueNotifier<int> every theme wrapped its whole
-  // strip in) is GONE. A tile landing now wakes exactly one row through
-  // `ImagePreloadController.stateFor(id)` -> `StripTile`, so the fan-out this
-  // field existed to narrow -- one landing rebuilding 40 rows -- has no
-  // remaining producer to narrow.
+  // A sidebar tile landing fires ONE long-lived notifier
+  // ([thumbnailsChanged]); each `StripTile` rebuilds only when its own tile
+  // object changed, so one landing never rebuilds 40 rows.
   //
   // The PREVIEW path no longer calls `notifyListeners` either (see
   // [_preloadImages]): as of P1 (2026-09-06) a landing wakes exactly the item
@@ -595,6 +592,9 @@ class AppState extends ChangeNotifier {
   SourcePayload? thumbnailPayloadFor(String id) =>
       _preloadController.thumbnailPayloadFor(id);
 
+  /// Fires when any sidebar row's tile changed (the strip's repaint signal).
+  Listenable get thumbnailsChanged => _preloadController.thumbnailsChanged;
+
   /// PHASE 5: [id]'s own payload readiness, for a widget that wants to repaint
   /// when THAT item lands rather than when anything in the app changes.
   ///
@@ -1017,9 +1017,8 @@ class AppState extends ChangeNotifier {
   Future<void> preloadThumbnails(int startIdx, int endIdx) async {
     _lastThumbRange = (startIdx, endIdx);
     if (_fileReadsPaused) return;
-    // No `notifyLoaded`: since Phase 5 commit B a landed tile wakes its own
-    // row's listener (see `SidebarThumbnailController._onTileLanded`), so
-    // there is nothing strip-wide left to notify.
+    // No callback: a landed tile reaches the strip through
+    // [thumbnailsChanged].
     await _preloadController.preloadThumbnails(
       items: _items,
       startIdx: startIdx,

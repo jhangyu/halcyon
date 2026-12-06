@@ -36,8 +36,8 @@ class PayloadClaim {
 
 /// The one place the pipeline decides WHO MAY PRODUCE a payload.
 ///
-/// Replaces the bare `Set<String> _loadingKeys`: same membership at every
-/// instant, plus an owner tag and an assertion at every hand-off.
+/// Replaces a bare set of loading ids: same membership at every instant, plus
+/// an owner tag and an assertion at every hand-off.
 ///
 /// TWO KINDS OF GUARD LIVE HERE, and only one of them is assert-only.
 ///
