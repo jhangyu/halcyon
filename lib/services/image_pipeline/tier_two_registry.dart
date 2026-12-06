@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../perf/perf_log.dart'; // PERF-INSTRUMENTATION (D1 round-2 additions)
 import 'photo_payload.dart';
@@ -479,6 +481,58 @@ class TierTwoRegistry {
   /// the next 250ms settle does not re-buy a 61-406ms decode that just failed.
   void markFullResFailure(String id, SourcePayload payload) {
     _fullResFailures[payload] = id;
+  }
+
+  /// Queue-3 job body: resolves [providerFor] of [id]'s current payload into
+  /// the ImageCache and registers it. Completes when the image stream
+  /// delivers a frame or an error. Returns at once for no payload, a payload
+  /// that is not encoded, a detached job, or a payload already registered,
+  /// in flight or failed. A stream error evicts the entry and calls
+  /// [onBrokenPayload] once per payload object (the failure memo blocks any
+  /// second publish of the same object).
+  Future<void> display(
+    String id, {
+    required bool Function() detached,
+    required ImageProvider Function(EncodedPayload p) providerFor,
+    required void Function(String id) onBrokenPayload,
+  }) {
+    final payload = _currentPayloadFor(id);
+    if (detached() || payload is! EncodedPayload) return Future.value();
+    final registeredKey = _keys[id];
+    final landedOrInFlight = identical(_pendingEncoded[id], payload) ||
+        (identical(_sources[id], payload) &&
+            registeredKey != null &&
+            _isTracked(registeredKey));
+    if (landedOrInFlight || hasEncodedFailure(id, payload)) {
+      return Future.value();
+    }
+    final done = Completer<void>();
+    publishEncoded(
+      id,
+      payload,
+      providerFor(payload),
+      () {
+        if (!done.isCompleted) done.complete();
+      },
+      onFailed: () {
+        onBrokenPayload(id);
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    return done.future;
+  }
+
+  /// Evicts every registered or in-flight id outside [band], then schedules a
+  /// frame so a painted leaver's live reference can drop.
+  void retainOnly(Set<String> band) {
+    final leavers = [
+      for (final id in {..._keys.keys, ..._pendingEncoded.keys})
+        if (!band.contains(id)) id,
+    ];
+    if (leavers.isEmpty) return;
+    leavers.forEach(evict);
+    final binding = SchedulerBinding.instance;
+    if (!binding.hasScheduledFrame) binding.scheduleFrame();
   }
 
   /// Removes [id]'s tier-2 bookkeeping and evicts its ImageCache entry (if
