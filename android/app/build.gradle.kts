@@ -30,6 +30,20 @@ android {
         versionName = flutter.versionName
     }
 
+    // Ship the ceyx libraries byte-identical to the pinned release, so the CI
+    // check H-DECODER-HASH (scripts/ci/assertions.py) can compare them with
+    // scripts/ceyx_release_pin.json. Without this, packaging strips libheif.so
+    // and libde265.so, and their sha256 no longer matches the pin.
+    packaging {
+        jniLibs {
+            keepDebugSymbols += setOf(
+                "**/libdng_decoder_native.so",
+                "**/libheif.so",
+                "**/libde265.so",
+            )
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
