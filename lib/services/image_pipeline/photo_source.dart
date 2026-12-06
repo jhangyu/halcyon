@@ -108,7 +108,7 @@ String? failureCodeForDecodeThrow(
 /// Everything ONE decode produced, BEFORE the re-encode.
 ///
 /// This exists so the JPEG re-encode (~89ms median, native libjpeg-turbo) can
-/// run OUTSIDE the `DecodeLane` slot: the lane body ends at [PhotoSource
+/// run OUTSIDE the queue job slot: the queue job ends at [PhotoSource
 /// .decodePhase] and the controller runs [PhotoSource.encodePhase] on its own
 /// bounded stage. Lane occupancy then approximates decode time, which is what
 /// the width setting was always implicitly assumed to mean.
@@ -321,7 +321,7 @@ class PhotoSource {
   /// radius, now prevents.
   ///
   /// Split out of the old one-shot `load` (P3) so the JPEG re-encode can run
-  /// OUTSIDE the `DecodeLane` slot: this method's body is exactly the old
+  /// OUTSIDE the queue job slot: this method's body is exactly the old
   /// `load`'s body with the re-encode step removed -- see [SourceDecode] and
   /// [encodePhase].
   Future<SourceDecode> decodePhase(
@@ -654,7 +654,7 @@ class PhotoSource {
   /// The second half of an expensive load: turn the decode's FULL-RESOLUTION
   /// pixels into the single bitstream the item retains.
   ///
-  /// Split out of [decodePhase] so it can run off the `DecodeLane`. It never
+  /// Split out of [decodePhase] so it can run off the queue job. It never
   /// disposes `decode.fullRes.image` -- that handle's owner is whoever
   /// publishes it (see [SourceOutcome.fullRes]'s ownership note).
   Future<SourceOutcome> encodePhase(SourceDecode decode) async {

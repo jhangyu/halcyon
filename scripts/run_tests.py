@@ -139,12 +139,9 @@ GROUPS = [
             "full_res_band_test.dart",
             "full_res_convergence_test.dart",
             "image_preload_flow_test.dart",
-            "lane_cancellation_test.dart",
             "lane_priority_misc_test.dart",
-            "payload_claim_double_hold_test.dart",
             "q70_out_of_window_test.dart",
-            "raw_container_extractor_test.dart",
-            "sidebar_test.dart")],
+            "raw_container_extractor_test.dart")],
     },
     {
         # Catch-all: every test file no group above claimed.

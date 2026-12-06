@@ -11,7 +11,7 @@ import 'dart:collection';
 /// invisible to that budget. A queue depth measured in tasks is not a memory
 /// bound when task sizes vary by 5x across a mixed folder.
 ///
-/// FIFO by design. Ordering is `DecodeLane`'s job (near-to-far, priority
+/// FIFO by design. Ordering is `PhotoQueue`'s job (near-to-far, priority
 /// classes, key dedup); duplicating any of that here would be a second
 /// scheduler.
 class InflightBytesBudget {
@@ -47,7 +47,7 @@ class InflightBytesBudget {
   /// Non-blocking admission. Returns the epoch on success, null when [bytes]
   /// does not fit right now.
   ///
-  /// Exists so the ONE dispatcher (`DecodeLane`) can take the byte resource and
+  /// Exists so the ONE dispatcher (`PhotoQueue`) can take the byte resource and
   /// the lane slot TOGETHER, all-or-nothing, at dispatch. A task therefore
   /// never holds one resource while waiting for the other, which is the
   /// hold-and-wait condition the old post-decode acquire avoided by giving up
@@ -76,23 +76,6 @@ class InflightBytesBudget {
     _inFlight += delta;
     if (_inFlight < 0) _inFlight = 0;
     if (delta < 0) _admit();
-  }
-
-  /// Charges [bytes] unconditionally and returns the epoch to release against.
-  ///
-  /// Never refuses and never blocks, by design: this is the entry point for the
-  /// ENCODE/PUBLISH TAIL ledger, where the frame is already decoded and alive.
-  /// Refusing would make the ledger report less than the live byte count (a
-  /// lie), and blocking would deadlock -- the release can only come from the
-  /// very work being blocked. Concurrency at that stage is already bounded by
-  /// `EncodeStage.width`, so this instance is an accounting and attribution
-  /// instrument rather than a gate.
-  ///
-  /// Release through [release] with the returned epoch; its stale-epoch no-op
-  /// rule applies unchanged.
-  int chargeWithoutAdmission(int bytes) {
-    _inFlight += bytes < 0 ? 0 : bytes;
-    return _epoch;
   }
 
   /// Completes when [bytes] fits, or immediately when nothing is in flight.
@@ -164,20 +147,6 @@ class InflightBytesBudget {
       waiter.completer.complete(_epoch);
     }
   }
-}
-
-/// A charge against the ENCODE/PUBLISH TAIL ledger, held by the off-lane
-/// encode continuation from the stage boundary until its `finally`.
-///
-/// Carries its epoch for exactly the reason `LaneAdmission` does: the
-/// continuation is deliberately unawaited, so a `dispose()`/`reset()` ->
-/// [InflightBytesBudget.clear] can land between the charge and the release, and
-/// releasing against a stale epoch must be a no-op rather than an
-/// over-release (TC-886 rule).
-class EncodePublishTailCharge {
-  const EncodePublishTailCharge(this.bytes, this.epoch);
-  final int bytes;
-  final int epoch;
 }
 
 class _Waiter {

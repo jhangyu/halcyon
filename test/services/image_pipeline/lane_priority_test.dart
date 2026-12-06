@@ -25,7 +25,7 @@ void main() {
     );
     expect(
       margins.reduce((a, b) => a > b ? a : b),
-      lessThan(laneBaseFor(LaneGroup.deferredResidency)),
+      lessThan(laneBaseFor(LaneGroup.sidebarMargin) + kLaneBandGap),
     );
     final nav = [for (var d = -3; d <= 5; d++) navigationPriorityFor(d)]
         .reduce((a, b) => a > b ? a : b);

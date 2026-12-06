@@ -589,7 +589,7 @@ class AppState extends ChangeNotifier {
   /// getters above -- this only tells it WHEN to.
   ///
   /// Safe after [dispose]: the controller disposes its notifiers, and a
-  /// disposed `PayloadStateNotifier` ignores listener add/remove instead of
+  /// disposed state notifier ignores listener add/remove instead of
   /// asserting -- the same `_disposed` discipline as the landing callback
   /// handed to the controller in [_preloadImages].
   ValueListenable<PhotoState> payloadStateFor(String id) =>

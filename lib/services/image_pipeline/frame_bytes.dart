@@ -138,31 +138,3 @@ int decodeInflightByteBudget({
   }
   return math.max(budget, 2 * kNominalFullFrameBytes);
 }
-
-/// The ACCOUNTING ceiling for the encode/publish tail -- the frames that have
-/// left the decode lane but are still alive through encode, publication pacing
-/// and the idle-publish wait (S1.3, decision D1-d).
-///
-/// Sized in NOMINAL frames because a ceiling is sized for the worst case, while
-/// every CHARGE against it is the REAL post-decode frame size (lead directive
-/// 2026-09-11). The tail ledger never refuses
-/// ([InflightBytesBudget.chargeWithoutAdmission]): the bytes already exist by
-/// the time it is charged, the stage's concurrency is already bounded by
-/// `EncodeStage.width`, so this is an attribution instrument and an over-run
-/// detector, not a gate.
-/// FAMILY B, ruled 2026-09-20 (mem8 T15a). This ceiling is sized in DISPLAY
-/// units, not decode-output units, and the reason is that the frames it
-/// accounts for have already been upconverted: after T15a every consumer
-/// reaches full-resolution pixels through `decodedRgbaToOrientedFullRes`,
-/// which returns RGBA. So the real post-decode sizes charged here are 4 B/px,
-/// and a ceiling must be in the same units as its charges.
-///
-/// The earlier reading — "the tail is charged the REAL post-decode size, so it
-/// follows the decode format" — was right about the mechanism and wrong about
-/// the conclusion once the seam landed: those real sizes are now RGBA sizes
-/// too. Leaving this on [kNominalFullFrameBytes] would have shrunk the ceiling
-/// ~2.7x the moment T15b re-derives family A, silently and with nothing red.
-/// Pinned by TC-1342.
-int encodePublishTailByteBudget({required int encodeStageWidth}) =>
-    encodeStageWidth.clamp(1, kMaxDecodeLaneWidth) *
-    kNominalFullFrameDisplayBytes;

@@ -45,9 +45,8 @@ const Duration kIdleInputSettleWindow = Duration(milliseconds: 150);
 /// `scheduler.transientCallbackCount > 0` -- so while ANY animation runs (a
 /// page transition, a `ProgressIndicator`), an idle task is skipped for as
 /// long as the animation lasts. A queued full-size registration would merely be
-/// late; a queued [CompositeGate] slot is AWAITED by a decode-completion step
-/// that holds a `PayloadClaim` on its id, so a stalled
-/// slot is a permanent spinner. The safeguard timer is not subject to the
+/// late; a queued [CompositeGate] slot is AWAITED by a decode-completion step,
+/// so a stalled slot is a permanent spinner. The safeguard timer is not subject to the
 /// scheduling strategy, so it always eventually runs.
 ///
 /// This class knows nothing about images or the pipeline: it hands out slots.

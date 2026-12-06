@@ -173,7 +173,7 @@ void ensureHalcyonDecodePoolConfigured() {
 ///
 /// Growing spawns lazily on the next admission; narrowing never pre-empts an
 /// in-flight native decode — surplus workers leave after their current job.
-/// That is the same rule `DecodeLane.width` already follows, so the two
+/// That is the same rule `PhotoQueue.width` already follows, so the two
 /// bounds can never disagree about what is admissible.
 /// Supersedes every in-flight decode (folder switch).
 ///
