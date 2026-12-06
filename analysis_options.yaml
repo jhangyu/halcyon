@@ -16,6 +16,7 @@ analyzer:
   exclude:
     - scripts/tmp/**
     - scratch/**
+    - docs/**
     - build/**
     - tmp/**
     - android/**
