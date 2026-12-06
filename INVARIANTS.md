@@ -352,7 +352,7 @@ release contains it yet.
 
 - **行為**: Sidebar thumbnails inside the visible range ±20 photos are always kept. Thumbnails that leave that window
   stay in a retention area capped at 64 MiB (`kSidebarThumbnailRetentionAreaByteBudget`), evicted
-  least-recently-seen first; scrolling back to a retained thumbnail does no file re-read and no re-derive. Retained
+  farthest from the current photo first; scrolling back to a retained thumbnail does no file re-read and no re-derive. Retained
   thumbnails never keep a full-size payload alive (the payload retention set counts only the window). A folder switch
   clears it. Decoded thumbnails never enter Flutter's image cache; they exist only while a thumbnail is on screen. This supersedes
   user ruling 2026-08-30 ("scrolling fills the payload cache") for thumbnails served from the retention area only.
@@ -360,7 +360,7 @@ release contains it yet.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0; macOS perf log `sidebar.retention|...|servedFromRetention=` > 0 on
   scroll-back with no repeated production request (`docs/logs/2026-12-05/sidebar-cache-impl-test-evidence.md`, ceyx).
 - **對應測試名**: `TC-374`, `TC-1486` in `test/services/image_pipeline/sidebar_test.dart`.
-- **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap).
+- **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap); user ruling 2026-12-06: over 64 MiB, evict the thumbnail farthest from the current photo first).
 
 ## INV-27 Layout is chosen by window geometry, not by platform
 
@@ -498,3 +498,33 @@ release contains it yet.
   the thumbnails fully inside the strip (≥ 3), and check that the strip height is ≥ the touch minimum on touch input.
 - **對應測試名**: none (user ruling 2026-12-05 T1).
 - **裁決出處**: user ruling T7a (2026-12-06, accepted with T7) (`docs/logs/2026-12-05/adaptive-layout/DECISIONS.md`).
+
+## INV-37 Sidebar thumbnails come only from the shared full-size payload
+
+- **行為**: A sidebar thumbnail is derived only from the shared full-size payload that the main image also uses.
+  There is no second producer (no separate small-size decode, no separate embedded-preview read for the sidebar). A
+  small-size decode is not faster than the payload path and costs a second decode of the same file. Once a payload is
+  resident, its thumbnail derivation starts at once and is never serialised behind other thumbnail work or
+  navigation decodes: shrinking a resident payload is cheaper than any RAW decode, so a thumbnail that appears long
+  after its payload is a defect. A transient failure (timeout, cancellation, superseded work) is retried the next
+  time the row is needed; only an unreadable file (corrupt or unsupported) is marked as a permanent miss for the folder.
+  A derivation that has not settled after 2 seconds counts as a transient failure. Payload production for sidebar rows
+  is requested only after the sidebar has been still for 100 ms; shrinking an already-resident payload is never delayed.
+- **適用平台**: all.
+- **驗證方式**: `python3 scripts/run_tests.py` RC=0.
+- **對應測試名**: added by the sidebar thumbnail rewrite (2026-12-06).
+- **裁決出處**: user ruling 2026-08-30 (derive from the payload, never a second producer), reconfirmed 2026-12-06
+  (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md`).
+
+## INV-38 Decode work is served nearest-first in both directions
+
+- **行為**: Every decode queue is ordered by distance, nearest first, alternating both directions; it never serves all
+  of one direction before the other. Main image: the selected photo first, then distance 1 ahead, 1 behind, 2 ahead,
+  2 behind, and so on. Sidebar: rows on screen first, ordered by distance from the centre of the visible range; then
+  off-screen rows by distance from the nearer visible edge, both sides alternating. Band order across queues is
+  selected photo > rest of the main-image window > full-resolution upgrades > sidebar rows on screen > sidebar rows off
+  screen > deferred full-size encodes.
+- **適用平台**: all.
+- **驗證方式**: `python3 scripts/run_tests.py` RC=0.
+- **對應測試名**: added by the sidebar thumbnail rewrite (2026-12-06).
+- **裁決出處**: user ruling 2026-12-06 (`docs/logs/2026-12-06/thumb-rewrite/round1-requirements.md` section 六).
