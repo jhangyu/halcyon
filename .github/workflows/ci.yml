@@ -10,7 +10,7 @@
 # finish instead of being cancelled — don't "clean up" one into the other.
 #
 # Every `jhangyu/ceyx` checkout below is pinned to a fixed `ref` (the commit of a
-# released ceyx tag, currently v0.1.36 = 9220a856) so unrelated ceyx pushes can't redden Halcyon CI.
+# released ceyx tag, currently v0.1.37 = 3a8bbba1) so unrelated ceyx pushes can't redden Halcyon CI.
 # To bump: update the ref at BOTH ceyx checkouts in ci.yml and the ONE in
 # release.yml, then regenerate scripts/ceyx_release_pin.json (its `tag`) with
 # `python3 scripts/build_apps.py --ceyx-release <tag>` (explicit release tag, per CI-CONVENTIONS.md section 6) — four pin sites total.
@@ -67,9 +67,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jhangyu/ceyx
-          ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
+          ref: 3a8bbba1dcbb708ed736bceb258b5f44947a0895
           path: ceyx
-          # pinned to ceyx v0.1.36 (9220a856); bump all four pin sites together (see ci.yml header)
+          # pinned to ceyx v0.1.37 (3a8bbba1); bump all four pin sites together (see ci.yml header)
 
       - uses: subosito/flutter-action@v2
         with:
@@ -138,9 +138,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jhangyu/ceyx
-          ref: 9220a856aea8d99db0bce4fbd98edce1b35992ad
+          ref: 3a8bbba1dcbb708ed736bceb258b5f44947a0895
           path: ceyx
-          # pinned to ceyx v0.1.36 (9220a856); bump all four pin sites together (see ci.yml header)
+          # pinned to ceyx v0.1.37 (3a8bbba1); bump all four pin sites together (see ci.yml header)
 
       # architecture: the action's own default is runner.arch, so every leg but
       # windows-arm is unchanged. Flutter publishes no windows-arm64 SDK archive, so
