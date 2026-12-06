@@ -1,3 +1,4 @@
+import 'package:material_ui/material_ui.dart' show ScrollbarTheme;
 import 'package:flutter/widgets.dart';
 
 import 'adaptive_geometry.dart' show StripAxis;
@@ -78,6 +79,14 @@ class GutterScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final outerWidth = outerHandleHitWidth ?? 0;
     final innerWidth = innerHandleHitWidth ?? 0;
+    // The resize hit region (last child) covers the column's edge innerWidth
+    // px deep and is opaque, so a scrollbar thumb drawn there never gets the
+    // pointer. Inset every Material scrollbar in the column and in the
+    // overlays above it (paper and darkroom draw their filmstrip there) by
+    // that depth, so the thumb ends at the hit region's edge.
+    final insetScrollbars = ScrollbarTheme.of(
+      context,
+    ).copyWith(crossAxisMargin: innerWidth);
     return Stack(
       children: [
         Positioned.fromRect(
@@ -89,9 +98,10 @@ class GutterScaffold extends StatelessWidget {
         Positioned.fromRect(
           key: columnSlotKey,
           rect: columnRect,
-          child: column,
+          child: ScrollbarTheme(data: insetScrollbars, child: column),
         ),
-        ...overlaysAboveColumn,
+        for (final overlay in overlaysAboveColumn)
+          ScrollbarTheme(data: insetScrollbars, child: overlay),
         // The resize hit region straddles the dragged edge and is the LAST
         // child, so it paints and hit-tests above every region the column or
         // bar draws (a filmstrip at the bar's top edge would otherwise take
