@@ -387,6 +387,10 @@ class DecodeLane {
   _LaneTask? _peekNext() {
     _LaneTask? best;
     for (final task in _pending.values) {
+      // A key whose body still holds an admission waits for it to settle:
+      // dispatching it now would overwrite that admission in `_admitted`, and
+      // the first body's bytes would never be released (2026-12-06 leak).
+      if (_admitted.containsKey(task.key)) continue;
       if (best == null ||
           task.priority < best.priority ||
           (task.priority == best.priority && task.seq < best.seq)) {
