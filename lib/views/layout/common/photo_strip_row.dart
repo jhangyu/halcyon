@@ -192,19 +192,21 @@ class _PhotoStripRowState extends State<PhotoStripRow>
               top: vertical ? leading : 0,
               right: 0,
               bottom: 0,
-              child: ListView.builder(
-                key: widget.listKey,
-                controller: _scrollController,
-                scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
-                clipBehavior: Clip.none,
-                itemExtent: geometry.mainAxisPitch,
-                itemCount: (items.length + lineCount - 1) ~/ lineCount,
-                itemBuilder: (context, position) => Flex(
-                  direction: vertical ? Axis.horizontal : Axis.vertical,
-                  children: [
-                    for (var line = 0; line < lineCount; line++)
-                      _buildCell(context, line, position, geometry),
-                  ],
+              child: rangeMetricsListener(
+                child: ListView.builder(
+                  key: widget.listKey,
+                  controller: _scrollController,
+                  scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
+                  clipBehavior: Clip.none,
+                  itemExtent: geometry.mainAxisPitch,
+                  itemCount: (items.length + lineCount - 1) ~/ lineCount,
+                  itemBuilder: (context, position) => Flex(
+                    direction: vertical ? Axis.horizontal : Axis.vertical,
+                    children: [
+                      for (var line = 0; line < lineCount; line++)
+                        _buildCell(context, line, position, geometry),
+                    ],
+                  ),
                 ),
               ),
             ),

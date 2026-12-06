@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../../../models/photo_item.dart';
 import '../main_surface.dart';
 import 'anchored_scroll.dart';
 
@@ -43,6 +44,42 @@ mixin VisibleRangeReporter<T extends StatefulWidget> on State<T> {
   int _first = -1;
   int _last = -1;
   bool _scheduled = false;
+
+  /// The last report, as (first, last, items list). A repeat of it is dropped:
+  /// every report restarts the sidebar's still timer, so a scroll that moves no
+  /// row (an overscroll bounce) would otherwise delay thumbnail requests. The
+  /// items list is part of the key because a folder reload keeps the indices
+  /// but replaces the list, and the receiver must see that.
+  (int, int, List<PhotoItem>)? _lastReport;
+
+  void _report(int first, int last) {
+    final items = rangeStrip.items;
+    final key = (first, last, items);
+    final previous = _lastReport;
+    if (previous != null &&
+        previous.$1 == first &&
+        previous.$2 == last &&
+        identical(previous.$3, items)) {
+      return;
+    }
+    _lastReport = key;
+    rangeStrip.onVisibleRange(first, last);
+  }
+
+  /// Wrap the scrollable in this: a viewport that grows without scrolling and
+  /// without building a row (the new rows already sit in the cache area) moves
+  /// no offset and runs no `itemBuilder`, so the dimension change is the only
+  /// signal there is. Scrollable dispatches [ScrollMetricsNotification] after
+  /// the frame whenever the metrics change, including the viewport dimension.
+  Widget rangeMetricsListener({required Widget child}) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        _scheduleReport();
+        return false;
+      },
+      child: child,
+    );
+  }
 
   /// Call from `itemBuilder` with the index being built. Never calls
   /// `setState`, never calls `onVisibleRange` synchronously: a report during
@@ -105,7 +142,7 @@ mixin VisibleRangeReporter<T extends StatefulWidget> on State<T> {
           extent <= 0) {
         // No geometry to report from: the built indices are the only evidence
         // there is. Nothing built means nothing to say.
-        if (first != -1) strip.onVisibleRange(first, last);
+        if (first != -1) _report(first, last);
         return;
       }
       final columns = rangeColumns;
@@ -113,7 +150,7 @@ mixin VisibleRangeReporter<T extends StatefulWidget> on State<T> {
       final viewportHeight = controller.position.viewportDimension;
       final firstRow = (offset / extent).floor();
       final lastRow = ((offset + viewportHeight) / extent).ceil();
-      strip.onVisibleRange(
+      _report(
         math.max(0, firstRow * columns),
         math.min(lastRow * columns + (columns - 1), strip.items.length - 1),
       );
