@@ -20,6 +20,8 @@ void main() {
       quality: kDisplayJpegQuality,
     );
 
+    // Other files in the same process may have left a live shared pool.
+    await disposeJpegEncoderPool();
     var attempts = 0;
     debugJpegSpawnOverride = (responses, index) {
       attempts++;
