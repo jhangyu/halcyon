@@ -1163,7 +1163,7 @@ Silicon 上，真正卡住下限的是隨附 OpenMP runtime 要求的 macOS 15�
 always` 則改成從原始碼編譯。如果某個平台的釘定項目沒有替每個檔案都附上雜湊值，
 校驗和不符的檢查會退化成「只在檔案不存在時才下載＋印出警告」，而不是默默相信磁碟
 上現有的檔案，這時印出的警告會指向 `--native always`，作為想保留本機編譯版本時的
-逃生出口。目前釘定的版本是 Ceyx v0.1.37（commit `3a8bbba1`），共記錄在四個地方：
+逃生出口。目前釘定的版本是 Ceyx v0.1.37（commit `d032705a`），共記錄在四個地方：
 `.github/workflows/ci.yml` 的兩個 Ceyx 簽出步驟、`.github/workflows/release.yml` 的一個，
 以及 `scripts/ceyx_release_pin.json`。若要把釘定版本移到較新的 Ceyx release，先更新
 workflow 裡的簽出 `ref`，再執行 `python3 scripts/build_apps.py --ceyx-release <tag>`

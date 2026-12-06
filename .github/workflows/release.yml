@@ -94,9 +94,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jhangyu/ceyx
-          ref: 3a8bbba1dcbb708ed736bceb258b5f44947a0895
+          ref: d032705aa19c55c2d30e123666929810a31a5573
           path: ceyx
-          # pinned to ceyx v0.1.37 (3a8bbba1); bump all four pin sites together (see ci.yml header)
+          # pinned to ceyx v0.1.37 (d032705a); bump all four pin sites together (see ci.yml header)
 
       # architecture: the action's own default is runner.arch, so every leg but
       # windows-arm is unchanged. Flutter publishes no windows-arm64 SDK archive, so
