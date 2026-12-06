@@ -1,8 +1,6 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import '../../models/photo_item.dart';
 import '../../models/rename_rule.dart' show ExifMetadata;
-import '../../services/image_pipeline/payload_state.dart';
 import '../../services/image_pipeline/photo_payload.dart';
 
 /// Everything a layout theme is allowed to arrange. Constructed once per build
@@ -40,7 +38,7 @@ class PhotoStripModel {
     required this.recycleMode,
     required this.onSelect,
     required this.payloadFor,
-    this.stateFor = _absentPayloadStateFor,
+    this.tilesChanged = const _NeverFiring(),
     required this.onVisibleRange,
   });
 
@@ -50,38 +48,35 @@ class PhotoStripModel {
   final void Function(String id) onSelect;
   final SourcePayload? Function(String id) payloadFor;
 
-  /// PHASE 5: ONE ROW'S readiness. A tile wraps itself in a
-  /// [ValueListenableBuilder] on its own id (see [StripTile]), so a landing
-  /// repaints that tile and no other. This REPLACED a strip-wide `revision`
-  /// Listenable that rebuilt every row on every tile landing.
+  /// Fires when any row's tile object changed. ONE long-lived notifier for
+  /// the whole strip: each [StripTile] listens to it and rebuilds only when
+  /// its own row's tile identity differs from the one it last built.
   ///
-  /// Defaults to [_absentPayloadStateFor], a constant listenable that never
-  /// fires, so a theme widget test that supplies its payloads directly needs
-  /// no pipeline. Production always passes `AppState.payloadStateFor`.
-  final ValueListenable<PayloadState> Function(String id) stateFor;
+  /// Defaults to a never-firing constant, so a theme widget test that supplies
+  /// its payloads directly needs no pipeline.
+  final Listenable tilesChanged;
 
   /// AD-014 contract: the strip reports the PURE visible index range once per
   /// frame; prefetch margin is the controller's business, not the view's.
   final void Function(int firstIndex, int lastIndex) onVisibleRange;
 }
 
-/// The never-firing default for [PhotoStripModel.stateFor]. One shared
-/// instance, so a strip built without per-item state allocates nothing per
-/// row and rebuilds exactly when it used to.
-final ValueNotifier<PayloadState> _kAbsentPayloadState =
-    ValueNotifier<PayloadState>(const PayloadState.absent());
+/// The never-firing default for [PhotoStripModel.tilesChanged].
+class _NeverFiring implements Listenable {
+  const _NeverFiring();
 
-ValueListenable<PayloadState> _absentPayloadStateFor(String id) =>
-    _kAbsentPayloadState;
+  @override
+  void addListener(VoidCallback listener) {}
 
-/// PHASE 5: one strip row, rebuilt when THAT row's payload state changes.
-///
-/// Every theme's tile builder wraps its chip in this instead of rebuilding the
-/// whole strip, so a landing for one row cannot repaint 40 others. It hands
-/// the builder the row's PAYLOAD (read back through the model at build time),
-/// never the state object: what a tile paints is still decided by the
-/// pipeline's own accessor.
-class StripTile extends StatelessWidget {
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
+/// One strip row. Listens to [PhotoStripModel.tilesChanged] and rebuilds only
+/// when THIS row's tile object (read back through [PhotoStripModel.payloadFor])
+/// is not the one it last built, so a landing for one row cannot repaint 40
+/// others.
+class StripTile extends StatefulWidget {
   const StripTile({
     super.key,
     required this.strip,
@@ -94,11 +89,45 @@ class StripTile extends StatelessWidget {
   final Widget Function(BuildContext context, SourcePayload? payload) builder;
 
   @override
+  State<StripTile> createState() => _StripTileState();
+}
+
+class _StripTileState extends State<StripTile> {
+  late SourcePayload? _tile = widget.strip.payloadFor(widget.id);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.strip.tilesChanged.addListener(_onTilesChanged);
+  }
+
+  @override
+  void didUpdateWidget(StripTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.strip.tilesChanged != widget.strip.tilesChanged) {
+      oldWidget.strip.tilesChanged.removeListener(_onTilesChanged);
+      widget.strip.tilesChanged.addListener(_onTilesChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.strip.tilesChanged.removeListener(_onTilesChanged);
+    super.dispose();
+  }
+
+  void _onTilesChanged() {
+    final tile = widget.strip.payloadFor(widget.id);
+    if (identical(tile, _tile)) return;
+    setState(() => _tile = tile);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<PayloadState>(
-      valueListenable: strip.stateFor(id),
-      builder: (context, _, _) => builder(context, strip.payloadFor(id)),
-    );
+    // A parent rebuild may rebind [id]; read the tile fresh rather than trust
+    // the cached one.
+    _tile = widget.strip.payloadFor(widget.id);
+    return widget.builder(context, _tile);
   }
 }
 
