@@ -24,14 +24,15 @@ void main() {
     return DecodedRgba(rgba: rgba, width: 4, height: 4);
   }
 
+  final timers = ManualTimers();
+
   ImagePreloadController build(Future<DecodedRgba> Function(String) decoder) {
     final controller = ImagePreloadController(
+      createTimer: timers.create,
       createDisplaySurface: fakeDisplaySurfaceFactory,
       imageLoader: needsRawDecodeLoader,
       dngDecoder: decoder,
-      payloadEncoder:
-          (rgba, {required width, required height, required quality}) async =>
-              Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+      payloadEncoder: fakeJpegEncoder,
       decodeLaneWidth: 1,
     );
     addTearDown(controller.dispose);
@@ -42,10 +43,10 @@ void main() {
   Future<void> pass(ImagePreloadController c) => c.preloadImages(
     items: rawItems(['a']),
     selectedItemId: 'a',
-    notifyLoaded: () {},
   );
 
-  test('a transient throw is not latched and the next pass decodes it', () async {
+  test('a transient throw is not latched and the next band settle decodes it',
+      () async {
     var calls = 0;
     final controller = build((path) {
       calls++;
@@ -59,7 +60,9 @@ void main() {
     expect(controller.hasFailed('a'), isFalse);
     expect(controller.payloadFor('a'), isNull);
 
+    // Re-selecting the same photo is no trigger; the 250 ms band settle is.
     await pass(controller);
+    timers.fireAll();
     await waitForState(controller.progress, () => controller.payloadFor('a') != null);
     expect(controller.payloadFor('a'), isA<EncodedPayload>());
     expect(controller.hasFailed('a'), isFalse);

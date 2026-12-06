@@ -128,7 +128,6 @@ void main() {
       controller.preloadImages(
         items: items,
         selectedItemId: 'a',
-        notifyLoaded: () {},
       ),
     );
     await aStarted.future.timeout(const Duration(seconds: 5));
@@ -138,7 +137,6 @@ void main() {
       controller.preloadImages(
         items: items,
         selectedItemId: 'd',
-        notifyLoaded: () {},
       ),
     );
     await Future<void>.delayed(Duration.zero);

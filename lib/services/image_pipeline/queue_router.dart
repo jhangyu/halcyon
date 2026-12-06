@@ -63,6 +63,13 @@ final class FilesRemoved extends TriggerEvent {
   final Set<String> ids;
 }
 
+/// Rename / rename-undo: every old and new id leaves the queues (a running
+/// job drops its result) and each photo's state markers move to its new id.
+final class FilesRenamed extends TriggerEvent {
+  const FilesRenamed(this.oldToNew);
+  final Map<String, String> oldToNew;
+}
+
 /// The only code that adds or removes queue entries.
 ///
 /// Rule (user ruling 2026-12-06): a photo with a full-size payload uses it
@@ -125,15 +132,22 @@ class QueueRouter {
         _awaitingOriginal.clear();
         _demand = const Demand();
       case FilesRemoved(:final ids):
-        for (final q in _all) {
-          for (final id in ids) {
-            q.remove(id);
-          }
-        }
+        _drop(ids);
         _states.remove(ids);
-        _awaitingOriginal.removeAll(ids);
-        _demand = _without(_demand, ids);
+      case FilesRenamed(:final oldToNew):
+        _drop({...oldToNew.keys, ...oldToNew.values});
+        _states.remap(oldToNew);
     }
+  }
+
+  void _drop(Set<String> ids) {
+    for (final q in _all) {
+      for (final id in ids) {
+        q.remove(id);
+      }
+    }
+    _awaitingOriginal.removeAll(ids);
+    _demand = _without(_demand, ids);
   }
 
   /// Re-routes [ids] against the current demand and states.

@@ -214,45 +214,33 @@ void main() {
 
     // ---- WP1.2: real-size re-accounting (AC2) -----------------------------
 
-    // TC-1130 (AC2) -- PLAN DEVIATION, reported to lead. The plan predicted
-    // `debugAdmissionAdjustmentCount == 0` here on the theory that a throwing
-    // decode never reaches the re-accounting seam. It does: `PhotoSource`'s
-    // decode phase SWALLOWS the decoder failure and returns a decode carrying
-    // no frame, so the seam runs and settles the charge to 0 (observed count
-    // 1, ledger 0). The invariant that matters -- no bytes stranded -- is
-    // asserted as written; the count assertion is expressed against the
-    // observed behaviour rather than the prediction.
-    test('a failing decode settles its admission to zero and strands nothing',
+    // TC-1130 (AC2): a throwing decode still closes its ticket once.
+    test('a failing decode releases its reservation and strands nothing',
         () async {
+      var decodes = 0;
       final controller = buildController(
-        decoder: (path) async => throw StateError('decode down'),
+        decoder: (path) async {
+          decodes++;
+          throw StateError('decode down');
+        },
         decodeLaneWidth: 1,
       );
       addTearDown(controller.dispose);
       controller.updateTargetSize(32, 32);
-      await controller
-          .preloadImages(
-            items: rawItems(['a']),
-            selectedItemId: 'a',
-            notifyLoaded: () {},
-          )
-          .timeout(const Duration(seconds: 5));
-      await waitForState(
-          controller.progress,
-          () => controller.debugAdmissionAdjustmentCount == 1 &&
-              controller.debugInflightBytes == 0);
-      expect(controller.debugInflightBytes, 0);
-      expect(
-        controller.debugAdmissionAdjustmentCount,
-        1,
-        reason: 'the seam runs and settles the failed decode\'s charge to 0',
+      await controller.preloadImages(
+        items: rawItems(['a']),
+        selectedItemId: 'a',
       );
+      await waitForState(
+        controller.progress,
+        () => decodes == 1 && controller.isIdle,
+        reason: 'the failing decode to run and the pipeline to settle',
+      );
+      expect(controller.debugInflightBytes, 0);
     });
 
-    // ---- WP1.3: the decode ledger is freed at the stage boundary ----------
-
     // TC-1135 (AC1)
-    test('an encode that throws still releases its tail charge', () async {
+    test('an encode that throws still releases its reservation', () async {
       var encodeCalls = 0;
       final controller = buildController(
         decoder: (path) async => decodedFixture(),
@@ -269,7 +257,6 @@ void main() {
         controller.preloadImages(
           items: rawItems(['a']),
           selectedItemId: 'a',
-          notifyLoaded: () {},
         ),
       );
       // The ledger also reads 0 before anything is admitted, so wait for the
@@ -282,11 +269,9 @@ void main() {
       expect(
         controller.debugInflightBytes,
         0,
-        reason: 'a throwing encode must still release its tail charge',
+        reason: 'a throwing encode must still release its reservation',
       );
     });
-
-    // ---- WP0.2: the memory-ledger snapshot (schema agreed with phase 0) ----
 
   });
 

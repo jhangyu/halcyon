@@ -38,7 +38,7 @@ void main() {
       r.display(id,
           detached: () => detached,
           providerFor: _provider,
-          onBrokenPayload: (b) => broken?.add(b));
+          onBrokenPayload: (b, _) => broken?.add(b));
 
   testWidgets(
       'queue 3 display resolves the payload into ImageCache and reports ready',
@@ -62,9 +62,6 @@ void main() {
     expect(broken, ['a']);
     expect(registry.keyFor('a'), isNull);
     expect(registry.isReady('a'), isFalse);
-    // The same payload object is never retried or re-reported.
-    await tester.runAsync(() => show(registry, 'a', broken: broken));
-    expect(broken, ['a']);
   });
 
   testWidgets('retainOnly evicts registered ids outside the band and keeps '

@@ -1,10 +1,24 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:halcyon_flutter/models/photo_item.dart';
+import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
+import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
+import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
+import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
+import 'package:halcyon_flutter/services/image_pipeline/sidebar_thumbnails.dart';
+import 'package:halcyon_flutter/services/image_pipeline/thumbnail_derivation.dart';
 import 'package:halcyon_flutter/services/image_pipeline/lane_priority.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_queue.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_states.dart';
 import 'package:halcyon_flutter/services/image_pipeline/queue_router.dart';
+
+import '../../support/event_loop.dart' show immediateFrameCallback;
+import '../../support/fake_display_surface.dart';
+import '../../support/preload_fixtures.dart';
+import '../../support/rgba_fixtures.dart';
 
 /// Real [PhotoQueue]s with fake jobs: every start is recorded and held by a
 /// completer until the test finishes it. A queue starts only while its gate
@@ -427,5 +441,395 @@ void main() {
       expect(h.holds(5, 'r'), isFalse);
       expect(h.holds(2, 'r'), isFalse);
     }
+  });
+
+  _controllerLevel();
+}
+
+// ---------------------------------------------------------------------------
+// Controller level: the real ImagePreloadController with fake decoders.
+// ---------------------------------------------------------------------------
+
+/// A clock the test drives, firing timers by duration: the 100 ms sidebar
+/// still and the 250 ms band settle are fired at will, the 2 s thumbnail
+/// fail-fast never.
+class _Clock {
+  final List<(Duration, _ClockTimer)> _timers = [];
+
+  Timer create(Duration duration, void Function() callback) {
+    final timer = _ClockTimer(callback);
+    _timers.add((duration, timer));
+    return timer;
+  }
+
+  void fire(Duration duration) {
+    final due = [
+      for (final (d, t) in _timers)
+        if (d == duration && t.isActive) t,
+    ];
+    _timers.removeWhere((entry) => due.contains(entry.$2));
+    for (final timer in due) {
+      timer.fire();
+    }
+  }
+}
+
+class _ClockTimer implements Timer {
+  _ClockTimer(this._callback);
+  void Function()? _callback;
+  @override
+  bool get isActive => _callback != null;
+  @override
+  int get tick => 0;
+  @override
+  void cancel() => _callback = null;
+  void fire() {
+    final callback = _callback;
+    _callback = null;
+    callback?.call();
+  }
+}
+
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
+/// Bytes that are no image at all.
+final Uint8List _corrupt = Uint8List.fromList([1, 2, 3, 4]);
+
+bool _isCorrupt(Uint8List bytes) =>
+    bytes.length == _corrupt.length && listEquals(bytes, _corrupt);
+
+/// The controller with counting fakes. An "original decode" is a decoder call,
+/// a GPU surface decode, or a loader answer that carried file bytes.
+class _Rig {
+  _Rig({
+    required this.items,
+    this.loader,
+    this.encodeCorrupt = false,
+    this.holdShrinks = false,
+    RetentionPolicy retention = const RetentionPolicy(
+      before: 1,
+      after: 1,
+      payloadByteBudget: 1 << 30,
+    ),
+    int width = 2,
+  }) {
+    FakeDisplaySurface.decodedPaths.clear();
+    controller = ImagePreloadController(
+      createDisplaySurface: fakeDisplaySurfaceFactory,
+      imageLoader: (path, {required purpose, targetLongEdge}) async {
+        final answer = await (loader ?? _jpegLoader)(path);
+        if (answer is NativeImageBytes) _count(path);
+        return answer;
+      },
+      dngDecoder: (path) async {
+        _count(path);
+        decoderCalls[path] = (decoderCalls[path] ?? 0) + 1;
+        called.fire();
+        await decoderGate?.future;
+        return opaqueRgba(4, 3);
+      },
+      payloadEncoder: (rgba, {required width, required height, required quality}) async =>
+          encodeCorrupt ? Uint8List.fromList(_corrupt) : Uint8List.fromList(tinyJpegBytes),
+      pointerPayloadEncoder: null,
+      pointerYuv420PayloadEncoder: null,
+      scheduleFrameCallback: immediateFrameCallback,
+      createTimer: clock.create,
+      decodeLaneWidth: width,
+      inflightByteBudget: 1 << 40,
+      retention: retention,
+      thumbnailShrink: _shrink,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(called.dispose);
+  }
+
+  final List<PhotoItem> items;
+  final Future<NativeImageResult> Function(String path)? loader;
+  bool encodeCorrupt;
+  final bool holdShrinks;
+  final _Clock clock = _Clock();
+  final _Signal called = _Signal();
+  late final ImagePreloadController controller;
+  final Map<String, int> decodes = {};
+  final Map<String, int> decoderCalls = {};
+  final List<Completer<void>> heldShrinks = [];
+
+  /// Holds every decoder call while set.
+  Completer<void>? decoderGate;
+
+  static Future<NativeImageResult> _jpegLoader(String path) async =>
+      path.endsWith('.jpg')
+      ? NativeImageBytes(Uint8List.fromList(tinyJpegBytes))
+      : const NativeImageNeedsRawDecode(exifOrientation: 1);
+
+  void _count(String path) {
+    final id = path.split('/').last.split('.').first;
+    decodes[id] = (decodes[id] ?? 0) + 1;
+  }
+
+  int get totalDecodes =>
+      decodes.values.fold(0, (a, b) => a + b) +
+      FakeDisplaySurface.decodedPaths.length;
+
+  void resetCounts() {
+    decodes.clear();
+    decoderCalls.clear();
+    FakeDisplaySurface.decodedPaths.clear();
+  }
+
+  Future<EncodedPayload> _shrink(EncodedPayload full) async {
+    if (_isCorrupt(full.bytes)) throw PayloadDecodeError('corrupt payload');
+    if (holdShrinks) {
+      final gate = Completer<void>();
+      heldShrinks.add(gate);
+      called.fire();
+      await gate.future;
+    }
+    return EncodedPayload(Uint8List.fromList(tinyJpegBytes));
+  }
+
+  String id(int i) => items[i].id;
+
+  Future<void> select(int i) =>
+      controller.preloadImages(items: items, selectedItemId: id(i));
+
+  Future<void> show(int start, int end) =>
+      controller.preloadThumbnails(items: items, startIdx: start, endIdx: end);
+
+  bool hasTile(String id) =>
+      controller.stateFor(id).value.thumb == PayloadAxis.present;
+
+  /// Runs to idle, firing the sidebar still and releasing held shrinks.
+  Future<void> settle() async {
+    final wake = Listenable.merge([controller.progress, called]);
+    while (true) {
+      await waitForState(wake, () {
+        clock.fire(kSidebarProductionStill);
+        return heldShrinks.isNotEmpty || controller.isIdle;
+      }, reason: 'a held shrink or an idle pipeline');
+      if (heldShrinks.isEmpty) return;
+      heldShrinks.removeAt(0).complete();
+    }
+  }
+}
+
+List<PhotoItem> _items(int count, String extension) => [
+  for (var i = 0; i < count; i++)
+    PhotoItem(
+      id: 'q${i.toString().padLeft(3, '0')}',
+      files: [File('/routing/q${i.toString().padLeft(3, '0')}.$extension')],
+    ),
+];
+
+void _controllerLevel() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(clearImageCacheSetUp);
+
+  group('decoder call counts (contract acceptance 5)', () {
+    test('full-size payload present → original decoder count 0', () async {
+      // Every photo stays in the retention window for the whole test.
+      final rig = _Rig(
+        items: _items(3, 'dng'),
+        retention: const RetentionPolicy(before: 2, after: 2, payloadByteBudget: 1 << 30),
+      );
+      await rig.select(1);
+      await rig.settle();
+      expect(rig.totalDecodes, greaterThan(0), reason: 'non-vacuity');
+      for (var i = 0; i < 3; i++) {
+        expect(rig.controller.payloadFor(rig.id(i)), isNotNull);
+      }
+      rig.resetCounts();
+      await rig.select(0);
+      await rig.settle();
+      await rig.select(2);
+      await rig.settle();
+      expect(rig.totalDecodes, 0);
+    });
+
+    test('main RAW without payload → surface decode then memory decode, '
+        'count 2', () async {
+      final rig = _Rig(
+        items: _items(1, 'dng'),
+        retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+      );
+      await rig.select(0);
+      await rig.settle();
+      expect(FakeDisplaySurface.decodedPaths, ['/routing/q000.dng']);
+      expect(rig.decoderCalls, {'/routing/q000.dng': 1});
+      expect(rig.totalDecodes, 2);
+      expect(rig.controller.payloadFor('q000'), isNotNull);
+    });
+
+    test('main encoded-bitstream → loader count 1', () async {
+      final rig = _Rig(
+        items: _items(1, 'jpg'),
+        retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+      );
+      await rig.select(0);
+      await rig.settle();
+      expect(rig.decodes, {'q000': 1});
+      expect(FakeDisplaySurface.decodedPaths, isEmpty);
+      expect(rig.decoderCalls, isEmpty);
+      expect(rig.controller.payloadFor('q000'), isNotNull);
+    });
+
+    test('non-main without payload → count 1', () async {
+      final rig = _Rig(
+        items: [..._items(1, 'jpg'), ..._items(2, 'dng').skip(1)],
+        retention: const RetentionPolicy(before: 0, after: 1, payloadByteBudget: 1 << 30),
+      );
+      await rig.select(0);
+      await rig.settle();
+      expect(rig.controller.payloadFor('q001'), isNotNull);
+      expect(rig.decodes['q001'], 1);
+      expect(FakeDisplaySurface.decodedPaths, isEmpty);
+    });
+  });
+
+  test('after 300 navigation steps every visible row has a tile', () async {
+    final rig = _Rig(
+      items: _items(320, 'jpg'),
+      holdShrinks: true,
+      width: 4,
+      retention: RetentionPolicy(
+        before: 0,
+        after: 1,
+        payloadByteBudget: 4 * tinyJpegBytes.length,
+      ),
+    );
+    const span = 10;
+    late int start;
+    for (var step = 1; step <= 300; step++) {
+      start = step - 4 < 0 ? 0 : step - 4;
+      await rig.select(step);
+      await rig.show(start, start + span - 1);
+      await pumpEventQueue();
+      rig.clock.fire(kSidebarProductionStill);
+      await pumpEventQueue();
+      // Thumbnails finish slower than the user browses.
+      if (step % 3 == 0 && rig.heldShrinks.isNotEmpty) {
+        rig.heldShrinks.removeAt(0).complete();
+      }
+    }
+    expect(rig.heldShrinks, isNotEmpty, reason: 'non-vacuity: shrinks lagged');
+    await rig.settle();
+    final missing = [
+      for (var i = start; i < start + span; i++)
+        if (!rig.hasTile(rig.id(i))) rig.id(i),
+    ];
+    expect(missing, isEmpty);
+  });
+
+  test('only rows whose decode threw lack a tile, and the next trigger fixes '
+      'them', () async {
+    final thrown = <String>{};
+    var throwing = true;
+    var calls = 0;
+    final rig = _Rig(
+      items: _items(41, 'jpg'),
+      width: 8,
+      retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+      loader: (path) async {
+        final id = path.split('/').last.split('.').first;
+        if (throwing && (++calls % 5 == 0 || thrown.contains(id))) {
+          thrown.add(id);
+          throw StateError('fake loader failure for $id');
+        }
+        return NativeImageBytes(Uint8List.fromList(tinyJpegBytes));
+      },
+    );
+    await rig.show(10, 30);
+    await rig.settle();
+    expect(thrown, isNotEmpty);
+    final missing = {
+      for (final item in rig.items)
+        if (!rig.hasTile(item.id)) item.id,
+    };
+    expect(missing, thrown);
+    for (final id in thrown) {
+      expect(rig.controller.hasFailed(id), isFalse, reason: '$id is transient');
+    }
+
+    throwing = false;
+    await rig.show(10, 31);
+    await rig.settle();
+    expect([
+      for (final item in rig.items)
+        if (!rig.hasTile(item.id)) item.id,
+    ], isEmpty);
+  });
+
+  group('broken stored payload', () {
+    test('a corrupt stored JPEG is remade once from the original, then shown '
+        'as unreadable', () async {
+      final rig = _Rig(
+        items: _items(1, 'jpg'),
+        retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+        loader: (path) async => NativeImageBytes(Uint8List.fromList(_corrupt)),
+        encodeCorrupt: true,
+      );
+      await rig.select(0);
+      await waitForState(
+        rig.controller.progress,
+        () => rig.controller.hasFailed('q000'),
+        reason: 'the photo to be marked unreadable',
+      );
+      await rig.settle();
+      expect(rig.decoderCalls, {'/routing/q000.jpg': 1}, reason: 'one remake');
+      expect(rig.controller.payloadFor('q000'), isNull);
+    });
+
+    test('a payload reported broken by both queue 3 and the thumbnail maker is '
+        'remade once and not marked unreadable', () async {
+      final rig = _Rig(
+        items: _items(1, 'jpg'),
+        retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+        loader: (path) async => NativeImageBytes(Uint8List.fromList(_corrupt)),
+      );
+      await rig.select(0);
+      await waitForState(
+        rig.controller.progress,
+        () => rig.decoderCalls.isNotEmpty && rig.controller.isIdle,
+        reason: 'the remake to run',
+      );
+      await rig.settle();
+      expect(rig.decoderCalls, {'/routing/q000.jpg': 1});
+      expect(rig.controller.hasFailed('q000'), isFalse);
+      expect(rig.controller.payloadFor('q000'), isNotNull);
+      expect(rig.hasTile('q000'), isTrue);
+    });
+
+    test('a re-trigger before the remake lands does not re-report or re-show '
+        'the broken payload', () async {
+      final rig = _Rig(
+        items: _items(1, 'jpg'),
+        retention: const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
+        loader: (path) async => NativeImageBytes(Uint8List.fromList(_corrupt)),
+      )..decoderGate = Completer<void>();
+      await rig.select(0);
+      final wake = Listenable.merge([rig.controller.progress, rig.called]);
+      await waitForState(wake, () => rig.decoderCalls.isNotEmpty,
+          reason: 'the remake decode to start');
+      // Every trigger while the remake is held.
+      rig.clock.fire(tierTwoNavigationDebounce);
+      rig.clock.fire(kSidebarProductionStill);
+      await rig.show(0, 0);
+      await rig.select(0);
+      await pumpEventQueue();
+      expect(rig.controller.hasFailed('q000'), isFalse,
+          reason: 'a second report would mark the photo unreadable');
+      // The broken payload left the cache at the first report, so queue 3 has
+      // nothing to show for the photo until the remake lands.
+      expect(rig.controller.payloadFor('q000'), isNull);
+      expect(rig.controller.debugTierTwoKeyIds, isNot(contains('q000')));
+      expect(rig.decoderCalls, {'/routing/q000.jpg': 1});
+      rig.decoderGate!.complete();
+      await rig.settle();
+      expect(rig.decoderCalls, {'/routing/q000.jpg': 1});
+      expect(rig.controller.hasFailed('q000'), isFalse);
+      expect(rig.controller.payloadFor('q000'), isNotNull);
+    });
   });
 }

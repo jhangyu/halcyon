@@ -12,10 +12,8 @@ import 'package:halcyon_flutter/services/image_pipeline/photo_source.dart';
 import '../../support/event_loop.dart';
 import '../../support/preload_fixtures.dart';
 import '../../support/sample_photos.dart';
-import 'package:halcyon_flutter/services/image_pipeline/payload_reencoder.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/payload_normalizer.dart';
-import 'package:halcyon_flutter/perf/perf_log.dart';
 import '../../support/loader_stubs.dart';
 import '../../support/fake_display_surface.dart';
 
@@ -179,60 +177,6 @@ Future<Uint8List> _fakeEncoder(
   required int quality,
 }) async => Uint8List.fromList([0xFF, 0xD8, width & 0xFF, height & 0xFF]);
 
-// --- top-level helpers for the 'photo source single materialize' group ---
-/// T2 (docs/logs/2026-09-06/h1h2-plan.md, spec §1.6/§3 AC-H1-2): independent
-/// red->green proof that [PhotoSource.decodePhase] /
-/// [PhotoSource.decodePhaseExpensive] materialize the decoded RGBA buffer
-/// into a `ui.Image` EXACTLY ONCE per decode, for a non-identity EXIF
-/// orientation (orientation 6 forces the GPU pass -- see
-/// the 'p0 perf instrumentation' group's (lane_priority_misc_test.dart) `needsRawDecodeLoaderOrientation6` convention).
-///
-/// Observation seam: `PerfLog.testSink` (lib/perf/perf_log.dart:245),
-/// deliberately NOT `debugPrint` capture (lessons-learned 2026-08-17:
-/// debugPrint is process-wide and order-dependent across the suite).
-/// `testSink` fires BEFORE the `PerfLog.enabled` gate, so no file I/O or
-/// `PerfLog.init` is needed to observe emitted lines.
-///
-/// TC-1001 (grepped for collision against the whole tree, incl. untracked,
-/// at paste time -- highest prior in docs/sop/unit_test.md was TC-997).
-///
-/// PRE-REGISTRATION / expected RED (before T1 landed): the pre-change
-/// `decodePhase`/`decodePhaseExpensive` body called BOTH
-/// `decodedRgbaToOrientedFullRes` AND `decodedRgbaToPixelPayload` on the same
-/// `decoded` buffer for a non-identity orientation -- two separate
-/// `_imageFromPixels` calls, hence two `materialize|` events with two
-/// DIFFERENT `id=` values (id = `identityHashCode(decoded.rgba)`, which is
-/// stable across both calls since it is the SAME buffer -- so the red
-/// signature is "two events, same id", not "two different ids"). The fixed
-/// shape derives the window payload from the already-materialized oriented
-/// image via `pixelPayloadFromOrientedImage`, which performs zero additional
-/// `_imageFromPixels` calls -- so exactly one `materialize|` event should
-/// appear post-fix.
-///
-/// TIMELINE NOTE: T1 landed mid-round, in this shared tree, before this
-/// file's tests could be run against a genuinely pre-T1 state -- both
-/// twinned call sites (`decodePhase` and `decodePhaseExpensive`) were
-/// already committed (commit `c10e9c5`) by the time this test harness was
-/// correctly wired (an earlier harness bug -- `PerfLog.testSink` alone does
-/// not bypass the emit sites' own `if (PerfLog.enabled)` guard -- produced a
-/// false "0 events" reading first; fixed by also setting
-/// `PerfLog.enabled = true`, still with no `PerfLog.init()` call so no file
-/// I/O is introduced). Both tests are GREEN against this tree from the
-/// first correctly-wired run.
-///
-/// Per "do not fabricate red evidence": RED was NOT invented by mutating
-/// this test. Instead, the actual pre-T1 commit (`0b08152`, T1's parent) was
-/// materialized read-only via `git show 0b08152:<path>`, `cp`-swapped into
-/// place (never `git checkout --`/`stash`/`reset`, per the shared-tree red
-/// lines), the suite run, and the swap `cp`-restored from a backup
-/// immediately after -- `git status --porcelain` confirmed a clean restore
-/// (byte-identical `diff -q` against the pre-swap backup) before this file
-/// was finalized. Both TC-1001 and TC-1001b went RED exactly as predicted:
-/// two `materialize|` events sharing the same `id=` (the SAME
-/// `decoded.rgba` buffer materialized twice). Full run, with the
-/// prediction written above the output, filed at
-/// `docs/logs/2026-09-06/t2-redproof-single-materialize.txt`.
-
 void main() {
   group('photo source', () {
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -263,7 +207,6 @@ void main() {
           await controller.preloadImages(
             items: items,
             selectedItemId: 'dng-2',
-            notifyLoaded: () {},
           );
 
           // The OBSERVATION POINT moved, not the behaviour under test. Under the
@@ -311,7 +254,6 @@ void main() {
           await controller.preloadImages(
             items: items,
             selectedItemId: 'jpg-2',
-            notifyLoaded: () {},
           );
 
           // PHASE 3 settle: the permanent-miss latch is now recorded after the
@@ -676,7 +618,6 @@ void main() {
         final pending = controller.preloadImages(
           items: live,
           selectedItemId: 'live-0',
-          notifyLoaded: () {},
         );
         // Mid-flight, exactly as a folder reload does it.
         live.clear();
@@ -757,59 +698,6 @@ void main() {
         // assertion this test actually exists to pin -- is unchanged.
         expect(decodes, 1);
       });
-
-  });
-
-  group('photo source lazy fallback', () {
-    TestWidgetsFlutterBinding.ensureInitialized();
-
-    setUp(() {
-      resetPixelFallbackCounters();
-      resetReencodeCounters();
-    });
-
-    tearDown(() {
-      PerfLog.testSink = null;
-      PerfLog.enabled = false;
-    });
-
-    // TC-1041 (WP1, AC1.3). Laziness must not cost the failure path its
-    // displayable result: the thunk fires exactly once when the encoder throws.
-    test('encode failure still yields a displayable payload', () async {
-      final source = PhotoSource(
-        loader: needsRawDecodeLoader,
-        dngDecoder: _fakeDecoder,
-        payloadEncoder:
-            (rgba, {required width, required height, required quality}) async =>
-                throw StateError('encoder down'),
-      );
-      final outcome = await source.load('a.dng', longEdge: 32);
-      expect(outcome.payload, isA<PixelPayload>());
-      expect(pixelFallbackBuilds, 1);
-      expect(reencodeFallbacks, 1);
-    });
-
-    // TC-1041b (WP1, AC1.6). The thunk must not outlive the encode: once
-    // `encodePhase` has produced a final payload, nothing reachable from the
-    // outcome holds the closure (SourceOutcome carries no fallback field), so
-    // the retained-closure counter is back to zero. Asserted mechanically
-    // rather than argued from the closure's capture list.
-    test('the fallback closure is not retained past a successful encode',
-        () async {
-      const source = PhotoSource(
-        loader: needsRawDecodeLoader,
-        dngDecoder: _fakeDecoder,
-        payloadEncoder: _fakeEncoder,
-      );
-      final outcome = await source.load('a.dng', longEdge: 32);
-      expect(outcome.payload, isA<EncodedPayload>());
-      expect(pixelFallbackBuilds, 0);
-      expect(
-        debugPixelFallbackRetained,
-        0,
-        reason: 'encodePhase must drop the thunk before it returns',
-      );
-    });
 
   });
 }

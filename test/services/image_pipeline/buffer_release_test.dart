@@ -4,18 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ceyx/ceyx.dart';
-import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/models/photo_item.dart';
-import 'package:halcyon_flutter/services/image_pipeline/decode_lane.dart';
 import 'package:halcyon_flutter/services/image_pipeline/decoded_rgba_image_provider.dart';
 import 'package:halcyon_flutter/services/image_pipeline/dng_decode_contract.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
-import 'package:halcyon_flutter/services/image_pipeline/pipeline_progress.dart';
 import 'package:halcyon_flutter/services/image_pipeline/retention_policy.dart';
-import 'package:halcyon_flutter/services/image_pipeline/tier_two_registry.dart';
-import 'package:halcyon_flutter/services/image_pipeline/tier_two_scheduler.dart';
 
 import '../../support/preload_fixtures.dart';
 import '../../support/loader_stubs.dart';
@@ -26,11 +21,9 @@ import '../../support/fake_display_surface.dart';
 /// decode hands over is returned to `CeyxNativeBufferPool` at end-of-
 /// consumption.
 ///
-/// Since T6 (mem8 SR-2) that is EVERY outcome: `decodedRgbaToPixelPayload`'s
-/// identity short-circuit returns an owned copy, so no retained payload
-/// aliases the pooled buffer. `decodedRgbaToOrientedFullRes` still hands out
-/// `decoded.rgba` itself, but only as the transient `fullRes` record whose
-/// last use is the release site.
+/// That is EVERY outcome: no retained payload aliases the pooled buffer.
+/// `decodedRgbaToOrientedFullRes` hands out `decoded.rgba` itself, but only as
+/// the transient `fullRes` record whose last use is the release site.
 void main() {
   group('buffer release', () {
     /// A 4x4 OPAQUE RGBA frame, orientation 1 -- so the full-res path takes
@@ -85,12 +78,7 @@ void main() {
       // bare total of 2 cannot distinguish "each item released once" (correct)
       // from "item a released twice" (a double-free against the pool).
       final released = <String, int>{};
-      // BOUNDED WAIT, not a pump count. The release happens in
-      // `_finishOffLane`'s `finally`, one await AFTER `_completeOutcome`
-      // publishes -- so a fixed number of pump rounds can legitimately stop
-      // between "payload is visible" and "buffer is returned", which is what
-      // made this test fail in the full suite and pass alone. Waiting on the
-      // event itself is strictly stronger than pumping N times: it still
+      // BOUNDED WAIT on the release event itself, not a pump count: it still
       // fails (by timeout) if the release never fires at all.
       final firstRelease = Completer<void>();
       final controller = buildController(
@@ -100,9 +88,7 @@ void main() {
             if (!firstRelease.isCompleted) firstRelease.complete();
           },
         ),
-        encoder:
-            (rgba, {required width, required height, required quality}) async =>
-                Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+        encoder: fakeJpegEncoder,
       );
       addTearDown(controller.dispose);
       controller.updateTargetSize(32, 32);
@@ -110,7 +96,6 @@ void main() {
       await controller.preloadImages(
         items: twoRawItems(),
         selectedItemId: 'a',
-        notifyLoaded: () {},
       );
       await firstRelease.future.timeout(
         const Duration(seconds: 5),
@@ -134,232 +119,14 @@ void main() {
       );
     });
 
-    // TC-1278 -- T6 (mem8 SR-2). The identity short-circuit now hands back an
-    // OWNED COPY, so an encode failure on a small frame publishes a
-    // PixelPayload that aliases nothing and the pooled slot goes back. This
-    // replaces TC-1053/TC-1272, which asserted the retained aliasing T6
-    // deleted.
-    //
-    // The 0xA5 poison probe is kept and flipped: it now proves the payload is
-    // a COPY. The release DOES fire, overwriting the decoder buffer; if the
-    // alias were still in place the retained payload's pixels would read
-    // 0xA5 instead of the fixture's 0x40.
-    test('a small frame + encode failure releases the pooled slot', () async {
-      final released = <String, int>{};
-      final fixtureBytes = <String, Uint8List>{};
-      final firstRelease = Completer<void>();
-      final controller = buildController(
-        decoder: (path) async {
-          final decoded = decodedFixture(
-            // POISON PROBE: the release overwrites the decoder buffer, so a
-            // reintroduced alias is caught as CORRUPTION of the displayed
-            // payload, not merely as a count.
-            releaseNative: () {
-              released[path] = (released[path] ?? 0) + 1;
-              final bytes = fixtureBytes[path]!;
-              bytes.fillRange(0, bytes.length, 0xA5);
-              if (!firstRelease.isCompleted) firstRelease.complete();
-            },
-          );
-          fixtureBytes[path] = decoded.rgba;
-          return decoded;
-        },
-        encoder:
-            (rgba, {required width, required height, required quality}) async =>
-                throw StateError('encoder down'),
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      await controller.preloadImages(
-        items: twoRawItems(),
-        selectedItemId: 'a',
-        notifyLoaded: () {},
-      );
-      await firstRelease.future.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => fail(
-          'the pooled slot was never returned within 5s -- SR-2 requires it '
-          'to be released on the pixel-fallback outcome too',
-        ),
-      );
-      // Extra pumping AFTER the wait, so a spurious SECOND release would still
-      // be caught by the exactly-once assertion below.
-      await waitForState(controller.progress, () => controller.payloadFor('a') != null);
-      await pumpEventLoop(24);
-
-      expect(controller.payloadFor('a'), isA<PixelPayload>());
-      expect(released['/tmp/a.dng'], 1);
-      expect(
-        released.values,
-        everyElement(1),
-        reason: 'no buffer may be returned to the pool twice',
-      );
-      final payload = controller.payloadFor('a')! as PixelPayload;
-      expect(
-        payload.rgba.take(4),
-        orderedEquals(<int>[0x40, 0x80, 0xC0, 0xFF]),
-        reason: 'the retained payload is an OWNED COPY; the release above '
-            'poisoned the decoder buffer with 0xA5, and seeing 0xA5 here '
-            'would mean the T6 alias is back',
-      );
-    });
-
-    // TC-1271 -- rotated encode-failure path: the retained PixelPayload is a
-    // GPU readback, so the native buffer has no reader and goes back.
-    test('a rotated PixelPayload fallback DOES release the native buffer',
-        () async {
-      final released = <String, int>{};
-      final firstRelease = Completer<void>();
-      final controller = ImagePreloadController(
-        createDisplaySurface: fakeDisplaySurfaceFactory,
-        imageLoader: needsRawDecodeLoaderOrientation6,
-        dngDecoder: (path) async => decodedFixture(
-          releaseNative: () {
-            released[path] = (released[path] ?? 0) + 1;
-            if (!firstRelease.isCompleted) firstRelease.complete();
-          },
-        ),
-        payloadEncoder:
-            (rgba, {required width, required height, required quality}) async =>
-                throw StateError('encoder down'),
-        pointerPayloadEncoder: null,
-        decodeLaneWidth: 1,
-      );
-      addTearDown(controller.dispose);
-      controller.updateTargetSize(32, 32);
-
-      await controller.preloadImages(
-        items: twoRawItems(),
-        selectedItemId: 'a',
-        notifyLoaded: () {},
-      );
-      await firstRelease.future.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () => fail(
-          'the rotated fallback never returned the native buffer within 5s',
-        ),
-      );
-      await waitForState(controller.progress, () => controller.payloadFor('a') != null);
-      await pumpEventLoop(24);
-
-      expect(controller.payloadFor('a'), isA<PixelPayload>());
-      expect(released['/tmp/a.dng'], 1);
-      expect(
-        released.values,
-        everyElement(1),
-        reason: 'no buffer may be returned to the pool twice',
-      );
-    });
-
-
     // -----------------------------------------------------------------------
     // SR-4: no pooled slot may come back only because the garbage collector
     // ran ceyx's safety-net `Finalizer`. Since the q70 decouple the identity
     // path releases its planar slot inside `encodePhase`, so what is left to
-    // pin here are the SURVIVING RGBA arms: the catch-up file decode, the
+    // pin here are the SURVIVING RGBA arms: the
     // provider's error paths, and the burst behaviour of the real pool.
     // -----------------------------------------------------------------------
     group('pooled-slot release on the surviving RGBA arms', () {
-      // TC-1287 -- T8 (mem8 SR-4), chain audit B.7b(1): the CATCH-UP upgrade
-      // path returns its pooled slot.
-      //
-      // `_upgradeFullRes` decodes a RAW file and hands the frame to
-      // `decodedRgbaToImage`, and before T8 NOBODY called `releaseNative` on
-      // it -- not the scheduler, not the provider. The slot came back only
-      // when Dart's garbage collector got around to running ceyx's safety-net
-      // Finalizer, which is precisely the GC-dependent return SR-4 deletes.
-      //
-      // Driven the way TC-1221 drives it: a band slot still holding a
-      // temporary PixelPayload buys a real file decode on band entry, which
-      // is the one route into `_upgradeFullRes` a unit test can take.
-      test('TC-1287: the catch-up upgrade path releases its pooled slot',
-          () async {
-        var released = 0;
-        final payloads = <String, SourcePayload>{};
-        final progress = PipelineProgress();
-        final registry = TierTwoRegistry(
-          currentPayloadFor: (id) => payloads[id],
-          onStateChanged: (_) => progress.markSettled(),
-        );
-        final scheduler = TierTwoScheduler(
-          registry: registry,
-          lane: DecodeLane(width: 5, onBodySettled: progress.markSettled),
-          currentPayloadFor: (id) => payloads[id],
-          // The real production mapping, NOT a throwing stub: the five
-          // EncodedPayload band entrants legitimately ask for a provider, and
-          // a stub that throws makes this test fail for a reason that has
-          // nothing to do with slot release (it did, on the first run).
-          fullSizeProviderFor: (p) => switch (p) {
-            EncodedPayload(:final bytes) => fullSizeProviderFor(bytes),
-            PixelPayload() => throw StateError(
-              'the pixel slot must take the FILE DECODE route, not a provider',
-            ),
-          },
-          ensurePayload:
-              (
-                item, {
-                required int distance,
-                required VoidCallback? notifyLoaded,
-                bool onSerialLane = false,
-              }) async {},
-          // Identity orientation: without it `_upgradeFullRes` takes its
-          // markFullResFailure early return BEFORE the decode, and the spy
-          // would read 0 for the wrong reason.
-          exifOrientationFor: (id) => 1,
-          shownOnDisplaySurface: (id) => false,
-          dngDecoder: () => (path) async {
-            final rgba = Uint8List(2 * 2 * 4);
-            // Opaque: the identity short-circuit in the provider asserts it.
-            for (var i = 3; i < rgba.length; i += 4) {
-              rgba[i] = 0xFF;
-            }
-            return DecodedRgba(
-              rgba: rgba,
-              width: 2,
-              height: 2,
-              releaseNative: () => released++,
-            );
-          },
-          // A debounce clock nobody fires: only band entry may run.
-          navigationDebounce: tierTwoNavigationDebounce,
-          createTimer: ManualTimers().create,
-        );
-        addTearDown(scheduler.cancelDebounce);
-        addTearDown(registry.clear);
-
-        final items = photoItems(6, idPrefix: 'a', dir: '/tmp');
-        for (final item in items) {
-          payloads[item.id] = item.id == 'a3'
-              ? PixelPayload(rgba: Uint8List(2 * 2 * 4), width: 2, height: 2)
-              : freshEncodedPayload();
-        }
-
-        scheduler.schedule(items, 2, () {});
-        await waitForState(
-          progress,
-          () => scheduler.debugBandEntryFileDecodeCount > 0,
-          reason: "a3's pixel-state band entry to buy its file decode",
-        );
-        // The decode is bought BEFORE the release site; give the rest of the
-        // upgrade a bounded chance to run rather than asserting into a race.
-        await waitForState(
-          progress,
-          () => released > 0,
-          reason: 'the upgrade path to return its pooled slot',
-        );
-
-        expect(
-          released,
-          1,
-          reason: 'SR-4: the catch-up upgrade must hand its slot back '
-              'EXPLICITLY. Reading 0 means the slot is returned only when the '
-              "GC runs ceyx's safety-net Finalizer -- a leak for as long as "
-              'the collector takes, and the defect chain audit B.7b(1) names.',
-        );
-      });
-
-      // TC-1285 -- the burst AC, against the REAL pool.
       //
       // `debugWaitsForCapacity` is incremented inside `CeyxNativeBufferPool.
       // acquire` itself, on exactly the at-cap-nothing-idle path, so this is
@@ -406,9 +173,7 @@ void main() {
               releaseNative: () => pool.release(buffer),
             );
           },
-          payloadEncoder:
-              (rgba, {required width, required height, required quality}) async
-                  => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+          payloadEncoder: fakeJpegEncoder,
           decodeLaneWidth: 8,
           scheduleFrameCallback: parkedFrames.add,
           navigationDebounce: Duration.zero,
@@ -419,14 +184,12 @@ void main() {
         await controller.preloadImages(
           items: wave('w1-'),
           selectedItemId: 'w1-0',
-          notifyLoaded: () {},
         );
         await waitForState(controller.progress, () => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
         await pumpEventLoop(24);
         await controller.preloadImages(
           items: wave('w2-'),
           selectedItemId: 'w2-0',
-          notifyLoaded: () {},
         );
         await waitForState(controller.progress, () => decoderCalls >= 4 && pool.debugExplicitReleases == decoderCalls);
         await pumpEventLoop(24);
@@ -591,47 +354,24 @@ void main() {
         );
       }
 
-      test('R1: a generation bump before encodePhase releases the planar slot '
-          'once', () async {
+      test('R1: a folder switch before encodePhase releases the planar slot '
+          'once and encodes nothing', () async {
         final items = twoRawItems();
         final hn = await planarHarness(
           items,
-          const RetentionPolicy(before: 0, after: 1, payloadByteBudget: 1 << 30),
+          const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
         );
         final c = hn.controller;
         c.updateTargetSize(32, 32);
-        c.preloadImages(items: items, selectedItemId: 'a', notifyLoaded: () {});
+        c.preloadImages(items: items, selectedItemId: 'a');
         await hn.decodeStarted('a');
-        // Move the window off 'a' entirely, then let its decode finish.
-        c.setRetention(
-          const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
-        );
-        c.preloadImages(items: items, selectedItemId: 'b', notifyLoaded: () {});
-        await Future<void>.delayed(Duration.zero);
-
+        // The job's folder is gone before its decode returns.
+        c.reset();
         hn.gates['a']!.complete();
-        await waitForState(c.progress, () => c.debugCancelledDownstreamCount == 1);
+        await waitForState(c.progress, () => hn.releases() == 1 && c.isIdle);
 
         expect(hn.releases(), 1);
         expect(hn.encoderCalls(), 0);
-      });
-
-      test('R1: no RGBA shrink runs when the outcome carries no fullRes',
-          () async {
-        final items = [twoRawItems().first];
-        final hn = await planarHarness(
-          items,
-          const RetentionPolicy(before: 0, after: 0, payloadByteBudget: 1 << 30),
-        );
-        final c = hn.controller;
-        c.updateTargetSize(32, 32);
-        c.preloadImages(items: items, selectedItemId: 'a', notifyLoaded: () {});
-        await hn.decodeStarted('a');
-        hn.gates['a']!.complete();
-        await waitForState(c.progress, () => hn.encoderCalls() == 1);
-        await waitForState(c.progress, () => hn.releases() == 1);
-
-        expect(c.debugShrinkAfterEncodeCalls, 0);
       });
     });
   });

@@ -79,7 +79,7 @@ class _Rig {
             onThumbProducing: (id) => record('producing', id),
             onThumbSettled: (id) => record('settled', id),
             onThumbTransient: (id) => record('transient', id),
-            onBrokenPayload: (id) => record('broken', id),
+            onBrokenPayload: (id, _) => record('broken', id),
             track: (_) {},
             createTimer: timers.create,
           )
@@ -92,7 +92,7 @@ class _Rig {
             onThumbProducing: (id) => record('producing', id),
             onThumbSettled: (id) => record('settled', id),
             onThumbTransient: (id) => record('transient', id),
-            onBrokenPayload: (id) => record('broken', id),
+            onBrokenPayload: (id, _) => record('broken', id),
             track: (_) {},
             createTimer: timers.create,
             shrink: fakeShrink,

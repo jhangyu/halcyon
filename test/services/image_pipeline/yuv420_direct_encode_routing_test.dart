@@ -177,7 +177,6 @@ void main() {
     await controller.preloadImages(
       items: rawItems(['a']),
       selectedItemId: 'a',
-      notifyLoaded: () {},
     );
     await waitForState(controller.progress, () => yuv420Calls + rgba8Calls + byteCalls > 0);
     await pumpEventLoop(40);

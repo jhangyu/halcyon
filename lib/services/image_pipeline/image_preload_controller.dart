@@ -1,122 +1,98 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../models/photo_item.dart';
-import '../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import 'dart_image_loader.dart' show resetFileProbeMemo;
-import 'decoded_rgba_image_provider.dart' show OrientedFullRes;
 import 'dng_decode_contract.dart';
 import 'dng_decode_service.dart'
     show bumpHalcyonDecodePoolGeneration, setHalcyonDecodePoolWidth;
 import 'frame_bytes.dart';
 import 'idle_publish_scheduler.dart';
 import 'image_source_types.dart';
-import 'payload_claim.dart';
-import 'payload_reencoder.dart';
-import 'payload_state.dart';
-import 'photo_payload.dart';
-import 'photo_payload_cache.dart';
-import 'photo_source.dart';
-import 'pipeline_progress.dart';
-import 'prefetch_scheduler.dart';
-import 'raw_full_res_image.dart';
-import 'raw_pixels_image.dart';
-import 'retention_policy.dart';
-import 'sidebar_thumbnail_controller.dart';
-import 'stage_widths.dart';
-import 'decode_lane.dart';
-import 'deferred_full_size_encoder.dart';
-import 'display_surface_band.dart';
-import 'dng_embedded_jpeg_extractor.dart';
-import 'lane_priority.dart';
+import 'inflight_bytes_budget.dart';
+import 'jpeg_encoder.dart' show JpegEncoderUnavailable, jpegEncoderPoolWidth;
 import 'memory_ledger_snapshot.dart';
 import 'native_jpeg_encode.dart';
-import 'encode_stage.dart';
-import 'inflight_bytes_budget.dart';
-import 'publication_pacer.dart';
+import 'original_decode_jobs.dart';
+import 'payload_reencoder.dart';
+import 'photo_payload.dart';
+import 'photo_payload_cache.dart';
+import 'photo_queue.dart';
+import 'photo_source.dart';
+import 'photo_states.dart';
+import 'pipeline_progress.dart';
+import 'prefetch_scheduler.dart';
+import 'queue_router.dart';
+import 'retention_policy.dart';
+import 'sidebar_thumbnails.dart';
+import 'thumbnail_derivation.dart';
 import 'tier_two_registry.dart';
-import 'tier_two_scheduler.dart';
 
-/// Shared full-size (unresized) provider factory. Display and precache MUST
-/// call this with the same [bytes] object identity to land on the same
-/// ImageCache key. The ONLY decoded form of a photo since the 2026-10-04
-/// ruling (memory.md AD-072): there is no viewport-resolution tier.
+/// Shared full-size provider factory. Queue 3 and the main view MUST call this
+/// with the same [bytes] object to land on the same ImageCache key.
 ImageProvider fullSizeProviderFor(Uint8List bytes) => MemoryImage(bytes);
 
-/// Navigation must be quiet for this long before tier-2 (full size) decode
-/// starts, so continuous arrow-key navigation never triggers a burst of
-/// expensive full-frame decodes for images the user only passed through.
+/// Navigation must be quiet this long before the band is re-routed
+/// ([BandSettled]), so continuous arrow-key navigation never retries a band's
+/// transient failures on every step.
 const Duration tierTwoNavigationDebounce = Duration(milliseconds: 250);
 
 /// Fail-fast ceiling for [ImagePreloadController.quiesce]. Not a wait: the
-/// wait ends on the pipeline's own idle signal. A single full-size decode
-/// takes seconds, so still being busy after this long means a hung decode,
-/// and the caller fails loudly instead of waiting forever.
+/// wait ends on the pipeline's own idle signal.
 const Duration kQuiesceFailFastCap = Duration(seconds: 30);
 
-/// Long edge requested from [PhotoSource] before the view has reported its
-/// real viewport size. Matches the native preview cap, so the first pass asks
-/// for the same thing the native bridge would have produced anyway.
+/// Long edge asked of [PhotoSource] before the view has reported its real
+/// viewport size. Matches the native preview cap.
 const int kDefaultPreviewLongEdge = 2800;
 
-/// Orchestrates prefetch. It coordinates four collaborators and holds no
-/// file-type knowledge of its own:
+/// Concurrent tile decodes of queue 4 (~10-20 KB tiles; not measured).
+const int kThumbnailDisplayDecodeWidth = 4;
+
+/// A [ChangeNotifier] this class may fire ([notifyListeners] is protected).
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
+/// Builds and wires the five queues of the image pipeline (user rulings
+/// 2026-12-06):
 ///
-///   [PrefetchScheduler]  when, and on which rung  (the only cost-aware layer)
-///   [PhotoPayloadCache]  what is kept             (type-blind, byteCost only)
-///   [PhotoSource]        how bytes/pixels are produced (the only type-aware layer)
-///   tier providers       how a payload becomes a decoded frame
+///   1  main photo without payload: screen decode, then memory decode
+///   2  other photo without payload: memory decode
+///   3  full-size payload -> ImageCache image for the band -1..+2
+///   4  thumbnail payload -> row image for a sidebar row on screen
+///   5  full-size payload -> thumbnail (recovery)
 ///
-/// Nothing here disposes an image. Every retained payload is a plain
-/// `Uint8List`, so eviction is dropping a reference and a late arrival can
-/// only cost bytes -- never a use-after-dispose. That is why the ~50MB
-/// ownership contract, the in-flight set, the self-disposing late decode and
-/// the 25-line warning about the debounce's second job are all gone (design §4,
-/// invariants I5 and I7).
+/// [QueueRouter] is the only code that adds or removes queue entries; this
+/// class turns navigation, sidebar ranges, evictions, folder switches and file
+/// removals into its trigger events.
 class ImagePreloadController {
   ImagePreloadController({
     required NativeImageLoad imageLoader,
     DngFullDecoder? dngDecoder,
-    // Task 8 (native-rotation-spec): the orienting sibling of [dngDecoder],
-    // threaded straight to [PhotoSource]. No production default is baked in
-    // here -- unlike [payloadEncoder]/[pointerPayloadEncoder] this mirrors
-    // [dngDecoder]'s OWN pattern (explicit injection, no controller-side
-    // default), so every existing caller of this constructor is unaffected
-    // until the composition root chooses to pass one.
     DngOrientingFullDecoder? orientingDngDecoder,
     PayloadEncoder payloadEncoder = encodeJpegFromHeapRgba,
     PointerPayloadEncoder? pointerPayloadEncoder = encodeJpegFromNativeRgba,
-    // OPTION D. Defaulted like its rgba8 sibling, so production gets the
-    // direct planar encode without any call site opting in; a test that wants
-    // the pre-D behaviour passes null.
     PointerYuv420PayloadEncoder? pointerYuv420PayloadEncoder =
         encodeJpegFromNativeYuv420,
     this._retention = const RetentionPolicy.floor(),
     int decodeLaneWidth = 1,
     FrameHook? scheduleFrameCallback,
-    this._publicationsPerFrame = 1,
+    int publicationsPerFrame = 1,
     int? inflightByteBudget,
-    // The machine's total physical memory, used ONLY as the safety ceiling of
-    // the decode byte budget (decision D1-a). Optional with a null default:
-    // null means "no ceiling", which is what every test and every platform
-    // without a total-physical-memory reading gets, and is byte-identical to
-    // the behaviour before the ceiling existed.
+    // Total physical memory: the safety ceiling of the decode byte budget
+    // only. Null = no ceiling.
     int? physicalMemoryBytes,
     CompositeGate compositeGate = immediateCompositeGate,
     this._navigationDebounce = tierTwoNavigationDebounce,
     this._createTimer = Timer.new,
-    this._deferredEncodeDecoder,
-    // User ruling 2026-10-23 (D9): the full-resolution viewer shows the files
-    // [viewsThroughDisplaySurface] selects through native GPU display
-    // surfaces. The composition root (main.dart, through AppState) passes
-    // `CeyxDisplaySurface.create`; tests pass a GPU-free fake, so they drive
-    // the same route.
+    // Test seam: the tile maker (default [deriveThumbnail]).
+    this._thumbnailShrink = deriveThumbnail,
     required DisplaySurfaceFactory createDisplaySurface,
-  }) : _explicitInflightByteBudgetOverride = inflightByteBudget,
+  }) : _explicitInflightByteBudget = inflightByteBudget,
        _physicalMemoryBytes = physicalMemoryBytes,
        _inflight = InflightBytesBudget(
          maxBytes:
@@ -126,13 +102,6 @@ class ImagePreloadController {
                physicalMemoryBytes: physicalMemoryBytes,
              ),
        ),
-       _encodePublishTailBytes = InflightBytesBudget(
-         maxBytes: encodePublishTailByteBudget(
-           encodeStageWidth: StageWidths.fromLaneWidth(decodeLaneWidth).encode,
-         ),
-       ),
-       _frameHook = scheduleFrameCallback,
-       _compositeGate = compositeGate,
        _source = PhotoSource(
          loader: imageLoader,
          dngDecoder: dngDecoder,
@@ -141,139 +110,257 @@ class ImagePreloadController {
          pointerPayloadEncoder: pointerPayloadEncoder,
          pointerYuv420PayloadEncoder: pointerYuv420PayloadEncoder,
          compositeGate: compositeGate,
-       ),
-       _stageWidths = StageWidths.fromLaneWidth(decodeLaneWidth),
-       _decodeLaneWidthAtBuild = decodeLaneWidth,
-       // Same derivation as `_stageWidths` above -- recomputed rather than
-       // read off it because an initialiser list cannot read `this`. The
-       // constructor body's `_applyStageWidths` re-pushes it anyway; building
-       // it at the derived width just means it is never briefly wrong.
-       _encodeStage = EncodeStage(
-         width: StageWidths.fromLaneWidth(decodeLaneWidth).encode,
        ) {
-    _surfaceBand = DisplaySurfaceBand(
-      viewsThroughSurface: (item) {
-        final path = item.bestFileToLoad!.path;
-        return viewsThroughDisplaySurface(
-          path,
-          // The memo the payload load fills, so no second walk per file.
-          measureCost: () async => (await _scheduler.classify(
-            item.id,
-            path,
-            longEdge: _longEdge,
-          )).cost,
-        );
+    _cache = PhotoPayloadCache(
+      byteBudget: _retention.payloadByteBudget,
+      onEvicted: (id) {
+        _states.changed(id);
+        _router.handle(PayloadEvicted(id, full: true));
       },
+    );
+    _tierTwo = TierTwoRegistry(
+      currentPayloadFor: _cache.peek,
+      onStateChanged: (id) {
+        _states.changed(id);
+        _progress.markSettled();
+      },
+    );
+    _sidebar = SidebarThumbnails(
+      currentId: () => _mainId,
+      peekPayload: _cache.peek,
+      onRangeChanged: () {
+        _sidebarStill = false;
+        _sendDemand();
+      },
+      onStill: () {
+        _sidebarStill = true;
+        _sendDemand();
+      },
+      onTileEvicted: (id) {
+        _states.changed(id);
+        _router.handle(PayloadEvicted(id, full: false));
+      },
+      onThumbProducing: (id) => _states.markProducing(id, thumb: true),
+      onThumbSettled: (id) {
+        _states.markSettled(id, thumb: true);
+        _router.route([id]);
+      },
+      onThumbTransient: (id) => _states.markTransient(id, thumb: true),
+      onBrokenPayload: _reportBrokenPayload,
+      track: _progress.track,
+      createTimer: _signallingTimer,
+      shrink: _shrinkReportingEncoder,
+    );
+    _states = PhotoStates(
+      fullPresent: _cache.contains,
+      thumbPresent: _sidebar.hasTile,
+      displayReady: _tierTwo.isReady,
+    );
+    _jobs = OriginalDecodeJobs(
+      source: _source,
+      states: _states,
+      storeFullPayload: _cache.put,
+      makeThumbnail: _sidebar.makeThumbnail,
       createSurface: createDisplaySurface,
-      // The memo the content probe filled (invariant I6), else a bounded
-      // file read, else the EXIF default -- the tier-2 file fallback's rule.
-      orientationFor: (item) async =>
-          _exifOrientations[item.id] ??
-          await DngEmbeddedJpegExtractor.readOrientation(
-            item.bestFileToLoad!.path,
-          ) ??
-          kDefaultExifOrientation,
-      onSettled: _progress.markSettled,
+      pathFor: (id) => _paths[id],
+      orientationFor: (id) => _exifOrientations[id],
+      costFor: _costFor,
+      observe: _observe,
+      isMain: (id) => id == _mainId,
+      longEdge: () => _longEdge,
+      route: (id) => _router.route([id]),
+      folderGeneration: () => _folderGeneration,
+      onScreenOutput: _setScreenOutput,
+      currentScreenOutput: () => _screenOutput,
     );
-    // WP2 (2026-09-06): the lane is the ONE admission point for BOTH the slot
-    // and the transient full-frame BYTES, so it is handed the very same
-    // [InflightBytesBudget] object `_inflight` names -- built in the body
-    // rather than the initialiser list only because an initialiser cannot read
-    // another field. The lane does no byte accounting of its own, so
-    // `debugInflightBytes` still observes every charge.
-    _decodeLane = DecodeLane(
-      width: _decodeLaneWidthAtBuild,
-      budget: _inflight,
-      onBodySettled: _progress.markSettled,
+    _q1 = PhotoQueue(
+      name: 'queue 1 (main photo, original)',
+      width: 1,
+      job: _jobs.mainJob,
+      onJobError: _logJobError('queue 1'),
+      ledger: _inflight,
+      estimatedBytes: kNominalFullFrameBytes,
+      track: _progress.track,
+      onSettled: _originalSettled,
     );
-    // Push the widths the stages were BUILT with, not just later changes:
-    // until the stored preference hydrates and calls [setDecodeLaneWidth], the
-    // lane and the pool would otherwise disagree (lane = this constructor's
-    // value, pool = its own construction default), and any decode admitted in
-    // that window is bounded by the wrong number.
-    _applyStageWidths(_stageWidths);
+    _q2 = PhotoQueue(
+      name: 'queue 2 (other photo, original)',
+      width: decodeLaneWidth,
+      job: _jobs.otherJob,
+      onJobError: _logJobError('queue 2'),
+      ledger: _inflight,
+      estimatedBytes: kNominalFullFrameBytes,
+      // Queue 1 goes first: the main photo never waits behind a neighbour for
+      // the ledger's frames.
+      mayStart: () => _q1.waitingCount == 0,
+      track: _progress.track,
+      onSettled: _originalSettled,
+    );
+    _q3 = PhotoQueue(
+      name: 'queue 3 (full-size display)',
+      width: kFullResolutionBandBefore + kFullResolutionBandAfter + 1,
+      job: (t) => _tierTwo.display(
+        t.id,
+        detached: () => t.detached,
+        providerFor: (p) => fullSizeProviderFor(p.bytes),
+        onBrokenPayload: _reportBrokenPayload,
+      ),
+      onJobError: _logJobError('queue 3'),
+      // Every start is a full-frame upload at 4 B/px: at most two per frame
+      // by bytes, [publicationsPerFrame] by count; the main photo is exempt.
+      pacing: QueuePacing(
+        frameHook: scheduleFrameCallback,
+        startsPerFrame: publicationsPerFrame,
+        bytesPerFrame: 2 * kNominalFullFrameDisplayBytes,
+        costOf: (_) => kNominalFullFrameDisplayBytes,
+        exempt: (id) => id == _mainId,
+      ),
+      track: _progress.track,
+    );
+    _q4 = PhotoQueue(
+      name: 'queue 4 (thumbnail display)',
+      width: kThumbnailDisplayDecodeWidth,
+      job: (t) => _sidebar.decodeRowImage(t.id, detached: () => t.detached),
+      onJobError: _logJobError('queue 4'),
+      track: _progress.track,
+    );
+    _q5 = PhotoQueue(
+      name: 'queue 5 (thumbnail recovery)',
+      width: jpegEncoderPoolWidth,
+      job: (t) => _sidebar.recoverThumbnail(t.id, detached: () => t.detached),
+      onJobError: _logJobError('queue 5'),
+      track: _progress.track,
+    );
+    _router = QueueRouter(
+      states: _states,
+      mainOriginal: _q1,
+      otherOriginal: _q2,
+      fullDisplay: _q3,
+      thumbDisplay: _q4,
+      thumbRecovery: _q5,
+      dropFullPayload: (id) {
+        _tierTwo.evict(id);
+        _dropPayloads({id});
+      },
+      fullImageReady: _tierTwo.isReady,
+      rowImageReady: _sidebar.rowImageReady,
+      retainFullImages: _tierTwo.retainOnly,
+    );
+    // Push the width the queue was BUILT with to the native pool too, so the
+    // two never disagree before the stored preference hydrates.
+    setDecodeLaneWidth(decodeLaneWidth);
   }
 
-  /// How far retention reaches and how many bytes it may hold. Sized from
-  /// total physical memory at startup (see retention_policy.dart); the
-  /// default is the shipped floor, so every test and every platform without
-  /// a memory reading behaves exactly as before. Mutable through
-  /// [setRetention] (the user's memory-tier setting), publicly read-only.
+  final PhotoSource _source;
+
+  /// The one decode ledger of queues 1 and 2: a slot and its full-frame bytes
+  /// are taken together at start and released once by the job's ticket.
+  final InflightBytesBudget _inflight;
+
+  /// Non-null pins the decode budget for the controller's lifetime.
+  final int? _explicitInflightByteBudget;
+  final int? _physicalMemoryBytes;
+
+  final Duration _navigationDebounce;
+  final TimerFactory _createTimer;
+  final Future<EncodedPayload> Function(EncodedPayload full) _thumbnailShrink;
+
+  late final PhotoPayloadCache _cache;
+  late final TierTwoRegistry _tierTwo;
+  late final SidebarThumbnails _sidebar;
+  late final PhotoStates _states;
+  late final OriginalDecodeJobs _jobs;
+  late final PhotoQueue _q1;
+  late final PhotoQueue _q2;
+  late final PhotoQueue _q3;
+  late final PhotoQueue _q4;
+  late final PhotoQueue _q5;
+  late final QueueRouter _router;
+
+  List<PhotoQueue> get _queues => [_q1, _q2, _q3, _q4, _q5];
+
+  final PrefetchScheduler _scheduler = PrefetchScheduler();
+  final PipelineProgress _progress = PipelineProgress();
+
+  /// id -> file path, for every photo a pass has shown this controller.
+  final Map<String, String> _paths = {};
+
+  /// id -> EXIF orientation from the content probe or the loader; lives for
+  /// the folder (invariant I6: an orientation is bought once).
+  final Map<String, int> _exifOrientations = {};
+
+  /// The navigation half of the demand.
+  String? _mainId;
+  Map<String, int> _navDistance = const {};
+
+  /// Navigation ids in eviction order (nearest kept longest).
+  List<String> _navPriorityIds = const [];
+
+  /// The sidebar has been still for 100 ms since its last range change.
+  bool _sidebarStill = false;
+
+  /// The 250 ms navigation-quiet timer that sends [BandSettled].
+  Timer? _bandTimer;
+
+  ScreenOutput? _screenOutput;
+  final _Signal _screenOutputChanged = _Signal();
+  final ValueNotifier<bool> _encoderUnavailable = ValueNotifier(false);
+
+  /// Bumped by [reset] and [dispose]: a job of the folder being left drops
+  /// its result.
+  int _folderGeneration = 0;
+
+  int? _viewportWidth;
+  int? _viewportHeight;
+
   RetentionPolicy _retention;
   RetentionPolicy get retention => _retention;
 
-  /// The full-resolution display-surface band (ruling D9).
-  late final DisplaySurfaceBand _surfaceBand;
+  /// Every unit of pipeline work that settles notifies here.
+  Listenable get progress => _progress;
 
-  /// Notifies when a band surface becomes ready or goes away.
-  Listenable get displaySurfaces => _surfaceBand;
+  /// Notifies when the main photo's screen output appears or goes away.
+  Listenable get screenOutputChanged => _screenOutputChanged;
 
-  /// The ready surface showing [id]'s full-resolution decode, or null.
-  CeyxDisplaySurface? displaySurfaceFor(String? id) =>
-      id == null ? null : _surfaceBand.readySurfaceFor(id);
+  /// True once a thumbnail could not be made because no encoder worker could
+  /// start ([JpegEncoderUnavailable]); false again after [reset].
+  ValueListenable<bool> get encoderUnavailable => _encoderUnavailable;
 
-  /// See the constructor's test-only seam note; wired into [_tierTwoScheduler].
-  final Duration _navigationDebounce;
+  /// Fires when a sidebar tile or row image is stored or dropped.
+  Listenable get thumbnailsChanged => _sidebar.tilesChanged;
 
-  /// The debounce clock (constructor `createTimer`).
-  final TimerFactory _createTimer;
-
-  /// The debounce clock as the scheduler and the sidebar receive it: each
-  /// fired debounce also reports to [progress], so a listener re-reads state
-  /// after a sweep even when the sweep started no work.
+  /// The debounce clock as the sidebar and the band timer receive it: each
+  /// fired timer also reports to [progress].
   Timer _signallingTimer(Duration duration, void Function() callback) =>
       _createTimer(duration, () {
         callback();
         _progress.markSettled();
       });
 
-  final PipelineProgress _progress = PipelineProgress();
-
-  /// The pipeline's completion signal: notifies every time a unit of work
-  /// settles (see [PipelineProgress]). Pair it with [isIdle] or any other
-  /// read of this controller's state to wait for that state without a clock.
-  Listenable get progress => _progress;
-
-  /// Whether no pipeline work is queued, running or armed to start: no
-  /// pending navigation pass, no lane/encode body, no tracked off-lane future
-  /// (sidebar shrinks included), no publish waiting for a frame, no full-size
-  /// decode in flight, no display-surface verdict sweep or decode running, and
-  /// no armed sidebar production timer (it is about to issue payload requests).
-  /// The tier-2 navigation debounce is NOT covered: whoever owns the clock
-  /// decides when it fires.
+  /// No pass scheduled, no tracked future, every queue empty, and no armed
+  /// sidebar still timer (it is about to request decodes). The 250 ms band
+  /// timer is not covered: whoever owns the clock decides when it fires.
   bool get isIdle =>
       !_intentPassScheduled &&
       _pendingIntent == null &&
       _progress.inFlight == 0 &&
-      _decodeLane.pendingCount == 0 &&
-      !_decodeLane.isBusy &&
-      _encodeStage.pendingCount == 0 &&
-      _encodeStage.runningCount == 0 &&
-      !_sidebar.isRequestTimerArmed &&
-      _pacer.queuedCount == 0 &&
-      !_tierTwo.hasPendingDecode &&
-      _surfaceBand.isIdle;
+      _queues.every((q) => q.runningCount == 0 && q.waitingCount == 0) &&
+      !_sidebar.stillArmed;
 
-  /// Resolves once the pipeline holds no file open and will open none on its
-  /// own: every queued or running read has settled and both debounce timers
-  /// (tier-2 settle sweep, sidebar range) are disarmed. Callers that move or
-  /// rename photo files await this first, because on Windows an open read
-  /// makes the rename fail with a sharing violation.
-  ///
-  /// The caller must first stop issuing new work (navigation, thumbnail
-  /// ranges); this only drains what is already in the pipeline. The armed
-  /// timers are re-cancelled on every settle, because a settling unit (for
-  /// example an encoded-preview failure) may re-arm one.
+  /// Resolves once no file is open and none will be opened on its own: every
+  /// queued or running job has settled and both timers that could start a
+  /// decode (band, sidebar still) are cancelled. Callers that move or rename
+  /// photo files await this first (Windows sharing violations).
   ///
   /// Throws [StateError] if the pipeline is still busy after [failFastCap].
   Future<void> quiesce({Duration failFastCap = kQuiesceFailFastCap}) async {
-    // Let an intent pass that is already scheduled run first: it does not
-    // notify [progress] when it issues nothing.
+    // Let an already scheduled intent pass run first.
     await Future<void>.microtask(() {});
     final idle = Completer<void>();
     void check() {
-      _tierTwoScheduler.cancelArmedTimer();
-      _sidebar.cancelRequestTimer();
+      _bandTimer?.cancel();
+      _bandTimer = null;
+      _sidebar.cancelStill();
       if (isIdle && !idle.isCompleted) idle.complete();
     }
 
@@ -286,10 +373,7 @@ class ImagePreloadController {
           'image pipeline still busy after ${failFastCap.inSeconds} s '
           '(expected idle before moving photo files; '
           'inFlight=${_progress.inFlight}, '
-          'lanePending=${_decodeLane.pendingCount}, '
-          'laneBusy=${_decodeLane.isBusy}, '
-          'surfaceIdle=${_surfaceBand.isIdle}, '
-          'tierTwoPending=${_tierTwo.hasPendingDecode})',
+          'queues=${[for (final q in _queues) '${q.name}: running ${q.runningCount}, waiting ${q.waitingCount}']})',
         ),
       );
     } finally {
@@ -297,756 +381,73 @@ class ImagePreloadController {
     }
   }
 
-  /// Re-tunes retention at runtime (the user's memory-tier setting).
-  ///
-  /// `before`/`after` need no push: every pass reads them fresh off
-  /// [retention], so a widened window applies on the next navigation and a
-  /// narrowed one on the next retention sweep. The RETAINED-payload cache
-  /// budget DOES need a push, and shrinking it sweeps immediately -- see
-  /// [PhotoPayloadCache.setByteBudget].
-  ///
-  /// S1.4 (2026-09-11): the DECODE byte budget is deliberately NOT pushed here
-  /// any more. It is derived from the decode lane width alone
-  /// ([decodeInflightByteBudget]), so the user's memory tier no longer caps
-  /// decode concurrency -- that coupling was the whole defect.
+  /// Re-tunes retention (the user's memory-tier setting). Shrinking the
+  /// payload budget sweeps at once.
   void setRetention(RetentionPolicy policy) {
     if (policy == _retention) return;
     _retention = policy;
     _cache.setByteBudget(policy.payloadByteBudget);
   }
 
-  final PhotoSource _source;
+  /// Queue 2's width, the user's decode-width setting.
+  int get decodeLaneWidth => _q2.width;
 
-  /// `late final` for the same reason [_sidebar] is: the eviction callback is
-  /// an instance method, so this cannot be built in the initialiser list.
-  late final PhotoPayloadCache _cache = PhotoPayloadCache(
-    byteBudget: _retention.payloadByteBudget,
-    onEvicted: _refreshPayloadState,
-  );
-  final PrefetchScheduler _scheduler = PrefetchScheduler();
-
-  /// THE ONE lane every expensive (real RAW) decode runs on, shared by payload
-  /// production here and by the tier-2 catch-up loads and full-resolution
-  /// upgrades in [TierTwoScheduler]. Sharing it is what makes "at most [width]
-  /// RAW decodes in flight" a property of the pipeline rather than of one
-  /// scheduler (2026-08-26 ruling, width generalised 2026-08-30).
-  late final DecodeLane _decodeLane;
-
-  /// The width the lane is BUILT at, parked by the initialiser list so the
-  /// constructor body can build the lane with `_inflight` (see there).
-  final int _decodeLaneWidthAtBuild;
-
-  /// Read through to the lane, never a shadow field: the controller and the
-  /// lane can then never disagree (same reasoning as [AppState.retentionPolicy]).
-  int get decodeLaneWidth => _decodeLane.width;
-
-  /// Every stage width in this controller, derived from the one configured
-  /// number. Read-through, never a shadow copy of the stages' own fields.
-  StageWidths get stageWidths => _stageWidths;
-  StageWidths _stageWidths;
-
-  /// Live setting change from the settings page. Values below 1 clamp to 1,
-  /// once, inside [StageWidths.fromLaneWidth]. There is no upper clamp here: the
-  /// ceiling on the user's setting belongs to `AppState`, where the
-  /// preference is read (lead ruling 2026-09-06, TC-966).
-  ///
-  /// P2: the number the user sets is the ONE input every stage width derives
-  /// from -- lane, native pool and encode stage.
-  /// The lane still owns near-to-far ORDER (the pool is FIFO and knows nothing
-  /// about the selected index); the pool owns worker lifetime and the dylib.
-  void setDecodeLaneWidth(int width) =>
-      _applyStageWidths(StageWidths.fromLaneWidth(width));
-
-  /// THE single write path for every stage width.
-  ///
-  /// The pool is pushed the value read back OFF THE LANE rather than the
-  /// argument, so the "clamped exactly once, in the lane's setter" property
-  /// the pool relied on before P2 is unchanged.
-  ///
-  /// There is deliberately NO equality guard: push-on-EVERY-call
-  /// is the pool's contract -- `pushed.last` after any `setDecodeLaneWidth` must be that
-  /// call's clamped width, which a "skip the redundant push" short-circuit
-  /// turns into a stale read (or, on the first call, no element at all).
-  /// Suppressing pushes would also be a behaviour change at default widths,
-  /// which P2 forbids. The added pushes are idempotent setters, so pushing
-  /// unconditionally costs nothing.
-  void _applyStageWidths(StageWidths widths) {
-    _stageWidths = widths;
-    _decodeLane.width = widths.decodeLane;
-    decodePoolWidthSink(_decodeLane.width);
-    _encodeStage.width = widths.encode;
-    // S1.1: the decode byte budget follows the LANE WIDTH, pushed from the same
-    // single write path as every other stage width. Suppressed when the caller
-    // supplied an explicit `inflightByteBudget` override, which wins for the
-    // controller's whole lifetime (decision D1-c) -- without that, the first
-    // width push would silently raise the deliberately tiny budgets four
-    // existing tests pin, and those tests would pass for the wrong reason
-    // (no longer byte-blocked) rather than fail.
-    if (_explicitInflightByteBudgetOverride == null) {
+  /// Live setting change. Values below 1 act as 1 ([PhotoQueue.width]). The
+  /// native pool gets the value read back off the queue; the decode budget
+  /// follows unless the constructor pinned it.
+  void setDecodeLaneWidth(int width) {
+    _q2.width = width;
+    decodePoolWidthSink(_q2.width);
+    if (_explicitInflightByteBudget == null) {
       _inflight.maxBytes = decodeInflightByteBudget(
-        decodeLaneWidth: widths.decodeLane,
+        decodeLaneWidth: _q2.width,
         physicalMemoryBytes: _physicalMemoryBytes,
       );
     }
-    _encodePublishTailBytes.maxBytes = encodePublishTailByteBudget(
-      encodeStageWidth: widths.encode,
-    );
   }
 
-  /// Seam for the process-wide pool-width push. Overridable so a test can
-  /// observe the push without constructing a real pool.
+  /// Seam for the process-wide pool-width push.
   @visibleForTesting
   static void Function(int width) decodePoolWidthSink =
       setHalcyonDecodePoolWidth;
 
-  /// Seam for the folder-switch generation bump (soft cancellation). Same
-  /// reason as [decodePoolWidthSink]: a test can observe the push without a
-  /// real pool, and a controller under test never reaches into ceyx.
+  /// Seam for the folder-switch generation bump (soft cancellation).
   @visibleForTesting
   static void Function() decodePoolGenerationSink =
       bumpHalcyonDecodePoolGeneration;
 
-  /// Everything the sidebar thumbnail strip owns, extracted 2026-09-03. Built
-  /// AD-028-style from supplier CLOSURES, never from the cache/source objects
-  /// themselves, so retention policy keeps exactly one owner (this class) and
-  /// the sidebar can never grow a second opinion about what is retained.
-  ///
-  /// `late final` because every closure below captures `this`.
-  late final SidebarThumbnailController _sidebar = SidebarThumbnailController(
-    peekPayload: _cache.peek,
-    isUnreadable: _permanentMisses.contains,
-    currentId: () => _selectedId,
-    decodeLane: _decodeLane,
-    ensurePayload: (item) => _ensurePayload(
-      item,
-      distance: 0,
-      notifyLoaded: null,
-      onSerialLane: true,
-    ),
-    onDemandChanged: () {
-      _republishEvictionPriority();
-      _prunePayloadRequests();
-    },
-    track: _progress.track,
-    createTimer: _signallingTimer,
-  );
-
-  /// The strip's one repaint signal: fires when any row's tile changed.
-  Listenable get thumbnailsChanged => _sidebar.tilesChanged;
-
-  /// The JPEG re-encode's own bounded stage. Deliberately NOT the [DecodeLane]:
-  /// the encode measured 89ms median and used to hold a decode slot for all of
-  /// it, so lane throughput was decode + encode rather than decode alone. The
-  /// lane's key-dedup, priority replacement and near-to-far ordering exist to
-  /// schedule DECODES; an encode has neither a key space nor a distance.
-  final EncodeStage _encodeStage;
-
-  /// WP4 (docs/logs/2026-09-06/gc-remediation-plan.md Task 5): count of
-  /// full-res records whose ~96MB `rgba` readback was dropped early because
-  /// the encode that was its only consumer had already returned. Exposed so a
-  /// test fails if the double-hold (rgba retained through publish on the
-  /// rotated path) ever comes back.
   @visibleForTesting
-  int debugFullResBytesReleasedEarly = 0;
+  int get debugInflightBytes => _inflight.inFlightBytes;
 
-  /// The rotated path's `rgba` has exactly ONE consumer -- the encoder that
-  /// just returned. Since the q70 decouple NOTHING downstream reads
-  /// `fullRes.rgba` at all: tier-2 is published by decoding the q70 payload
-  /// (`TierTwoScheduler.publishFromPayload`), never from these pixels.
-  /// Holding the ~96MB readback through the
-  /// pacer/idle-publish wait between here and publish is the union lifetime
-  /// the lifetime lens F2 measured; dropping the reference here is the whole
-  /// fix.
-  OrientedFullRes _shrinkAfterEncode(OrientedFullRes fullRes) {
-    debugShrinkAfterEncodeCalls++;
-    if (fullRes.image == null) {
-      return fullRes; // identity path: rgba IS the publish input
-    }
-    debugFullResBytesReleasedEarly++;
-    return (
-      rgba: Uint8List(0),
-      width: fullRes.width,
-      height: fullRes.height,
-      image: fullRes.image,
-      // WP6: the handle must survive the shrink -- `_finishOffLane`'s release
-      // site reads `decode.fullRes`, but a dropped field here would still be a
-      // silent divergence between the two records. Since T7 (SR-3) it is
-      // normally ALREADY null on this branch: the rotated path returns its
-      // slot at the materialize point, so `decodedRgbaToOrientedFullRes` sets
-      // the field to null. The pass-through stays because this function must
-      // not be the place that decides ownership.
-      releaseNative: fullRes.releaseNative,
-      // Reached only when `image != null`, i.e. the rotated path, whose record
-      // already reports no native backing. Passed through for the same reason
-      // as `releaseNative`: this function must not be the place that decides
-      // ownership. Note `rgba` is emptied above, so a non-zero address here
-      // would describe pixels this record no longer carries.
-      nativeAddress: fullRes.nativeAddress,
-      nativeKeepAlive: fullRes.nativeKeepAlive,
-      nativeBytes: fullRes.nativeBytes,
-    );
-  }
-
-  final FrameHook? _frameHook;
-  final int _publicationsPerFrame;
-
-  /// Owns every full-size publication's TIMING, so codec-completion work does
-  /// not arrive as one clump behind one navigation event. The selected item
-  /// stays exempt, so first-paint latency for the photo the user is looking
-  /// at is unchanged.
-  ///
-  /// `late final` rather than an initialiser-list entry: the `isSelected`
-  /// predicate reads [_selectedId], and an initialiser list cannot touch
-  /// `this` (same reason [_tierTwo] is lazy).
-  late final PublicationPacer _pacer = PublicationPacer(
-    scheduleFrameCallback: _frameHook,
-    perFrame: _publicationsPerFrame,
-    // SIZED FROM THE WINDOW, not left at the unit's default of 4: the pacer's
-    // overflow rule drops the highest-rank entry outright, and pacing is about
-    // WHEN a registration lands, never about whether it lands.
-    maxQueued: _retention.before + _retention.after + 1,
-    // mem8 T9 (SR-5): the BYTE half of the per-frame budget, which until now
-    // sat at the parameter's unbounded default in production. `maxQueued`
-    // above is a COUNT: at a window of 9 it admits up to 9 full-res frames,
-    // ~864 MB, and the count budget cannot tell a 200 KB thumbnail
-    // registration from a ~97 MB full-frame GPU upload (chain audit B8). This
-    // bounds the per-frame UPLOAD BURST at ~2 full-res frames.
-    //
-    // What it does NOT do (2026-09-12 user ruling, option A -- do not let this
-    // comment drift back): it does not cap PARKED bytes. Parked depth is still
-    // bounded by `maxQueued` as a count, so the pathological parked total is
-    // unchanged; deferring a publication can only make an entry stay parked
-    // LONGER. Parked bytes are REPORTED (`debugPacerMaxQueuedBytes`), never
-    // capped. The spec's "864 MB -> ~192 MB saving" claim is RETIRED.
-    //
-    // The selected item is unaffected: `submit`'s exempt branch returns before
-    // the queue, so the user's own item is charged against neither budget
-    // (pinned by TC-1291).
-    // mem8 T15a, family B: the DISPLAY constant, not the decode-output one.
-    // Every cost charged against this quota is a `ui.Image` upload at 4 B/px
-    // (`tier_two_scheduler.dart:270`, `:323`), which does not move with the
-    // decode format. Sharing the decode constant would have shrunk this quota
-    // ~2.7x the moment T15b re-derives it, silently, with no test failing.
-    perFrameBytes: 2 * kNominalFullFrameDisplayBytes,
-    // Deliverable 3: only the selected item may publish synchronously, and
-    // that is now the pacer's rule rather than the call site's promise.
-    isSelected: (id) => id == _selectedId,
-  );
-
-  /// mem8 T9 (SR-5), Step 9.3: the pacer's parked-byte high-water mark.
-  /// REPORTS only -- nothing caps parked bytes (2026-09-12 ruling, option A).
-  @visibleForTesting
-  // ignore: invalid_use_of_visible_for_testing_member
-  int get debugPacerMaxQueuedBytes => _pacer.debugMaxQueuedBytes;
-
-  /// The pacing seam handed to every UI-isolate compositing step (contract
-  /// deliverable 2). Held as a field only so [debugCompositeGateIsPaced] can
-  /// answer "is production actually paced" without reaching into privates.
-  final CompositeGate _compositeGate;
-
-  @visibleForTesting
-  bool get debugCompositeGateIsPaced =>
-      !identical(_compositeGate, immediateCompositeGate);
-
-  /// Bounds the TRANSIENT full-frame buffers the stage split puts in flight --
-  /// the decoded RGBA, the oriented full-res RGBA and the encoder's input.
-  ///
-  /// [RetentionPolicy.payloadByteBudget] does NOT cover these: it counts
-  /// RETAINED payloads (`photo_payload_cache.dart`), and every buffer here is
-  /// in flight and invisible to it. A per-stage TASK COUNT is not a memory
-  /// bound either, because per-item buffers vary by 5x across a mixed folder.
-  ///
-  /// Sized from the DECODE LANE WIDTH (S1.1, [decodeInflightByteBudget]), never
-  /// from the retention tier: this bounds decode concurrency, and the retention
-  /// tier is a statement about how much decoded data is KEPT.
-  final InflightBytesBudget _inflight;
-
-  /// An explicitly supplied `inflightByteBudget` constructor argument, or null.
-  /// Non-null pins the decode budget for the controller's whole lifetime and
-  /// suppresses the width-derived push (decision D1-c).
-  final int? _explicitInflightByteBudgetOverride;
-
-  /// The machine's total physical memory, or null. Safety ceiling only (D1-a).
-  final int? _physicalMemoryBytes;
-
-  /// The SECOND ledger: frames that have left the decode lane but are still
-  /// alive through encode, publication pacing and the idle-publish wait
-  /// (S1.3, decision D1-d).
-  ///
-  /// Separate from [_inflight] rather than a reduced charge against it, because
-  /// the frame is demonstrably still alive -- reducing the charge would make
-  /// the ledger report less than the live byte count, and the ledger's only job
-  /// is to state live transient bytes truthfully. It never refuses; every
-  /// charge against it is the REAL post-decode size.
-  final InflightBytesBudget _encodePublishTailBytes;
-
-  /// Every transient full-frame byte this controller accounts for, across BOTH
-  /// ledgers.
-  ///
-  /// The sum, not the decode ledger alone: roughly a dozen existing tests poll
-  /// this to zero as their quiescence condition before teardown, and after
-  /// S1.3 a decode-only reading reaches zero while an encode tail is still in
-  /// flight -- those waits would keep passing while silently ceasing to wait
-  /// for anything.
-  @visibleForTesting
-  int get debugInflightBytes =>
-      _inflight.inFlightBytes + _encodePublishTailBytes.inFlightBytes;
-
-  /// Every byte ledger this controller owns, read in ONE place.
-  ///
-  /// Exists for the WP0.2 attribution capture, whose whole point is reporting
-  /// the ledgers TOGETHER: reading them through five separate getters samples a
-  /// moving quantity at five different instants, and the resulting table would
-  /// not describe any state the app was ever actually in.
-  ///
-  /// Read-only. Deliberately does NOT reach for the Flutter image cache or the
-  /// ceyx native buffer pool -- those are not this controller's ledgers, and
-  /// the capture harness reads them from their own owners. (The ceyx pool
-  /// reports a live ADDRESS COUNT, not bytes; anything presenting it as a byte
-  /// figure has to multiply by the fixed buffer size and say so.)
   @visibleForTesting
   MemoryLedgerSnapshot get debugMemoryLedgerSnapshot => MemoryLedgerSnapshot(
     decodeInflightBytes: _inflight.inFlightBytes,
-    encodePublishTailBytes: _encodePublishTailBytes.inFlightBytes,
     retainedPayloadBytes: _cache.totalByteCost,
     retainedPayloadByteBudget: _cache.byteBudget,
     decodeInflightByteBudget: _inflight.maxBytes,
-    payloadCachePixelEntryCount: _cache.pixelEntryCount,
-    payloadCachePixelByteTotal: _cache.pixelByteTotal,
-    payloadCacheEncodedByteTotal: _cache.encodedByteTotal,
   );
 
-  /// How many lane dispatch attempts the BYTE budget refused (WP2). Zero means
-  /// the gate never engaged, which is what distinguishes "the queue drained
-  /// because the budget was never binding" from "the budget refused work and
-  /// the queue still drained" in the deadlock regression.
-  int get debugByteBlockedPumps => _decodeLane.debugByteBlockedPumps;
-
-  /// How many admissions were CORRECTED from the pre-decode nominal estimate to
-  /// the real frame size (AC2). Zero means the re-accounting seam never ran.
-  @visibleForTesting
-  int get debugAdmissionAdjustmentCount =>
-      _decodeLane.debugAdmissionAdjustmentCount;
-
-  /// The lane priority [id]'s payload task is currently queued at, or null.
-  /// Exposed so G-027's demotion hazard is asserted directly (TC-436).
-  @visibleForTesting
-  int? debugLanePendingPriorityFor(String id) =>
-      _decodeLane.pendingPriorityOf((LaneTaskKind.payload, id));
-
-  /// The lane's queue roster (WP7): the "queue before/after a window move"
-  /// the pruning ACs assert against.
-  @visibleForTesting
-  List<LaneKey> get debugPendingKeys => _decodeLane.debugPendingKeys;
-
-  /// Count of content-probe (file IO) calls launched by [_probeWindowItem],
-  /// i.e. once per window slot per navigation pass that reaches the probe
-  /// (fast-path resolutions in [_earlyResolve] do not count). Phase 6's real
-  /// saving -- one probe chain per window slot per superseded event never
-  /// launched at all -- has no seam that discriminates it at the lane layer
-  /// (parking-lot item 3, docs/logs/2026-09-06/phase5-6-baton-for-next-worker.md
-  /// §6): the lane's post-burst state is identical with or without
-  /// coalescing, so this counter is the only observable that can tell the two
-  /// apart. Zero behavior change: read-only, incremented alongside the
-  /// existing probe call.
-  @visibleForTesting
-  int debugProbeInvocationCount = 0;
-
-  /// Count of tier-2 catch-up re-enqueues issued so far (see
-  /// [TierTwoScheduler.debugCatchUpEnqueueCount]). Proves the sweep actually
-  /// fired at least once, which TC-984's merged-order assertions cannot: they
-  /// would pass identically if the sweep never ran and navigation alone
-  /// produced the ruled order.
-  @visibleForTesting
-  int get debugCatchUpEnqueueCount =>
-      _tierTwoScheduler.debugCatchUpEnqueueCount;
-
-  /// Count of band-entry promotions that bought a decode of the ORIGINAL
-  /// FILE (see [TierTwoScheduler.debugBandEntryFileDecodeCount]). AC-3's
-  /// steady-state expectation is zero.
-  @visibleForTesting
-  int get debugBandEntryFileDecodeCount =>
-      _tierTwoScheduler.debugBandEntryFileDecodeCount;
-
-  /// Count of tier-2 full-resolution publishes served by DECODING THE q70
-  /// PAYLOAD (see [TierTwoScheduler.debugPayloadDecodePublishCount]). Spec
-  /// R2's single route; incremented, never reset.
-  @visibleForTesting
-  int get debugPayloadDecodePublishCount =>
-      _tierTwoScheduler.debugPayloadDecodePublishCount;
-
-  /// The retained payload object for [id], for the residency tests. Read-only.
-  @visibleForTesting
-  SourcePayload? debugPayloadFor(String id) => _cache.peek(id);
-
-  @visibleForTesting
-  int get debugDeferredCompletedCount => _deferredEncoder.debugCompletedCount;
-
-  @visibleForTesting
-  int get debugDeferredAbandonedCount => _deferredEncoder.debugAbandonedCount;
-
-  /// Detail-path production claims, keyed by BARE photo id.
-  ///
-  /// Same membership at every instant as the bare `Set<String>` of in-flight
-  /// ids it replaces; the addition is an owner tag and an assertion at each
-  /// hand-off. Thumbnail loads live in the sidebar's own set and deliberately
-  /// do not appear here.
-  final PayloadClaimRegistry _claims = PayloadClaimRegistry();
-
-  // ---------------------------------------------------------------------------
-  // PHASE 5 -- per-item payload state.
-  //
-  // One [PayloadStateNotifier] per id a view has asked about, NEVER one per id
-  // in the folder: entries are created on demand by [stateFor] and disposed by
-  // the retention sweep ([_sweepPayloadStates]), so the map's size is bounded
-  // by the retention union rather than by the folder (plan risk R7).
-  //
-  // This is a NOTIFICATION channel, not a second source of truth: every write
-  // below sits at a site that already had a landing (`_cache.put`, the
-  // permanent-miss latch, the claim). [_derivedStateFor] recomputes the value
-  // from the same containers, so a notifier created after the fact can never
-  // disagree with the cache.
-  // ---------------------------------------------------------------------------
-  final Map<String, PayloadStateNotifier> _payloadStates = {};
-
-  /// [id]'s payload readiness, for a view to listen to instead of rebuilding
-  /// on the app-wide notification.
-  ///
-  /// Created on demand and re-created after eviction, so a caller that keeps
-  /// listening across a retention sweep sees a disposed (silent) notifier and
-  /// the NEXT read returns a fresh one at [PayloadStage.absent] -- never a
-  /// throw. Views receive STATE only; providers are still built exclusively by
-  /// this class's two factories (plan risk R1).
-  ValueListenable<PayloadState> stateFor(String id) => _notifierFor(id);
-
-  PayloadStateNotifier _notifierFor(String id) {
-    return _payloadStates.putIfAbsent(
-      id,
-      () => PayloadStateNotifier(_derivedStateFor(id)),
-    );
-  }
-
-  /// The truth as of right now, read off the same containers the getters use.
-  /// A notifier is born with this rather than with `absent` so a widget that
-  /// starts listening to an item that landed BEFORE it was built paints the
-  /// photo instead of a spinner.
-  PayloadState _derivedStateFor(String id) {
-    if (_permanentMisses.contains(id)) {
-      return const PayloadState(stage: PayloadStage.failed);
-    }
-    if (_cache.contains(id)) {
-      return PayloadState(
-        stage: _tierTwo.isReady(id)
-            ? PayloadStage.tierTwoReady
-            : PayloadStage.payloadReady,
-      );
-    }
-    if (_claims.isHeld(id)) {
-      return const PayloadState(stage: PayloadStage.decoding);
-    }
-    return const PayloadState.absent();
-  }
-
-  /// Moves [id] FORWARD to [stage]. Never backwards, and never out of
-  /// [PayloadStage.failed] -- only [reset] (which disposes every notifier)
-  /// clears that. A no-op when no view has asked about [id]: the state is
-  /// derived on first [stateFor] anyway, so materialising a notifier here
-  /// would grow the map for items nobody is watching.
-  void _markStage(String id, PayloadStage stage) {
-    _progress.markSettled();
-    final notifier = _payloadStates[id];
-    if (notifier == null) return;
-    final current = notifier.value;
-    if (current.stage == PayloadStage.failed) return;
-    if (stage != PayloadStage.failed && stage.index <= current.stage.index) {
-      return;
-    }
-    notifier.trySetValue(current.copyWith(stage: stage));
-  }
-
-  /// The ONE place a stage may move BACKWARDS, and the ONE place a full-size
-  /// readiness change reaches a notifier.
-  ///
-  /// Two callers, one rule: [PhotoPayloadCache] evicts under byte pressure
-  /// without asking whether the id is still retained, and [TierTwoRegistry]
-  /// reports every landing, eviction and failure of a full-size entry
-  /// (`onStateChanged`). [_markStage] is forward-only by design (a landing must
-  /// never be un-landed by a late arrival), which is why neither can go
-  /// through it: instead this recomputes the item's state from the same
-  /// containers a notifier born right now would read, so the observable state
-  /// stays a FUNCTION of the containers rather than a second opinion. A
-  /// permanently-missing item is untouched -- `failed` is terminal until
-  /// `reset()`, which [_derivedStateFor] already encodes.
-  ///
-  /// Per id, synchronous, event-driven: no sweep over the notifier map and no
-  /// timer. Before 2026-10-04 full-size readiness reached the notifiers only
-  /// through a window-wide refresh wrapped around ONE of the publish paths'
-  /// callbacks, so a landing from the payload-completion path never ticked the
-  /// viewer (the double-skip defect, memory.md AD-072).
-  ///
-  /// Runs synchronously inside `_cache.put` or a registry mutation: it touches
-  /// [_payloadStates] only and never calls back into either's mutating API.
-  void _refreshPayloadState(String id) {
-    _progress.markSettled();
-    final notifier = _payloadStates[id];
-    if (notifier == null) return;
-    notifier.trySetValue(_derivedStateFor(id));
-  }
-
-  /// Disposes and drops every notifier whose id has left the retention union.
-  ///
-  /// THE lifetime rule (plan risk R7): notifiers are disposed here and nowhere
-  /// else on the steady-state path, so a widget listening to an id inside the
-  /// union can never meet a disposed notifier. Called from
-  /// [_republishEvictionPriority], which both contributors to the union (the
-  /// navigation pass and the sidebar's demand change) already call whenever
-  /// their half changes. Only the viewer and its neighbour photos read these
-  /// notifiers, and their ids are in the navigation window.
-  void _sweepPayloadStates() {
-    if (_payloadStates.isEmpty) return;
-    final keep = _retentionIds;
-    _payloadStates.removeWhere((id, notifier) {
-      if (keep.contains(id)) return false;
-      notifier.dispose();
-      return true;
-    });
-  }
-
-  void _disposeAllPayloadStates() {
-    for (final notifier in _payloadStates.values) {
-      notifier.dispose();
-    }
-    _payloadStates.clear();
-  }
-
-  // Callbacks from callers who selected an item while its load was already in
-  // flight (started by a previous preload pass). Flushed once the in-flight
-  // load completes so the UI never strands on a permanent spinner.
-  final Map<String, List<VoidCallback>> _pendingPreviewNotifies = {};
-
-  // The navigation demand: the current retention window (-3..+5 on the floor
-  // rung; wider forward-only on balanced/generous, see retention_policy.dart).
-  // Async source completions
-  // re-check membership before writing, so a late arrival cannot resurrect an
-  // item the user has already navigated away from.
-  Set<String> _navRetentionIds = {};
-
-  // The union of the navigation demand and the SIDEBAR's demand
-  // ([SidebarThumbnailController.payloadDemand] -- rows of the visible range
-  // +/- thumbnailPrefetchMargin that have no tile and are not unreadable).
-  //
-  // USER RULING 2026-08-30 (contract D5, "捲動亦填充 payload"): scrolling fills
-  // the payload cache too, so the sidebar is a second contributor to WHAT IS
-  // RETAINED. It is deliberately NOT a second budget or a second eviction
-  // rule -- D4's "one retention rule for every file type" is untouched; only
-  // the membership question gained a contributor.
-  //
-  // A getter, not a third stored set, so the two contributors can never
-  // disagree with what the cache is actually asked to retain.
-  Set<String> get _retentionIds =>
-      _navRetentionIds.union(_sidebar.payloadDemand);
+  /// Ids whose payloads the cache may keep: the navigation window plus the
+  /// sidebar window.
+  Set<String> get _retentionIds => {
+    ..._navDistance.keys,
+    ..._sidebar.windowRanks.keys,
+  };
 
   @visibleForTesting
   Set<String> get debugRetentionIds => _retentionIds;
 
-  // Near-to-far eviction order, kept split by contributor for the same reason
-  // the sets are: republished whenever either changes.
-  List<String> _navPriorityIds = [];
-
-  /// Navigation ids near-to-far FIRST, then sidebar-only ids in the sidebar's
-  /// own nearest-first order (INV-38).
-  ///
-  /// `PhotoPayloadCache._pickVictim` evicts from the FAR end, so a
-  /// whole-folder scroll evicts its own oldest, farthest tiles long before it
-  /// touches anything near the selection -- which is what makes "scrolling
-  /// fills the cache" safe against the -3..+N guarantee.
-  List<String> _evictionPriorityOrder() {
-    final seen = <String>{};
-    final order = <String>[];
-    for (final id in _navPriorityIds) {
-      if (seen.add(id)) order.add(id);
-    }
-    for (final id in _sidebar.payloadDemandOrder) {
-      if (seen.add(id)) order.add(id);
-    }
-    return order;
-  }
-
-  void _republishEvictionPriority() {
-    _cache.setEvictionPriority(_evictionPriorityOrder());
-    // PHASE 5: the union just changed, and this is the ONE place both of its
-    // contributors report a change from. Notifier lifetime is therefore tied
-    // to exactly the set this line publishes, not to a second opinion about
-    // what is retained.
-    _sweepPayloadStates();
-  }
-
-  // The viewport's decode target (physical pixels), reported by the view. It
-  // sizes the long edge asked of [PhotoSource] and nothing else: there is no
-  // viewport-resolution decode any more (memory.md AD-072).
-  int? _viewportWidth;
-  int? _viewportHeight;
-
-  // Full-size (tier-2) decode precache over the full-resolution band.
-  //
-  // All tier-2 bookkeeping -- which id holds an entry, for which payload
-  // object, has its decode finished, did its upgrade already fail -- lives in
-  // [TierTwoRegistry]; all tier-2 SCHEDULING -- the band, the 250ms
-  // navigation debounce, the sequential decode queue, the full-res upgrade and
-  // the payload-decode publish -- lives in [TierTwoScheduler]. They are two units
-  // and not one: the readiness conjunction was extracted away from scheduling
-  // state on purpose (AD-027) and must not be re-joined to it.
-  //
-  // `_cache` and `_source` are final and initialised in the initialiser list,
-  // so binding `peek` as a tear-off and reading `_source.dngDecoder` from these
-  // field initialisers is safe.
-  late final TierTwoRegistry _tierTwo = TierTwoRegistry(
-    currentPayloadFor: _cache.peek,
-    // Every full-size landing, eviction and failure re-derives that item's
-    // notifier -- the structural fix for the double-skip defect.
-    onStateChanged: _refreshPayloadState,
-  );
-
-  /// The deferred full-size residency path (compressed-residency v2 Task 3).
-  ///
-  /// Lazy for the same reason [_tierTwo] is: every closure below reads `this`,
-  /// and an initialiser list cannot. `awaitIdleSlot` is the controller's
-  /// EXISTING composite gate -- in production that is
-  /// `IdlePublishScheduler.awaitSlot` (wired in `app_state.dart`), in tests
-  /// `immediateCompositeGate`, which is what keeps these jobs on a bounded,
-  /// wall-clock-free schedule under `flutter test`.
-  /// See the `deferredEncodeDecoder` constructor parameter. Non-null in
-  /// production; null means every deferred job abandons before decoding.
-  final DngFullDecoder? Function()? _deferredEncodeDecoder;
-
-  /// What the deferred residency job will actually get when it asks for a
-  /// decoder, resolved through the very supplier the job holds.
-  ///
-  /// Exists so the production-wiring pin can assert on THIS object rather than
-  /// on a copy of `app_state.dart`'s argument list.
+  /// Ids holding a full-size ImageCache entry (queue-3 output).
   @visibleForTesting
-  DngFullDecoder? get debugDeferredEncodeDecoder =>
-      _deferredEncodeDecoder?.call();
+  Set<String> get debugTierTwoKeyIds => _tierTwo.keyIds;
 
-  late final DeferredFullSizeEncoder _deferredEncoder = DeferredFullSizeEncoder(
-    lane: _decodeLane,
-    dngDecoder: _deferredEncodeDecoder ?? () => null,
-    encoder: _source.payloadEncoder,
-    pointerEncoder: _source.pointerPayloadEncoder,
-    exifOrientationFor: (id) => _exifOrientations[id],
-    currentPayloadFor: _cache.peek,
-    isRetained: (id) => _retentionIds.contains(id),
-    onEncoded: _replaceRetainedPayload,
-    awaitIdleSlot: _compositeGate,
-  );
-  late final TierTwoScheduler _tierTwoScheduler = TierTwoScheduler(
-    registry: _tierTwo,
-    lane: _decodeLane,
-    currentPayloadFor: _cache.peek,
-    fullSizeProviderFor: _fullSizeProviderForPayload,
-    ensurePayload: _ensurePayload,
-    dngDecoder: () => _source.dngDecoder,
-    exifOrientationFor: (id) => _exifOrientations[id],
-    // Band members shown through a display surface get no tier-2 entry.
-    shownOnDisplaySurface: (id) => _surfaceBand.covers(id),
-    navigationDebounce: _navigationDebounce,
-    createTimer: _signallingTimer,
-    compositeGate: _compositeGate,
-    // Contract deliverable 2: tier-2 full-resolution publishes now go
-    // through the controller's ONE pacer instance, not a second pacing
-    // mechanism. `PublicationPacer.submit`'s signature is exactly
-    // `TierTwoScheduler`'s `PublishPacer` shape, so this is the pacer's own
-    // method, not a wrapper.
-    publishPacer: _pacer.submit,
-  );
-
-  // Items no source could produce anything for (corrupt/truncated/unsupported,
-  // or a RAW decode failure whose legacy fallback also failed). Without this
-  // the view cannot tell "not loaded yet" from "will never load" and spins
-  // forever; it also stops every pass re-asking for an answer that cannot
-  // change. Cleared only by [reset] (i.e. a folder reload).
-  //
-  final Set<String> _permanentMisses = {};
-
-  // D3 subset of [_permanentMisses]: the specific reason was "no native RAW
-  // decoder on this platform", not a genuine decode/read failure. See
-  // [isNoNativeDecoder].
-  final Set<String> _noNativeDecoderMisses = {};
-
-  // id -> EXIF orientation, written by the content probe (and, only for files
-  // the probe could not measure, by the bridge's rung-2 answer).
-  //
-  // This is what lets a serial-lane task hand `loadExpensive` an orientation
-  // without a single further bridge or loader call: the same walk that decided
-  // the lane already read IFD0 (invariant I6). Like the cost memo
-  // it lives for the whole folder -- an item evicted from the retention window
-  // and navigated back to must not have to buy its orientation twice -- so it
-  // is cleared only by [reset].
-  final Map<String, int> _exifOrientations = {};
-
-  // The PREVIEW path's own generation, bumped by every [preloadImages] call
-  // and by [reset]. It is deliberately separate from the sidebar's own batch
-  // generation, which counts sidebar batches: a running preview pass awaits its priority
-  // load and then its whole window, and by the time it resumes the user may
-  // have navigated on or reloaded the folder -- at which point everything it
-  // was about to do (above all, rescheduling the
-  // tier-2 debounce timer) belongs to a window that no longer exists.
-  // Re-checked after every await, per invariant I4.
-  int _previewGeneration = 0;
-
-  /// Which FOLDER the currently-wanted work belongs to. Bumped ONLY by
-  /// [reset] and [dispose].
-  ///
-  /// Deliberately NOT [_previewGeneration], which counts navigation passes and
-  /// is bumped on every window walk (`++_previewGeneration` in the preview
-  /// pass): gating payload completion on that counter would discard every load
-  /// started before the user's next arrow key, i.e. almost all of them. A
-  /// folder switch is the only event that makes an in-flight payload's whole
-  /// bookkeeping — cost memo, cache write, permanent-miss latch — belong to
-  /// state that no longer exists.
-  ///
-  /// Why it must exist at all: no FFI decode is cancellable, so [reset] cannot
-  /// stop an in-flight expensive load; it can only clear the maps the load is
-  /// about to write into. Without this gate, a decode started for the OLD
-  /// folder lands after `reset()` has cleared `_permanentMisses` and writes
-  /// into the NEW folder's state. Because [PhotoItem.id] is a user-controlled
-  /// FILENAME (the collision class documented in decode_lane.dart), a
-  /// same-named file in the new folder would be latched "unreadable for this
-  /// session" by a failure that had nothing to do with it.
-  int _folderGeneration = 0;
-
-  /// Monotonic, bumped by every window move (WP7). A decode that started
-  /// under an older value has its downstream stages (encode + publish)
-  /// skipped once it returns, if the item is also no longer in the retention
-  /// window -- a SECOND gate alongside the folder gate in
-  /// [_completeOutcome], not a widening of it (that one guards the
-  /// permanent-miss latch and must keep its exact "different folder"
-  /// meaning).
-  int _windowGeneration = 0;
-
-  /// How many in-flight decodes had their downstream stages (encode +
-  /// publish) skipped because the window moved past them (WP7).
   @visibleForTesting
-  int debugCancelledDownstreamCount = 0;
+  SourcePayload? debugPayloadFor(String id) => _cache.peek(id);
 
-  /// How many times [_shrinkAfterEncode] ran. Zero on the planar-encode path,
-  /// where the outcome carries no `fullRes` (q70-decouple R1).
   @visibleForTesting
-  int debugShrinkAfterEncodeCalls = 0;
+  SourcePayload? payloadFor(String? id) => _cache.peek(id);
 
-  /// How many still-pending (not yet dispatched) lane entries were dropped by
-  /// a window move (WP7).
-  @visibleForTesting
-  int debugPrunedQueuedCount = 0;
-
-  /// `debugDisposed` read directly off the `ui.Image` handle the MOST
-  /// RECENT downstream-skip (WP7, N3) disposed, or `null` if no skip has run
-  /// yet. Pins the dispose call itself (mutation-probe verified 2026-09-06):
-  /// asserting only "no publish"/"encoder not called" stays green even if
-  /// the `dispose()` call is deleted, since a skip publishes nothing either
-  /// way.
-  @visibleForTesting
-  bool? debugLastSkippedImageDisposed;
+  int get debugDisplayedRedecodeCount => _tierTwo.displayedRedecodeCount;
 
   int get _longEdge {
     final width = _viewportWidth;
@@ -1057,211 +458,259 @@ class ImagePreloadController {
     return math.max(width, height);
   }
 
-  /// The retained payload for [id], whatever kind it is. The view's single
-  /// "is there something to paint" question (design §3.5).
-  ///
-  /// Test-only visibility marker: production code reads payloads through the
-  /// provider getters below, not this. Kept public (no `@visibleForTesting`
-  /// enforcement failure) because 14 test call sites use it directly.
-  @visibleForTesting
-  SourcePayload? payloadFor(String? id) => _cache.peek(id);
-
-  /// Encoded bytes for [id], or null when the item is not byte-backed (a RAW
-  /// item retains pixels instead) or nothing is retained.
+  /// Encoded bytes of [id]'s full-size payload, or null.
   Uint8List? imageBytesFor(String? id) {
     final payload = _cache.peek(id);
     return payload is EncodedPayload ? payload.bytes : null;
   }
 
-  /// The full-resolution tier-2 provider for [id], for EITHER tier-2 family
-  /// (pixel-backed [RawFullResImage] or encoded-payload `MemoryImage`), or
-  /// null when there is no resident full-resolution entry for the item's
-  /// current payload.
-  ///
-  /// This must NOT be rebuilt at the display site:
-  /// every tier-2 key IS its own provider, so the object handed out here is
-  /// the very object the controller registered as the ImageCache key.
-  /// Resolving it while [isFullSizeReady] is true is a plain cache hit --
-  /// `loadImage` is never reached, so [RawFullResImage]'s one-shot nature is
-  /// never exercised on the display path (design §2.3).
+  /// The queue-1 output for [id]: at most one exists, for the main photo.
+  ScreenOutput? screenOutputFor(String? id) {
+    final output = _screenOutput;
+    return output != null && output.id == id ? output : null;
+  }
+
+  /// The queue-3 provider for [id], or null when its image is not resident
+  /// for the current payload.
   ImageProvider? fullResProviderFor(String? id) =>
       id == null ? null : _tierTwo.fullResProviderFor(id);
 
-  /// The ids that currently hold a tier-2 ImageCache entry, both payload kinds.
-  /// The dual-window property under test is exactly "this set == the +/-2 band"
-  /// (AC-M5-2).
-  @visibleForTesting
-  Set<String> get debugTierTwoKeyIds => _tierTwo.keyIds;
-
-  SourcePayload? thumbnailPayloadFor(String id) =>
-      _sidebar.thumbnailPayloadFor(id);
-
-  /// Bytes held by sidebar tiles outside the window. Exists so INV-MEM is an
-  /// asserted acceptance condition (TC-374) rather than an estimate in prose.
-  @visibleForTesting
-  int get debugThumbnailRetentionAreaByteCost =>
-      _sidebar.retentionAreaByteCost;
-
-  /// True when [id] could not be produced by any source and never will be in
-  /// this session. The view shows an error instead of a spinner.
-  bool hasFailed(String? id) => id != null && _permanentMisses.contains(id);
-
-  /// D3 (docs/logs/2026-08-26/raw-support-contract.md): true when [id]'s
-  /// permanent miss is specifically "this platform has no native RAW
-  /// decoder", distinct from every other permanent-miss cause (a genuinely
-  /// unreadable file, a throwing decoder, or a D2 browse-only RAW with no
-  /// embedded preview). See [_ensurePayload]'s disambiguation comment for why
-  /// this is decidable without [PhotoSource] carrying an extra field: with no
-  /// decoder configured, the decoder-throws arm can never run, so this
-  /// specific outcome shape is unambiguous. A view MAY use this to show
-  /// "cannot decode on this platform" instead of a generic error; it is
-  /// always a subset of [hasFailed].
-  bool isNoNativeDecoder(String? id) =>
-      id != null && _noNativeDecoderMisses.contains(id);
-
-  /// The [kNoNativeDecoderCode] failure code for [id] when
-  /// [isNoNativeDecoder] is true, else null. Exists so a caller does not have
-  /// to hand-carry the string constant itself.
-  String? noNativeDecoderCodeFor(String? id) =>
-      isNoNativeDecoder(id) ? kNoNativeDecoderCode : null;
-
-  /// Whether the full-size (tier-2) decode for [id] has COMPLETED and the
-  /// resulting ImageCache entry is still resident for the item's CURRENT
-  /// payload. The four-term conjunction (round-2 BLOCKER 1 + BLOCKER 3) now
-  /// lives in exactly one place -- see [TierTwoRegistry.isReady].
   bool isFullSizeReady(String id) => _tierTwo.isReady(id);
 
-  /// Publishes that created a second texture for a displayed image
-  /// (D5 probe `displayed_redecodes`); see
-  /// [TierTwoRegistry.displayedRedecodeCount].
-  int get debugDisplayedRedecodeCount => _tierTwo.displayedRedecodeCount;
+  /// The queue-4 row image of [id] (the store's own handle: paint a clone).
+  ui.Image? thumbnailImageFor(String id) => _sidebar.rowImageFor(id);
 
-  /// R4 (q70-decouple, 2026-09-29): the bytes a DEFERRED decode really holds
-  /// between the decode and the release inside `encodePhase`.
-  ///
-  /// The PLANAR frame, and nothing else. Its rgba8 destination used to be
-  /// charged alongside it because `_encodeThenUpconvert` held both at once
-  /// inside one converter call; that call is gone (T1), so charging for it
-  /// reserved ~27% of the ledger against a buffer that is never allocated.
-  ///
-  /// Read off the frame rather than recomputed: `w*h*1.5` open-coded here
-  /// would disagree with a pooled slot whose capacity exceeds the tight
-  /// figure, and the ledger must bound what is really held.
-  @visibleForTesting
-  static int? deferredPlanarBytes(SourceDecode decode) =>
-      decode.pendingPlanarEncode?.frame.rgba.lengthInBytes;
+  /// [id]'s payload axes and display readiness, for a view to listen to.
+  ValueListenable<PhotoState> stateFor(String id) => _states.listenable(id);
 
+  /// True when [id]'s file is unreadable for this folder session.
+  bool hasFailed(String? id) =>
+      id != null && _states.full(id) == PayloadAxis.failedPermanent;
+
+  /// Folder switch: every queue, state, payload, tile, image and memo of the
+  /// folder being left goes; a running job drops its result.
   void reset() {
-    // PHASE 6: a queued pass belongs to the folder being left. Dropping the
-    // record is the cancellation -- the scheduled microtask still runs and
-    // finds nothing, which is cheaper and less error-prone than trying to
-    // unschedule it.
     _pendingIntent = null;
-    _cache.clear();
-    // PHASE 5: a folder reload is the ONLY thing that clears a `failed`
-    // state, and it clears it by ending the notifier's life -- the next
-    // [stateFor] builds a fresh one from the (now empty) containers.
-    _disposeAllPayloadStates();
-    _sidebar.reset();
-    _claims.clear();
-    _pendingPreviewNotifies.clear();
-    _navRetentionIds = {};
-    _navPriorityIds = [];
-    _decodeLane.clearPending();
-    _deferredEncoder.reset();
-    _encodeStage.clear();
-    _pacer.clear();
-    _inflight.clear();
-    // BOTH ledgers, or an unawaited tail release landing after this teardown
-    // would strand bytes across tests (its epoch no-op only protects the
-    // counter, not a charge that was never cleared).
-    _encodePublishTailBytes.clear();
-    _tierTwoScheduler.cancelDebounce();
-    _tierTwo.clear();
-    // Releases every display surface of the folder being left (INV-1).
-    _surfaceBand.reset();
-    _scheduler.reset();
-    // The per-path probe memo must not survive a folder switch, same
-    // lifetime as the prefetch memo reset above.
-    resetFileProbeMemo();
-    _permanentMisses.clear();
-    _noNativeDecoderMisses.clear();
-    _exifOrientations.clear();
-    _previewGeneration++;
-    // A folder switch supersedes every in-flight load. Two halves, and both
-    // are needed: the pool stops DELIVERING old-folder decode results (soft
-    // cancellation -- the only cancellation there is), and the folder gate in
-    // [_completeOutcome] refuses whatever still lands from producers the pool
-    // does not own. Order matters only in that both happen before the first
-    // new-folder load is admitted, which they do: this is synchronous.
+    _bandTimer?.cancel();
+    _bandTimer = null;
     _folderGeneration++;
+    _router.handle(const FolderSwitched());
+    _cache.clear();
+    _sidebar.reset();
+    _tierTwo.clear();
+    _setScreenOutput(null);
+    // Moves the ledger epoch: a running job's late release is a no-op.
+    _inflight.clear();
+    _scheduler.reset();
+    resetFileProbeMemo();
+    _paths.clear();
+    _exifOrientations.clear();
+    _mainId = null;
+    _navDistance = const {};
+    _navPriorityIds = const [];
+    _sidebarStill = false;
+    _encoderUnavailable.value = false;
     decodePoolGenerationSink();
   }
 
-  /// Called by the view whenever the viewport's decode target size is known
-  /// (window logical size x devicePixelRatio). Used only as the long edge asked
-  /// of [PhotoSource].
+  /// Called by the view whenever the viewport's decode target size is known.
   void updateTargetSize(int width, int height) {
     _viewportWidth = width;
     _viewportHeight = height;
   }
 
+  /// The signals are not disposed: a job still in flight may settle after
+  /// this, and notifying a disposed notifier throws.
   void dispose() {
-    // Same reason as [reset]: an unawaited in-flight load must not write into
-    // the maps cleared below.
     _folderGeneration++;
     _pendingIntent = null;
-    _disposeAllPayloadStates();
+    _bandTimer?.cancel();
+    _bandTimer = null;
+    _router.handle(const FolderSwitched());
     _sidebar.dispose();
-    _decodeLane.clearPending();
-    _deferredEncoder.reset();
-    _encodeStage.clear();
-    _pacer.clear();
-    _inflight.clear();
-    // BOTH ledgers, or an unawaited tail release landing after this teardown
-    // would strand bytes across tests (its epoch no-op only protects the
-    // counter, not a charge that was never cleared).
-    _encodePublishTailBytes.clear();
-    _tierTwoScheduler.cancelDebounce();
     _tierTwo.clear();
-    _surfaceBand.dispose();
-    _navRetentionIds = {};
-    _navPriorityIds = [];
+    _setScreenOutput(null);
+    _inflight.clear();
     _cache.clear();
-    // Nothing else to do: no image is owned here. A source still in flight at
-    // teardown resolves into a payload nobody reads and is collected -- it
-    // cannot leak a ~50MB handle, because there is no handle.
+    unawaited(_jobs.dispose());
+  }
+
+  /// File delete / move: only [ids] leave the queues, states and stores.
+  void removePhotos(Set<String> ids) {
+    if (ids.isEmpty) return;
+    _router.handle(FilesRemoved(ids));
+    _forgetContainers(ids);
+    _sidebar.forget(ids);
+  }
+
+  /// Rename / rename-undo (user ruling 2026-12-06, round 4): each photo's
+  /// payload, thumbnail, row image, full-size image, screen output and state
+  /// move from the old id to the new id, with no decode. A job running for
+  /// any involved id drops its result. Call before the reload that lists the
+  /// new names.
+  void remapIds(Map<String, String> oldToNew) {
+    final moves = {
+      for (final e in oldToNew.entries)
+        if (e.key != e.value) e.key: e.value,
+    };
+    if (moves.isEmpty) return;
+    final involved = {...moves.keys, ...moves.values};
+    final payloads = {
+      for (final old in moves.keys) old: ?_cache.peek(old),
+    };
+    final orientations = {
+      for (final old in moves.keys) old: ?_exifOrientations[old],
+    };
+    final screen = _screenOutput;
+    _router.handle(FilesRenamed(moves));
+    _tierTwo.remap(moves);
+    _sidebar.remap(moves);
+    _dropPayloads(involved);
+    _forgetMemos(involved);
+    for (final MapEntry(key: old, value: next) in moves.entries) {
+      final payload = payloads[old];
+      if (payload != null) _cache.put(next, payload);
+      final orientation = orientations[old];
+      if (orientation != null) _exifOrientations[next] = orientation;
+    }
+    final next = screen == null ? null : moves[screen.id];
+    if (screen != null && next != null) {
+      _screenOutput = switch (screen) {
+        SurfaceOutput(:final surface) => SurfaceOutput(next, surface),
+        BytesOutput(:final bytes) => BytesOutput(next, bytes),
+        ImageOutput(:final image) => ImageOutput(next, image),
+      };
+      _screenOutputChanged.fire();
+    } else if (screen != null && involved.contains(screen.id)) {
+      _setScreenOutput(null);
+    }
+  }
+
+  /// Drops [ids] from every store this class owns except the sidebar, and
+  /// from the navigation half of the demand.
+  void _forgetContainers(Set<String> ids) {
+    _dropPayloads(ids);
+    for (final id in ids) {
+      _tierTwo.evict(id);
+    }
+    if (ids.contains(_screenOutput?.id)) _setScreenOutput(null);
+    _forgetMemos(ids);
+  }
+
+  void _forgetMemos(Set<String> ids) {
+    if (ids.contains(_mainId)) _mainId = null;
+    _navDistance = {
+      for (final e in _navDistance.entries)
+        if (!ids.contains(e.key)) e.key: e.value,
+    };
+    _navPriorityIds = [
+      for (final id in _navPriorityIds)
+        if (!ids.contains(id)) id,
+    ];
+    for (final id in ids) {
+      _paths.remove(id);
+      _exifOrientations.remove(id);
+    }
+    _scheduler.forget(ids);
+  }
+
+  /// Removes [ids]' full-size payloads without an eviction event.
+  void _dropPayloads(Set<String> ids) {
+    final dropped = _cache.retainOnly({
+      for (final id in _cache.ids)
+        if (!ids.contains(id)) id,
+    });
+    dropped.forEach(_states.changed);
+  }
+
+  void _setScreenOutput(ScreenOutput? next) {
+    final previous = _screenOutput;
+    if (identical(previous, next)) return;
+    _screenOutput = next;
+    if (previous is ImageOutput) previous.image.dispose();
+    _screenOutputChanged.fire();
+  }
+
+  void Function(String id, Object error, StackTrace stack) _logJobError(
+    String queue,
+  ) => (id, error, stack) => debugPrint(
+    'halcyon.queue.failed|queue=$queue|id=$id|err=${error.runtimeType}|$error',
+  );
+
+  /// Queues 1 and 2 share one ledger and one start order: each one's settle
+  /// pumps the other, then routes the photos that waited for an original
+  /// decode to end.
+  void _originalSettled() {
+    _q1.pump();
+    _q2.pump();
+    _router.originalSettled();
+  }
+
+  Future<SourceCost?> _costFor(String id) async {
+    final path = _paths[id];
+    if (path == null) return null;
+    final probed = await _scheduler.classify(id, path, longEdge: _longEdge);
+    final orientation = probed.exifOrientation;
+    if (orientation != null) {
+      _exifOrientations.putIfAbsent(id, () => orientation);
+    }
+    return probed.cost;
+  }
+
+  void _observe(String id, SourceOutcome outcome, int longEdge) {
+    _scheduler.observe(id, outcome.observedCost, longEdge: longEdge);
+    final orientation = outcome.exifOrientation;
+    if (orientation != null) {
+      _exifOrientations.putIfAbsent(id, () => orientation);
+    }
+  }
+
+  /// Queue 3 or the thumbnail maker could not decode [payload]. Forwarded
+  /// only while it is still [id]'s stored payload: the same broken object is
+  /// reported by both, and a late report on a payload already dropped or
+  /// remade must not count as a second failure.
+  void _reportBrokenPayload(String id, EncodedPayload payload) {
+    if (identical(_cache.peek(id), payload)) _router.reportBrokenPayload(id);
+  }
+
+  Future<EncodedPayload> _shrinkReportingEncoder(EncodedPayload full) async {
+    try {
+      return await _thumbnailShrink(full);
+    } on JpegEncoderUnavailable {
+      _encoderUnavailable.value = true;
+      rethrow;
+    }
+  }
+
+  void _sendDemand() {
+    final ranks = _sidebar.windowRanks;
+    _router.handle(
+      DemandChanged(
+        Demand(
+          mainId: _mainId,
+          navDistance: _navDistance,
+          sidebarRank: ranks,
+          sidebarOnScreen: _sidebar.onScreenIds,
+          sidebarStill: _sidebarStill,
+        ),
+      ),
+    );
+    // Navigation ids near-to-far first, then sidebar-only ids nearest first
+    // (INV-38): the cache evicts from the far end.
+    final sidebarOrder = ranks.keys.toList()
+      ..sort((a, b) => ranks[a]!.compareTo(ranks[b]!));
+    _cache.setEvictionPriority({..._navPriorityIds, ...sidebarOrder}.toList());
   }
 
   // ---------------------------------------------------------------------------
-  // PHASE 6 -- intent coalescing at the scheduler entrance.
-  //
-  // Nine arrow-key events used to buy nine full window passes: nine retention
-  // recomputations, nine eviction republishes, nine sidebar sweeps, and nine
-  // sets of per-slot chains for windows that were already history before their
-  // probes came back. The events are not independent -- each one SUPERSEDES the
-  // last -- so what the pipeline needs from a burst is the FINAL intent, once.
-  //
-  // The entrance therefore records intent and schedules one pass on a
-  // microtask. It is deliberately a microtask and not a timer: no wall-clock
-  // delay is introduced anywhere, so this is upstream of (and invisible to)
-  // both existing debounces -- tier-2's 250ms and the sidebar's 100ms are
-  // untouched, which G-001 and the tier-2 tests still pin.
-  //
-  // Why this is safe for callers that `await` the entrance: the pass microtask
-  // is queued BEFORE the continuation of the returned future, so
-  // `await preloadImages(...)` still resumes with the pass already issued --
-  // exactly the Phase 3 contract ("returns when work has been ISSUED").
+  // Intent coalescing: a burst of navigation and range calls in one turn of
+  // the event loop produces ONE pass, for the last values, on a microtask.
   // ---------------------------------------------------------------------------
 
-  /// The one mutable intent, overwritten by every entrance call and consumed by
-  /// the scheduled pass. Null between passes.
   _PendingIntent? _pendingIntent;
   bool _intentPassScheduled = false;
   int _intentPassCount = 0;
 
-  /// Scheduling passes actually run. The nine-selections-one-pass property is
-  /// asserted on this (plan §3 Phase 6 acceptance bullet 1).
   @visibleForTesting
   int get debugSchedulingPassCount => _intentPassCount;
 
@@ -1277,237 +726,99 @@ class ImagePreloadController {
     _pendingIntent = null;
     if (intent == null) return; // reset()/dispose() dropped it.
     _intentPassCount++;
-    // NAVIGATION FIRST, then the sidebar. Not cosmetic: the sidebar's
-    // re-enqueue guard reads the lane's pending priority for a key
-    // (`isSidebarPriority`, G-027), so issuing the window before the sweep
-    // means the sweep sees navigation's priorities rather than racing them.
     final navItems = intent.navItems;
     final selectedItemId = intent.selectedItemId;
     if (navItems != null && selectedItemId != null) {
-      _issueNavigationPass(
-        items: navItems,
-        selectedItemId: selectedItemId,
-        notifyLoaded: intent.notifyLoaded ?? () {},
-      );
+      _issueNavigationPass(List<PhotoItem>.of(navItems), selectedItemId);
     }
     final thumbItems = intent.thumbItems;
     final startIdx = intent.thumbStartIdx;
     final endIdx = intent.thumbEndIdx;
     if (thumbItems != null && startIdx != null && endIdx != null) {
-      // Snapshot for the same reason as the navigation pass: the caller's list
-      // is live and a folder reload clears it.
-      _sidebar.setRange(List<PhotoItem>.of(thumbItems), startIdx, endIdx);
+      final items = List<PhotoItem>.of(thumbItems);
+      if (items.isNotEmpty) {
+        final first = (startIdx - thumbnailPrefetchMargin).clamp(0, items.length - 1);
+        final last = (endIdx + thumbnailPrefetchMargin).clamp(0, items.length - 1);
+        for (var i = first; i <= last; i++) {
+          _rememberPath(items[i]);
+        }
+      }
+      _sidebar.setRange(items, startIdx, endIdx);
     }
-    // Every pass, navigation-only ones included: a navigation can make a
-    // sidebar payload resident or change the current photo.
-    _sidebar.reconcile();
   }
 
-  /// Records the navigation intent. A burst of calls in one turn of the event
-  /// loop produces ONE pass, for the LAST selection -- see [_runIntentPass].
+  /// Records the navigation intent; returns once the pass is issued.
   Future<void> preloadImages({
     required List<PhotoItem> items,
     required String selectedItemId,
-    VoidCallback? notifyLoaded,
   }) async {
     if (items.isEmpty) return;
     final intent = _pendingIntent ??= _PendingIntent();
     intent.navItems = items;
     intent.selectedItemId = selectedItemId;
-    intent.notifyLoaded = notifyLoaded;
     _scheduleIntentPass();
   }
 
-  /// The window pass itself, unchanged from Phase 3 except that it is now
-  /// reached from [_runIntentPass] instead of directly from the entrance. It
-  /// still contains no await from its first line to its last.
-  void _issueNavigationPass({
+  /// Records the sidebar's VISIBLE range [startIdx]..[endIdx]; the sidebar
+  /// adds its own prefetch margin.
+  Future<void> preloadThumbnails({
     required List<PhotoItem> items,
-    required String selectedItemId,
-    required VoidCallback notifyLoaded,
-  }) {
-    if (items.isEmpty) return;
+    required int startIdx,
+    required int endIdx,
+  }) async {
+    final intent = _pendingIntent ??= _PendingIntent();
+    intent.thumbItems = items;
+    intent.thumbStartIdx = startIdx;
+    intent.thumbEndIdx = endIdx;
+    _scheduleIntentPass();
+  }
 
-    // Snapshot. `items` belongs to the CALLER (AppState hands us its live
-    // photo list), and a folder reload clears that list -- after which
-    // `items.length - 1` is -1 and the window clamp below throws
-    // ArgumentError.
-    //
-    // Since Phase 3 this method itself no longer awaits, so the clamp cannot
-    // be reached across an async gap in THIS frame; the snapshot still stands
-    // because the per-slot chains it launches ([_issueWindowItem]) hold this
-    // list across their own awaits. The aliasing was always the bug: indices
-    // computed from a list that another object may mutate are only ever
-    // accidentally correct.
-    items = List<PhotoItem>.of(items);
+  void _rememberPath(PhotoItem item) {
+    final path = item.bestFileToLoad?.path;
+    if (path != null) _paths[item.id] = path;
+  }
 
-    // This call's generation. Every later navigation event -- and every folder
-    // reload, via [reset] -- supersedes it, so the per-slot chain launched
-    // below re-checks it after its probe, before acting on a window that may
-    // already be history.
-    final generation = ++_previewGeneration;
-
+  void _issueNavigationPass(List<PhotoItem> items, String selectedItemId) {
     final currentIndex = items.indexWhere((item) => item.id == selectedItemId);
     if (currentIndex == -1) return;
-
-    // ONE window, ONE eviction rule, identical for every payload kind (user
-    // decision D4). Anything dropped here would get a NEW payload if it is
-    // loaded again later, so the tier-2 entry decoded for its OLD payload is
-    // orphaned and must be evicted rather than left under a stale id -> key
-    // mapping (round-2 review BLOCKER 1).
-    final neededIds = retentionWindowIds(
-      items,
-      currentIndex,
-      (item) => item.id,
-      before: retention.before,
-      after: retention.after,
-    );
-    _navRetentionIds = neededIds;
-    // The UNION, never the navigation window alone: retaining only the nav
-    // window here would drop every payload the sidebar just filled (plan R-3).
-    for (final id in _cache.retainOnly(_retentionIds)) {
-      _tierTwo.evict(id);
-    }
-    // WP7: bump the window-move generation and drop every still-queued
-    // (not yet dispatched) payload task for an id that just left the window.
-    // The lane body's own `_retentionIds` refusal (below, at dispatch time)
-    // already prevented the DECODE; this removes the entry, its closure and
-    // its pump cycle instead of letting it drain through a refusal, and
-    // flushes any parked `notifyLoaded` the removed body would have fired
-    // (the refusal path does that today; a removed body cannot).
-    _windowGeneration++;
-    _prunePayloadRequests();
-    // The tier-2 id set moves NOW, not when the debounce fires: a serial decode
-    // can land at any moment and its payload publish needs a truthful answer
-    // to "is this item in the full-size window" (see
-    // [TierTwoScheduler.updateWindow]). Nothing about WHEN tier-2 decodes run
-    // changes -- that is still [TierTwoScheduler.schedule]'s debounce.
-    _tierTwoScheduler.updateWindow(items, currentIndex);
-    // Before the tier-2 dispatch below, which asks the band which ids it covers.
-    _surfaceBand.update(items, currentIndex);
-    _selectedId = selectedItemId;
-
-    // PERF-INSTRUMENTATION
-    final wasInFlight = _claims.isHeld(selectedItemId);
-    final wasCached = _cache.contains(selectedItemId);
-    PerfLog.log(
-      'preload.priority.begin|$selectedItemId'
-      '|cached=$wasCached|inFlight=$wasInFlight',
-    );
-    // PHASE 3: the selected item has NO awaited pass of its own any more. It
-    // is issued below at distance 0 -- first in near-to-far order, therefore
-    // first onto the lane and at the lowest (best) rank -- through the same
-    // probe-then-route path every other slot uses, carrying `notifyLoaded`.
-    // The `await _ensurePayload(items[currentIndex], ...)` that used to stand
-    // here made the WHOLE pass wait for a cheap selection's decode+encode
-    // (plan §8-D1: an expensive one never waited, it enqueues and returns), so
-    // the tier-2 arming below sat behind it for no reason.
-    //
-    // The `generation != _previewGeneration` guard that used to follow it went
-    // with it -- guards are only removed together with the await they guarded
-    // (plan risk R4). Every surviving await keeps its guard: the per-slot one
-    // moved into [_issueWindowItem], and `_folderGeneration` is untouched.
-
-    final startIdx = (currentIndex - retention.before).clamp(
+    final startIdx = (currentIndex - _retention.before).clamp(
       0,
       items.length - 1,
     );
-    final endIdx = (currentIndex + retention.after).clamp(0, items.length - 1);
-    // NEAR-TO-FAR, not start-to-end: an expensive item does not load here, it
-    // is ENQUEUED on the serial lane, and the lane's start order is the order
-    // this loop hands it (0, +1, -1, +2, -2, +3, -3, +4, +5 -- user ruling
-    // 2026-08-26). Cheap items are order-insensitive because they all start in
-    // parallel anyway, so one loop serves both kinds.
-    //
-    // The awaits below therefore complete as soon as every cheap load has
-    // landed and every expensive one has been QUEUED. That is deliberate:
-    // tier-2 scheduling must not wait for the lane to drain, or a nine-slot
-    // RAW window would push the full-size decode of the item the user is
-    // looking at behind eight decodes it does not need yet.
-    final nearToFarOrder = _nearToFarIndices(
-      currentIndex,
-      startIdx,
-      endIdx,
-    ).toList();
-    // Eviction rank is NOT the load order: budget eviction drops the id
-    // farthest OUTSIDE the eviction band (-kEvictionBandBefore..
-    // +kEvictionBandAfter) first — -3, then +5, then -2, then +4 — and only then
-    // walks the band itself far-to-near (user ruling 2026-09-03, replacing
-    // the symmetric farthest-from-selection rule of 2026-08-27). Behind-side
-    // ids lose ties because navigation is predominantly forward.
+    final endIdx = (currentIndex + _retention.after).clamp(0, items.length - 1);
+    final navDistance = <String, int>{};
+    for (var i = startIdx; i <= endIdx; i++) {
+      navDistance[items[i].id] = i - currentIndex;
+      _rememberPath(items[i]);
+    }
+    if (_screenOutput != null && _screenOutput!.id != selectedItemId) {
+      _setScreenOutput(null);
+    }
+    _mainId = selectedItemId;
+    _navDistance = navDistance;
     _navPriorityIds = [
-      for (final i in _evictionOrderIndices(currentIndex, nearToFarOrder))
+      for (final i in _evictionOrderIndices(
+        currentIndex,
+        _nearToFarIndices(currentIndex, startIdx, endIdx).toList(),
+      ))
         items[i].id,
     ];
-    _republishEvictionPriority();
-    // Round-1 review blocker 1 (2026-08-30): the classify probe used to be
-    // interleaved with the lane enqueue inside a single concurrent
-    // `_ensurePayload` call per item, so lane arrival order was whichever
-    // probe's `await` happened to land first -- IO-jittered, not the
-    // near-to-far order this loop hands out. Fixed by splitting the pass
-    // into two phases: probe every item first (all the awaiting happens
-    // here, order-independent), then route them -- including every serial
-    // lane enqueue -- synchronously in ONE burst in near-to-far order below,
-    // so the lane always sees the ruled start order regardless of width.
-    // PHASE 3: the two barriers this loop used to raise -- `Future.wait` over
-    // every window probe, then `Future.wait` over every routed load -- are
-    // gone. Each slot is issued as its own unawaited probe-then-route chain
-    // ([_issueWindowItem]); the pass itself contains no await from here to its
-    // end, so tier-2 arming below happens on THIS turn of
-    // the event loop rather than after every window item's file IO.
-    //
-    // The near-to-far walk survives and still decides the rank each slot is
-    // enqueued with (`laneRankForDistance(distance)` inside `_enqueueSerialLoad`).
-    // That rank -- not this loop's completion order -- is what the lane sorts
-    // by, which is why removing the barrier does not re-open the round-1
-    // IO-jitter defect (plan risk R8).
-    // Probes run concurrently, but each slot routes only after the slot before
-    // it in this walk has been routed: the lane starts whatever is pending the
-    // moment it has a free slot, so without this gate IO-jittered probe
-    // completion decides which slots start first at lane width > 1.
-    var routedGate = Future<void>.value();
-    for (final i in nearToFarOrder) {
-      final routeAfter = routedGate;
-      final routed = Completer<void>();
-      routedGate = routed.future;
-      _progress.track(
-        _issueWindowItem(
-          items[i],
-          routeAfter: routeAfter,
-          routed: routed,
-          distance: i - currentIndex,
-          // The selected slot carries the caller's repaint callback; every
-          // other slot notifies through the payload-landing path.
-          notifyLoaded: i == currentIndex ? notifyLoaded : null,
-          generation: generation,
-        ),
-      );
+    _sendDemand();
+    // After the demand moved: a dropped payload is outside every demand, so
+    // it needs no eviction event.
+    for (final id in _cache.retainOnly(_retentionIds)) {
+      _tierTwo.evict(id);
+      _states.changed(id);
     }
-    PerfLog.log('preload.window.end|$selectedItemId'); // PERF-INSTRUMENTATION
-
-    // No generation check here any more, and deliberately so: there is no
-    // await between `++_previewGeneration` at the top of this method and this
-    // line, so `generation == _previewGeneration` holds unconditionally. A
-    // check that cannot fail is worse than no check -- it reads as protection
-    // that is not there. TierTwoScheduler.schedule still CANCELS its debounce
-    // before re-arming, so a later pass overwrites this arming rather than
-    // racing it. Per-item notifiers are NOT this callback's business: the
-    // registry's `onStateChanged` exit re-derives them on every landing.
-    _tierTwoScheduler.schedule(items, currentIndex, notifyLoaded);
+    _bandTimer?.cancel();
+    _bandTimer = _signallingTimer(_navigationDebounce, () {
+      _bandTimer = null;
+      _router.handle(const BandSettled());
+    });
   }
 
-  /// The id the current pass selected. Read by the pacer's exempt-claim
-  /// predicate (deliverable 3) as well as by the perf log, which is why it is
-  /// no longer tagged PERF-INSTRUMENTATION: it now carries production logic.
-  String? _selectedId;
-
-  /// [startIdx]..[endIdx] walked outwards from [currentIndex]: the selected
-  /// slot, then +1, -1, +2, -2, ... skipping whatever the clamp cut off.
-  ///
-  /// This IS the serial lane's start order (contract criterion 4), so it lives
-  /// next to the pass that feeds the lane rather than inside it: the lane
-  /// orders by the rank it is handed, and the rank comes from the same signed
-  /// distance this walk uses ([laneRankForDistance]).
+  /// [startIdx]..[endIdx] walked outwards from [currentIndex]: 0, +1, -1, +2,
+  /// -2, ... skipping whatever the clamp cut off.
   static Iterable<int> _nearToFarIndices(
     int currentIndex,
     int startIdx,
@@ -1524,13 +835,11 @@ class ImagePreloadController {
     }
   }
 
-  /// [nearToFarOrder] re-ranked for EVICTION: ids beyond the eviction band
-  /// (-[kEvictionBandBefore]..+[kEvictionBandAfter]) sort last (evicted first),
-  /// farthest
-  /// beyond the band's nearest edge first; in-band ids keep the near-to-far
-  /// walk order. At equal beyond-band distance the behind (-) side sorts after
-  /// the ahead (+) side, so it is evicted first. Load/lane order is untouched
-  /// — this list feeds [PhotoPayloadCache.setEvictionPriority] only.
+  /// [nearToFarOrder] re-ranked for EVICTION (user ruling 2026-09-03): ids
+  /// beyond the eviction band (-[kEvictionBandBefore]..+[kEvictionBandAfter])
+  /// sort last, farthest beyond the band first; in-band ids keep the
+  /// near-to-far order. At equal beyond-band distance the behind (-) side
+  /// sorts after the ahead (+) side, so it is evicted first.
   static List<int> _evictionOrderIndices(
     int currentIndex,
     List<int> nearToFarOrder,
@@ -1549,1025 +858,16 @@ class ImagePreloadController {
       final da = a - currentIndex;
       final db = b - currentIndex;
       if (oa == 0 && da.abs() != db.abs()) return da.abs() - db.abs();
-      // Beyond the band, distance-to-selection is irrelevant: at equal
-      // beyond-band distance the behind (-) side always loses the tie.
       return (da < 0 ? 1 : 0) - (db < 0 ? 1 : 0);
     });
   }
-
-  /// Flushes the callbacks parked by callers who selected [id] while somebody
-  /// else's load for it was already in flight or queued.
-  ///
-  /// Reached from EVERY resolution path, including the early returns: an item
-  /// that was queued on the serial lane and then landed by another route (a
-  /// tier-2 catch-up load, say) still has to release its spinner. Before the
-  /// lane existed the only producer was the load itself, so the early returns
-  /// could not strand anyone; now they can.
-  void _flushPendingNotifies(String id) {
-    final pending = _pendingPreviewNotifies.remove(id);
-    for (final cb in pending ?? const <VoidCallback>[]) {
-      cb();
-    }
-  }
-
-  /// Produces and retains [item]'s payload if it is not retained already.
-  ///
-  /// [distance] is the SIGNED offset from the selection (negative = before it).
-  /// It no longer decides whether the item may be loaded at all -- since the
-  /// 2026-08-26 ruling every retained slot is eligible -- only the near-to-far
-  /// rank an expensive item gets on the serial lane.
-  ///
-  /// [onSerialLane] is true only when this call IS the lane's task body. That
-  /// is the one context in which a real RAW decode may run; every other caller
-  /// that meets an expensive item enqueues it and returns.
-  /// The cache-hit / permanent-miss / already-in-flight fast paths shared by
-  /// [_ensurePayload] and [_probeWindowItem]. Returns true if [id] is
-  /// already resolved (nothing more for the caller to do).
-  bool _earlyResolve(String id, VoidCallback? notifyLoaded) {
-    if (_cache.contains(id)) {
-      // PERF-INSTRUMENTATION
-      PerfLog.log(
-        'loadPreview.skip|$id|cached=true|inFlight=false'
-        '|isSelected=${id == _selectedId}',
-      );
-      // No notifyLoaded call here: the payload was already there when this
-      // caller asked, so there is nothing new to repaint for IT. Parked
-      // callbacks are a different matter -- they are waiting for the item to
-      // become available at all, and it now is.
-      _flushPendingNotifies(id);
-      return true;
-    }
-
-    // An answer that cannot change: do not re-ask any source for it.
-    if (_permanentMisses.contains(id)) {
-      notifyLoaded?.call();
-      _flushPendingNotifies(id);
-      return true;
-    }
-
-    if (_claims.isHeld(id)) {
-      // Someone else's load for this item is already in flight (queued by a
-      // previous pass, or the caller selected an item that is mid-window-load).
-      // Register to be notified when it lands instead of dropping the callback,
-      // which used to strand the spinner forever.
-      if (notifyLoaded != null) {
-        _pendingPreviewNotifies.putIfAbsent(id, () => []).add(notifyLoaded);
-      }
-      // PERF-INSTRUMENTATION
-      PerfLog.log(
-        'loadPreview.skip|$id|cached=false|inFlight=true'
-        '|isSelected=${id == _selectedId}',
-      );
-      return true;
-    }
-
-    return false;
-  }
-
-  /// Phase 1 of the window pass (round-1 review blocker 1 fix): runs the
-  /// same fast paths and content probe [_ensurePayload] would, but stops
-  /// short of routing -- no lane enqueue, no decode -- so every item's probe
-  /// can be awaited concurrently WITHOUT any of them racing each other onto
-  /// the serial lane. Returns null when [item] was already resolved by a
-  /// fast path (nothing left for phase 2).
-  Future<
-    ({
-      PhotoItem item,
-      int distance,
-      VoidCallback? notifyLoaded,
-      ProbeResult probe,
-    })?
-  >
-  _probeWindowItem(
-    PhotoItem item, {
-    required int distance,
-    required VoidCallback? notifyLoaded,
-  }) async {
-    final id = item.id;
-    // [notifyLoaded] is non-null only for the SELECTED slot. Since Phase 3 the
-    // selected item has no separate awaited pass of its own -- it is issued
-    // through this very path at distance 0 -- so its callback must travel with
-    // it from here, including through the fast paths [_earlyResolve] owns
-    // (cached / permanent miss / already in flight). Passing `null` here would
-    // strand the preview's spinner whenever the selection was already in
-    // flight from a previous pass.
-    if (_earlyResolve(id, notifyLoaded)) return null;
-    final file = item.bestFileToLoad;
-    if (file == null) return null;
-    debugProbeInvocationCount++;
-    final probed = await _scheduler.classify(
-      id,
-      file.path,
-      longEdge: _longEdge,
-    );
-    return (
-      item: item,
-      distance: distance,
-      notifyLoaded: notifyLoaded,
-      probe: probed,
-    );
-  }
-
-  /// Issue ONE window slot: probe it, then route it. Phase 3 replaced the
-  /// two-barrier pass (`await Future.wait(probeFutures)` then
-  /// `await Future.wait(pendingLoads)`) with one of these per slot, launched
-  /// unawaited in near-to-far order. The pass therefore no longer waits for
-  /// the SET of probes before arming tier-2 -- each
-  /// probe's completion routes its own item and nobody else's.
-  ///
-  /// Ordering is NOT delegated to arrival order: `_ensurePayload` performs its
-  /// serial-lane enqueue synchronously when handed a `precomputedProbe`, and
-  /// that enqueue carries `laneRankForDistance(distance)`. The lane is a min-priority
-  /// queue, so IO jitter can change which slot is enqueued first but not which
-  /// pending slot runs next (plan risk R8 -- the property is asserted on
-  /// `debugLanePendingPriorityFor`, never on enqueue order).
-  ///
-  /// [generation] is the issuing pass's `_previewGeneration`. It is re-checked
-  /// after the probe's await for exactly the reason the removed barrier's
-  /// check existed: a newer selection (or a folder reload, via [reset]) owns
-  /// the scheduling state by then. `_folderGeneration` is a different counter
-  /// with a different job and is checked where it always was, inside
-  /// [_completeOutcome].
-  Future<void> _issueWindowItem(
-    PhotoItem item, {
-    required Future<void> routeAfter,
-    required Completer<void> routed,
-    required int distance,
-    required VoidCallback? notifyLoaded,
-    required int generation,
-  }) async {
-    Future<void>? load;
-    try {
-      final probed = await _probeWindowItem(
-        item,
-        distance: distance,
-        notifyLoaded: notifyLoaded,
-      );
-      await routeAfter;
-      if (probed == null) return;
-      if (generation != _previewGeneration) return;
-      // Not awaited here: `_ensurePayload` enqueues on the lane synchronously
-      // when handed a probe, so the gate opens as soon as this slot is routed
-      // and a cheap slot's load does not hold back the slots after it.
-      load = _ensurePayload(
-        probed.item,
-        distance: probed.distance,
-        notifyLoaded: probed.notifyLoaded,
-        precomputedProbe: probed.probe,
-      );
-    } finally {
-      routed.complete();
-    }
-    await load;
-  }
-
-  Future<void> _ensurePayload(
-    PhotoItem item, {
-    required int distance,
-    required VoidCallback? notifyLoaded,
-    bool onSerialLane = false,
-    ProbeResult? precomputedProbe,
-  }) async {
-    final id = item.id;
-    if (_earlyResolve(id, notifyLoaded)) return;
-
-    final file = item.bestFileToLoad;
-    if (file == null) return;
-
-    // The FOLDER this load belongs to. Read before any await, checked again in
-    // [_completeOutcome] -- see [_folderGeneration] for why this is not
-    // `_previewGeneration`.
-    final loadGeneration = _folderGeneration;
-    // WP7: this load's window-move generation, captured alongside
-    // [loadGeneration] and re-checked in [_finishOffLane] after the decode
-    // returns.
-    final windowGeneration = _windowGeneration;
-
-    // THE CLAIM, taken here and not after the probe (verdict 2026-08-30 fix A).
-    // `_earlyResolve` above read `_claims`; taking the claim after the
-    // `classify` await below left a suspension point between check and claim,
-    // so two entrants for the same id both passed the check and both bought a
-    // source load -- and the second `_cache.put` replaced the payload object,
-    // orphaning the full-size ImageCache key (which is bytes identity). Every
-    // exit below removes it again: the expensive-route hand-off, the probe's
-    // catch, and the `finally`.
-    // The claim OBJECT is kept, not just the id: every release below hands it
-    // back, so a release that outlived a `reset()` (or a lane hand-off and
-    // re-acquire) is matched by identity and becomes a genuine no-op instead of
-    // stealing whoever holds the id now. See [PayloadClaimRegistry.release].
-    final claim = _claims.acquire(id);
-    // PHASE 5: the claim IS the "decoding" event -- the same instant that
-    // makes every other caller park instead of producing.
-    _markStage(id, PayloadStage.decoding);
-
-    // CONTENT PROBE FIRST, for every item at every distance (user Amendment 3
-    // clause 2). The probe is what decides the LANE, so anything it does not
-    // see gets scheduled on the bridge's say-so instead -- and the bridge is
-    // reached by making the very call the probe exists to anticipate.
-    //
-    // An earlier revision skipped the probe for the selected item and its
-    // immediate neighbours, on the grounds that they were about to ask the
-    // bridge anyway and the JPEG hot path must cost no Dart CPU. That is the
-    // location-dependent classification the user rejected verbatim. The price
-    // of the correction is one bounded open (2 bytes for a JPEG, design §5's
-    // hot path intact).
-    final ProbeResult probed;
-    try {
-      probed =
-          precomputedProbe ??
-          await _scheduler.classify(id, file.path, longEdge: _longEdge);
-    } catch (_) {
-      // The claim is now taken BEFORE this await, and this await is outside
-      // the `try/finally` below, so a probe that throws would strand the id
-      // in `_claims` forever -- every later caller would park on a load
-      // that will never land. Error propagation is unchanged.
-      _claims.release(id, by: PayloadClaimOwner.producer, claim: claim);
-      rethrow;
-    }
-    final cost = probed.cost;
-    // First writer wins, and after the change above the probe is the first
-    // writer whenever it was conclusive. The bridge's orientation (below)
-    // survives only as the A-§2 rung-2 fallback, for files the probe could not
-    // measure at all.
-    final probedOrientation = probed.exifOrientation;
-    if (probedOrientation != null) {
-      _exifOrientations.putIfAbsent(id, () => probedOrientation);
-    }
-    // LANE ROUTING (user ruling 2026-08-26, replacing the ±1 rung refusal).
-    // A measured-expensive item is not refused any more, at any distance: the
-    // WHOLE load is handed to the serial lane, which runs it near-to-far with
-    // one decode in flight. Everything else about it -- retention and
-    // tier-2 eligibility -- is identical to a cheap item's.
-    if (cost == SourceCost.expensive && !onSerialLane) {
-      // Released BEFORE the hand-off: the lane body re-enters `_ensurePayload`
-      // for this same id, and a stale claim would send it down the
-      // `_earlyResolve` in-flight branch -- it would park its callback and
-      // produce nothing, i.e. a permanent spinner. Production of this payload
-      // now belongs to the lane task, which takes its own claim.
-      _claims.handOffToLane(id, from: PayloadClaimOwner.producer, claim: claim);
-      _enqueueSerialLoad(item, distance: distance, notifyLoaded: notifyLoaded);
-      return;
-    }
-
-    final tCh = PerfLog.us; // PERF-INSTRUMENTATION
-    // Set when the encode is handed to [_finishOffLane]: the production claim
-    // then belongs to that continuation, not to this `finally`.
-    var handedOff = false;
-    try {
-      // Only the lane's own task body may run a real RAW decode. Everywhere
-      // else `allowExpensive: false` is what makes the bridge answer
-      // NeedsRawDecode instead of decoding inline -- which is how an item the
-      // probe could not measure gets discovered and handed to the lane below.
-      final canDoExpensive = onSerialLane;
-      final knownOrientation = _exifOrientations[id];
-      // FIX 2026-09-02 (field defect, docs/logs/2026-09-02/h3-routing-findings.md
-      // §0-Z): the COST test below is load-bearing and used to be absent.
-      //
-      // `loadExpensive` calls the decoder DIRECTLY and never asks the loader,
-      // so taking it for a cheap item throws away a perfectly usable embedded
-      // preview and renders the photo from sensor data instead -- visibly
-      // different colours. `knownOrientation != null` was written as a proxy
-      // for "an earlier pass already got NeedsRawDecode from the bridge and
-      // carried the orientation forward" (invariant I6), but the CONTENT PROBE
-      // is a second writer of that memo and fills it for every measured
-      // TIFF/RAW, cheap ones included -- so the proxy became true for every RAW
-      // file and this branch degenerated into "RAW-decode anything that reaches
-      // the serial lane". Cheap items reach it routinely through two cost-blind
-      // callers (the sidebar payload lane and the tier-2 catch-up load), which
-      // is why the affected set looked random and re-rolled every launch.
-      //
-      // I6 is preserved: a genuinely expensive item's rung is memoised before
-      // the lane hand-off (by the probe, or by `observe(..., by: 'bridge')`
-      // below for the deferred route), so `classify` returns `expensive` on
-      // lane re-entry and `loadExpensive` still resumes without a second round
-      // trip. A cheap item now takes `load(allowExpensive: true)`: the loader
-      // is asked, and a genuine extraction failure still decodes inline on the
-      // lane exactly as before. `cost == null` (unmeasurable) also routes to
-      // `load`, which is what the frozen A-§2 rung-2 contract requires -- the
-      // bridge decides, so the bridge must be asked.
-      // F5/AC7: read ONCE, before the await, and reuse for the memo below. The
-      // memo now records WHICH long edge a verdict was measured at, so the
-      // value stored must be the one this load actually used -- a resize
-      // landing inside the await would otherwise file this answer under a
-      // viewport that never asked the question.
-      final loadLongEdge = _longEdge;
-      // PERF-INSTRUMENTATION (D1 AC3 marker): request start.
-      PerfLog.log(
-        'req_start|id=$id|tier=${onSerialLane ? "lane" : "parallel"}'
-        '|expensive=$canDoExpensive|longEdge=$loadLongEdge',
-      );
-      final decode =
-          canDoExpensive &&
-              cost == SourceCost.expensive &&
-              knownOrientation != null
-          ? await _source.decodePhaseExpensive(
-              file.path,
-              longEdge: loadLongEdge,
-              exifOrientation: knownOrientation,
-            )
-          : await _source.decodePhase(
-              file.path,
-              longEdge: loadLongEdge,
-              allowExpensive: canDoExpensive,
-            );
-      // WP2: the estimate becomes the fact. The lane admitted this task on
-      // `kNominalFullFrameBytes`; `decode.fullRes` is what it turned out to be
-      // actually holding, and a cheap item holds no frame and settles to 0.
-      // No-op off the lane, where nothing was admitted.
-      //
-      // D-2 (2026-09-21 deadlock fix, MANDATORY companion to design G): a
-      // DEFERRED decode has a null `fullRes` -- the record is built later by
-      // `encodePhase`'s materialise -- so this settled it to 0 bytes and
-      // deleted the lane's byte bound for exactly the frames Option D made
-      // long-lived. The pool cap then became the operating bound instead of
-      // the backstop it is documented to be (`native_buffer_pool.dart:73-76`),
-      // and it was reached. A deferred decode holds a REAL planar frame.
-      //
-      // The deferred charge is the planar frame ONLY: q70-decouple (T1)
-      // deleted the simultaneous rgba8 destination, so no second buffer is
-      // live during `encodePhase`. Settling to 0 here would re-open D-2 and
-      // make the pool cap the operating bound. Non-deferred items keep
-      // `fullRes.rgba.lengthInBytes` exactly as before -- this changes the
-      // sizing of deferred items only.
-      _decodeLane.adjustAdmission(
-        (LaneTaskKind.payload, id),
-        to:
-            decode.fullRes?.rgba.lengthInBytes ??
-            deferredPlanarBytes(decode) ??
-            0,
-      );
-      // PERF-INSTRUMENTATION (D1 AC3 markers + gap #5): request end + decode
-      // phase result, now carrying the payload classification round-2
-      // needs to pick between H1/H2 (EncodedPayload path) vs H4
-      // (PixelPayload/RAW path). `rawDecodeRan` marks a real RAW/full decode
-      // ran (WP1 2026-09-06: it records exactly what the old `pixels != null`
-      // recorded, now that the window-res payload is built lazily); otherwise
-      // this was an embedded-preview/bitmap byte handoff (dart_image_loader).
-      final payloadKind = decode.rawDecodeRan
-          ? 'Pixel'
-          : (decode.encodedPayload != null ? 'Encoded' : 'none');
-      PerfLog.log(
-        'req_end|id=$id|dur=${PerfLog.us - tCh}'
-        '|rawDecode=${decode.rawDecodeRan}'
-        '|payloadKind=$payloadKind'
-        '|bytes=${decode.encodedPayload?.byteCost ?? decode.fullRes?.rgba.lengthInBytes ?? -1}'
-        '|cost=${decode.observedCost}'
-        '|exifOrientation=${decode.exifOrientation}'
-        // PROBE 1 (jank-rootcause-analysis.md §6). `exifOrientation` above is
-        // null on every RAW item BY CONTRACT (photo_source.dart's decode arm
-        // reports "nothing to carry forward", not "no rotation"), so until now
-        // the log could not tell a rotated item from an identity one -- and
-        // that is the split that decides whether the item pays a GPU pass plus
-        // two full-frame copies on this isolate. `fullRes.image` is non-null
-        // if and ONLY if the EXIF transform was not the identity
-        // (decoded_rgba_image_provider.dart's `decodedRgbaToOrientedFullRes`
-        // short-circuit), so it IS the discriminator, readable here without
-        // widening the SourceDecode record. The numeric orientation itself
-        // rides on the `orient|` line emitted at the transform site.
-        '|rotatedPass=${decode.fullRes?.image != null}',
-      );
-      PerfLog.log(
-        'decode|id=$id|rawDecode=${decode.rawDecodeRan}'
-        '|dur=${PerfLog.us - tCh}',
-      );
-
-      // THE STAGE BOUNDARY. A real decode ran and an encode is owed, and this
-      // call IS the lane's task body -- so return now and let the encode run
-      // on its own stage. The lane slot is freed here; the production
-      // claim is NOT (see [_finishOffLane]).
-      if (onSerialLane && decode.rawDecodeRan) {
-        // The claim moves with the work: `_finishOffLane`'s `finally` is the
-        // only thing that releases it from here. Transferred BEFORE the
-        // `unawaited` below, because that continuation can begin before this
-        // method returns -- and `handedOff` is set only AFTER the transfer, so
-        // that a throw from `transfer` cannot leave the flag true with the
-        // claim still owned by the producer (nobody would then release it).
-        _claims.transfer(
-          id,
-          from: PayloadClaimOwner.producer,
-          to: PayloadClaimOwner.offLaneEncode,
-          claim: claim,
-        );
-        handedOff = true;
-        // S1.3. The bytes are RE-ATTRIBUTED, not released: the full-res frame
-        // stays alive for the whole off-lane encode, so forgetting it would
-        // leave encode-width x one frame of live bytes uncharged. But it must
-        // leave the DECODE ledger here -- that ledger is what bounds decode
-        // concurrency, and holding it through a slow encode is exactly what
-        // capped decode parallelism below the configured lane width.
-        //
-        // One lane call, not two statements: the tail must be charged BEFORE
-        // the decode ledger is released (so the accounted total never dips
-        // below the live byte count), and expressing that inside
-        // [DecodeLane.handOffAdmissionToTail] makes the wrong order
-        // unrepresentable. The charge is the REAL post-decode size the lane
-        // already holds, never `kNominalFullFrameBytes`.
-        //
-        // Done BEFORE the `unawaited` below so the lane's `finally` can no
-        // longer find the admission.
-        final encodePublishTailCharge = _decodeLane.handOffAdmissionToTail((
-          LaneTaskKind.payload,
-          id,
-        ), _encodePublishTailBytes);
-        _progress.track(
-          _finishOffLane(
-            item,
-            decode: decode,
-            distance: distance,
-            notifyLoaded: notifyLoaded,
-            loadLongEdge: loadLongEdge,
-            loadGeneration: loadGeneration,
-            windowGeneration: windowGeneration,
-            encodePublishTailCharge: encodePublishTailCharge,
-            claim: claim,
-          ),
-        );
-        return;
-      }
-
-      final outcome = await _source.encodePhase(decode);
-      // PERF-INSTRUMENTATION. Emitted by the CALLER rather than from inside
-      // [_completeOutcome], because the round trip it reports is measured from
-      // this method's entry -- the off-lane continuation has its own start
-      // instant and reports its own interval.
-      PerfLog.log(
-        'channel.preview|$id|bytes=${outcome.payload?.byteCost ?? -1}'
-        '|roundtrip=${PerfLog.us - tCh}|notify=${notifyLoaded != null}'
-        '|isSelected=${id == _selectedId}',
-      );
-      // A deferred outcome hands both the work and the production claim to
-      // the lane; the `finally` below must not take the claim back off it.
-      if (await _completeOutcome(
-        item,
-        outcome: outcome,
-        distance: distance,
-        notifyLoaded: notifyLoaded,
-        onSerialLane: onSerialLane,
-        claim: claim,
-        loadLongEdge: loadLongEdge,
-        loadGeneration: loadGeneration,
-      )) {
-        handedOff = true;
-      }
-    } catch (_) {
-      // A source threw (e.g. a PlatformException the native side did not
-      // convert to null, or a MissingPluginException on an unimplemented
-      // platform handler). Flush anyone who selected this item while the load
-      // was in flight so they do not strand on a permanent spinner and the
-      // pending-notify map does not grow unbounded -- same rationale as the
-      // success path, reached via the exception path (round-2 review S1).
-      // Preserve existing error propagation.
-      final pending = _pendingPreviewNotifies.remove(id);
-      if (pending != null) {
-        for (final cb in pending) {
-          cb();
-        }
-      }
-      rethrow;
-    } finally {
-      // NOT released on the hand-off path: production of this payload now
-      // belongs to [_finishOffLane], and a released claim would let a second
-      // producer decode the same file while the first is still encoding.
-      if (!handedOff) {
-        _claims.release(id, by: PayloadClaimOwner.producer, claim: claim);
-      }
-    }
-  }
-
-  /// The encode half of an expensive load, run OFF the [DecodeLane].
-  ///
-  /// The lane slot was released when `_ensurePayload` returned, so the ~89ms
-  /// encode no longer blocks the next decode. Two things must therefore be
-  /// true here and are:
-  ///
-  ///   * the production claim still holds [item]'s id -- released only in this
-  ///     method's `finally`. Releasing it at lane-body return would let a
-  ///     second producer start a duplicate decode while this encode runs.
-  ///   * nothing is unawaited-and-unguarded: this future has no caller, so a
-  ///     throw here would be an unhandled async error AND a stranded spinner.
-  ///     Both are handled below, mirroring `DecodeLane._runOne`'s "one item's
-  ///     failure must not wedge the pipeline" rule.
-  Future<void> _finishOffLane(
-    PhotoItem item, {
-    required SourceDecode decode,
-    required int distance,
-    required VoidCallback? notifyLoaded,
-    required int loadLongEdge,
-    required int loadGeneration,
-    required int windowGeneration,
-    required PayloadClaim claim,
-    required EncodePublishTailCharge? encodePublishTailCharge,
-  }) async {
-    final id = item.id;
-    final tCh = PerfLog.us; // PERF-INSTRUMENTATION
-    // WP2 (2026-09-06): the bytes are NOT acquired here any more. They were
-    // admitted BEFORE the decode, together with the lane slot, by the one
-    // dispatcher -- so nothing ever holds a slot while waiting for bytes, which
-    // is the hold-and-wait cycle the old post-decode acquire dodged by not
-    // bounding decode-time bytes at all.
-    //
-    // S1.3 (2026-09-11): that decode admission is GONE by the time this method
-    // runs -- the stage boundary released it against the decode ledger and
-    // charged the same real byte count to the encode/publish TAIL ledger
-    // instead. [encodePublishTailCharge] is that tail charge, and this method's
-    // only remaining ledger duty is to release it exactly once. Two ledgers,
-    // because the decode one bounds decode concurrency and must not be held
-    // through a slow encode, while the frame is still genuinely alive here and
-    // must still be accounted somewhere.
-    //
-    // The epoch it carries is why a late release is safe: this continuation is
-    // unawaited by design, so `dispose()`/`reset()` ->
-    // `InflightBytesBudget.clear()` can land between the admission and the
-    // release below; releasing against a stale epoch is then a no-op instead of
-    // an over-release (BUG 2026-09-03, TC-886).
-    // OPTION D: the record whose slot the terminal net below must return.
-    // Hoisted because on a deferred decode that record does not exist until
-    // `encodePhase` materialises it, so `decode.fullRes` (null there) cannot
-    // be the net's source. Stays null until an outcome exists; the net falls
-    // back to `decode.fullRes` for every non-deferred path, unchanged.
-    OrientedFullRes? publishedFullRes;
-    try {
-      // WP7, SECOND gate (N3): the window moved past this id while its
-      // decode was in flight (no FFI decode is cancellable, so the decode
-      // itself already ran) and it has not come back into the retention
-      // window since. Skip the encode and the publish, dispose the frame
-      // (N3 -- otherwise a ~50MB handle leaks per cancelled item), and flush
-      // any parked spinner. This is deliberately NOT a widening of the
-      // folder gate in [_completeOutcome], which guards a different
-      // invariant (the permanent-miss latch) and must keep its exact
-      // "different folder" meaning.
-      //
-      // `return` from inside this `try` so the `finally` below still runs
-      // and performs the resource release exactly as on every other path
-      // (admission release, claim release) -- WP7 adds no release line and
-      // calls no release function.
-      if (windowGeneration != _windowGeneration &&
-          !_retentionIds.contains(id)) {
-        final skippedImage = decode.fullRes?.image;
-        skippedImage?.dispose();
-        // OPTION D: this return skips `encodePhase`, which is the only thing
-        // that would have released the planar slot back to the pool. Without
-        // this the slot leaks on every navigation that outruns a deferred
-        // decode.
-        releasePendingPlanarEncode(decode);
-        // Test seam pinning N3 itself, not merely that this branch ran: reads
-        // the REAL `ui.Image.debugDisposed` back off the handle this branch
-        // just disposed, so a mutation that deletes the `dispose()` call
-        // (leaving everything else) is still caught (mutation-probe verified
-        // 2026-09-06 -- the proxy assertions "no publish, encoder not
-        // called" stayed green with the dispose line deleted; this does not).
-        debugLastSkippedImageDisposed = skippedImage?.debugDisposed ?? true;
-        _flushPendingNotifies(id);
-        debugCancelledDownstreamCount++;
-        return;
-      }
-      final rawOutcome = await _encodeStage.run(
-        () => _source.encodePhase(decode),
-      );
-      // WP4: the encode above is `fullRes.rgba`'s only consumer on the
-      // rotated path (see `_shrinkAfterEncode`'s doc). Shrinking here, before
-      // `_completeOutcome`/the payload publish, is what stops the ~96MB
-      // readback from surviving the pacer/idle-publish wait.
-      publishedFullRes = rawOutcome.fullRes;
-      final outcome = rawOutcome.fullRes == null
-          ? rawOutcome
-          : (
-              payload: rawOutcome.payload,
-              observedCost: rawOutcome.observedCost,
-              deferred: rawOutcome.deferred,
-              exifOrientation: rawOutcome.exifOrientation,
-              fullRes: _shrinkAfterEncode(rawOutcome.fullRes!),
-              failureCode: rawOutcome.failureCode,
-            );
-      PerfLog.log(
-        'channel.preview|$id|bytes=${outcome.payload?.byteCost ?? -1}'
-        '|roundtrip=${PerfLog.us - tCh}|notify=${notifyLoaded != null}'
-        '|isSelected=${id == _selectedId}',
-      );
-      // `onSerialLane: true` makes the deferred hand-off unreachable, so the
-      // claim is always still this method's to release below.
-      await _completeOutcome(
-        item,
-        outcome: outcome,
-        distance: distance,
-        notifyLoaded: notifyLoaded,
-        onSerialLane: true,
-        loadLongEdge: loadLongEdge,
-        loadGeneration: loadGeneration,
-        claim: claim,
-      );
-    } catch (_) {
-      // Same rationale as `_ensurePayload`'s catch: flush anyone parked on
-      // this item so they do not strand on a permanent spinner, and release
-      // the handle nobody will publish. No rethrow -- there is no caller.
-      decode.fullRes?.image?.dispose();
-      // OPTION D: idempotent -- `releaseNative` on a pooled slot is, and on
-      // the path where `encodePhase` already ran the seam this is a no-op
-      // because the record no longer carries a pending frame.
-      releasePendingPlanarEncode(decode);
-      final pending = _pendingPreviewNotifies.remove(id);
-      for (final cb in pending ?? const <VoidCallback>[]) {
-        cb();
-      }
-    } finally {
-      // The TAIL charge is released exactly once, after [_completeOutcome] has
-      // either retained or dropped the payload -- the buffers are only out of
-      // flight then. (The DECODE ledger was already freed at the stage
-      // boundary; that is S1.3, and it is what lets the next decode start while
-      // this encode is still running.)
-      //
-      // WP6 / SR-3. ORDER IS LOAD-BEARING (plan N1): the native bytes are
-      // reclaimed BEFORE the budget is told they are free, so no admission is
-      // ever granted against capacity the pool has not actually reclaimed.
-      // Since the q70 decouple the reclaim normally happens EARLIER STILL --
-      // inside `encodePhase`, which releases the planar slot itself -- while
-      // the tail-budget release stays here. Anything that could release the
-      // tail budget before that encode returns re-opens the hazard.
-      //
-      // WHERE THE SLOT ACTUALLY GOES BACK. Two real sites:
-      //   * identity / deferred-yuv420 path -- inside `encodePhase`
-      //     (`photo_source.dart`), which encodes the planar frame and hands
-      //     its slot back there; that outcome carries `fullRes: null`, so
-      //     there is no display buffer left for this method to own.
-      //   * rotated path -- inside `decodedRgbaToOrientedFullRes`, right
-      //     after the materialize; that record's `releaseNative` is then
-      //     null, which is why the net below is a no-op for it.
-      // The arms that still materialise RGBA (encode-failure degrade,
-      // non-yuv420, Dart-heap) return the identity record, which carries the
-      // upconvert destination's own `releaseNative`
-      // (`decoded_rgba_image_provider.dart:641-654`) -- those are what the
-      // net below actually returns.
-      //
-      // TERMINAL RELEASE NET. Unconditional since the q70 decouple: the
-      // identity path no longer produces a display buffer at all (the planar
-      // slot goes back inside `encodePhase`), and the arms that still
-      // materialise RGBA -- degrade, non-yuv420, Dart-heap -- return the
-      // identity record, which carries the upconvert destination's release
-      // (`decoded_rgba_image_provider.dart:641-654`). The rotated branch
-      // releases its own slot inline and reports a null `releaseNative`
-      // (`:676`), so this line is a no-op for it. `releaseToPool` is
-      // idempotent, which is why no guard is needed to make "exactly one
-      // release" hold.
-      //
-      // It also used to ask `canReleaseNativeBuffer(fullRes:, published:)`, a
-      // deny-by-default predicate whose last live clause refused to release
-      // when a published `PixelPayload` aliased `fullRes.rgba`. The only path
-      // that could construct that pair is gone -- the identity short-circuit
-      // in `decodedRgbaToPixelPayload` returns an owned copy -- and an
-      // unreachable guard on a release is indistinguishable from a leak
-      // waiting for the guard to come back. If a future outcome really does
-      // retain the pooled buffer, the fix is to stop aliasing it, NOT to
-      // reintroduce a predicate that skips the release.
-      (publishedFullRes ?? decode.fullRes)?.releaseNative?.call();
-      if (encodePublishTailCharge != null) {
-        _encodePublishTailBytes.release(
-          encodePublishTailCharge.bytes,
-          epoch: encodePublishTailCharge.epoch,
-        );
-      }
-      // [claim] plays the role `budgetEpoch` plays for the byte budget on the
-      // line above, though it matches by object identity rather than by
-      // counter. This future is unawaited and can outlive the `reset()` that
-      // cleared the registry; passing the claim back makes that late release a
-      // no-op instead of an assertion failure against -- and a theft of -- a
-      // fresh producer's claim on the same id.
-      _claims.release(id, by: PayloadClaimOwner.offLaneEncode, claim: claim);
-    }
-  }
-
-  /// Everything that happens once an outcome exists: cost memo, orientation
-  /// memo, cache write, sidebar hand-off, permanent-miss
-  /// bookkeeping, lane hand-off for a deferred item, notify, tier-2 publish.
-  ///
-  /// Extracted so BOTH the inline path and the off-lane encode continuation
-  /// run identical code. It is a MOVE, not a rewrite.
-  ///
-  /// Every staleness re-check inside it is now behind one MORE await than it
-  /// used to be (the encode), which is exactly why none of them may be
-  /// weakened or hoisted (G-023).
-  /// Returns true when this call handed [item] to the [DecodeLane] AND handed
-  /// the production claim over with it (the deferred route below). The
-  /// caller must then NOT release that claim in its own `finally`.
-  Future<bool> _completeOutcome(
-    PhotoItem item, {
-    required SourceOutcome outcome,
-    required int distance,
-    required VoidCallback? notifyLoaded,
-    required bool onSerialLane,
-    required int loadLongEdge,
-    required int loadGeneration,
-    required PayloadClaim claim,
-  }) async {
-    final id = item.id;
-
-    // FOLDER GATE. Everything below this point writes into state that
-    // [reset] has just cleared for a DIFFERENT folder: the cost memo, the
-    // payload cache, the sidebar, and -- the damaging one -- the
-    // `_permanentMisses` latch. An in-flight expensive load cannot be
-    // cancelled (no FFI decode is), so this is the only place the result of
-    // one can be refused.
-    //
-    // Same shape as the "left the window while the load was in flight"
-    // early-out below, for the same reason: release the parked callbacks so
-    // nobody strands on a spinner, hand any oriented handle no new owner, and
-    // record NOTHING. Deliberately not special-cased to the pool's discard
-    // exception -- a stale SUCCESS is just as wrong to land as a stale
-    // failure, and both arrive here.
-    if (loadGeneration != _folderGeneration) {
-      outcome.fullRes?.image?.dispose();
-      _flushPendingNotifies(id);
-      return false;
-    }
-
-    _scheduler.observe(id, outcome.observedCost, longEdge: loadLongEdge);
-    // Rung-2 only: reached when the probe could not measure the file, so the
-    // bridge answer is the sole orientation available (frozen contract A-§2).
-    if (outcome.exifOrientation != null) {
-      _exifOrientations.putIfAbsent(id, () => outcome.exifOrientation!);
-    }
-    final payload = outcome.payload;
-
-    if (payload != null) {
-      // The orientation memo deliberately SURVIVES a successful load. It is
-      // a property of the file, not of this attempt; dropping it here would
-      // make an item that leaves the retention window and comes back buy it
-      // again from the bridge, which is the round trip I6 forbids.
-      if (!_retentionIds.contains(id)) {
-        // Left the window while the load was in flight. Release parked
-        // callbacks (review F-3 fix, 2026-08-27) -- same pattern as the
-        // lane body's window refusal. The oriented handle has no other
-        // owner from here, so it is released too (I-DISPOSE).
-        outcome.fullRes?.image?.dispose();
-        _flushPendingNotifies(id);
-        return false;
-      }
-      _cache.put(id, payload);
-      // PHASE 5: the per-item twin of the `notifyLoaded?.call()` below. It
-      // sits at the cache write, not next to the callback, because EVERY
-      // landing writes here while only the selected slot carries a callback.
-      _markStage(id, PayloadStage.payloadReady);
-      // PERF-INSTRUMENTATION (D1 AC3 marker): payload publish.
-      PerfLog.log(
-        'publish|id=$id|bytes=${payload.byteCost}'
-        '|onSerialLane=$onSerialLane|isSelected=${id == _selectedId}',
-      );
-      // Whoever produced it, the sidebar's waiters get their tile from THIS
-      // payload -- never from a second decode of their own (D5 decision 2).
-      _sidebar.onPayloadLanded(id, payload);
-      // COMPRESSED RESIDENCY v2 (spec §3.1/§3.2): a retained PIXEL payload is
-      // a TEMPORARY holding form, never the slot's final one. Scheduling
-      // happens AFTER the `_cache.put` above, so the job's
-      // `identical(currentPayloadFor(id), previous)` guard is true the first
-      // time it runs.
-      if (payload.kind == PayloadKind.pixels) {
-        _deferredEncoder.schedule(item, previous: payload, distance: distance);
-      }
-    } else if (!outcome.deferred &&
-        outcome.failureCode != kTransientDecodeFailureCode) {
-      // Every source failed, including the legacy fallback. Mark it so the
-      // view can say "unreadable" instead of spinning forever, and so no
-      // later pass asks again. This is the load-bearing edge of design §3.4:
-      // the ONLY new stranding risk in M3 is a failure that nobody records.
-      _permanentMisses.add(id);
-      // PHASE 5: terminal for this folder, exactly like the latch it mirrors.
-      _markStage(id, PayloadStage.failed);
-      // DIAGNOSTIC (2026-09-02). THE latch: from here nothing re-asks about
-      // this item until the folder reloads (`_earlyResolve`'s permanent-miss
-      // branch), so whatever caused this one failure is frozen for the whole
-      // session. One line per id per folder load, bounded by the set that was
-      // just written -- the same volume budget
-      // `SidebarThumbnailController.logFailure` has.
-      debugPrint(
-        'halcyon.preview.latch|id=$id|code=${outcome.failureCode ?? 'none'}'
-        '|cost=${outcome.observedCost}|-> unreadable for this session',
-      );
-      // D3 (docs/logs/2026-08-26/raw-support-contract.md): PhotoSource
-      // decides "no native RAW decoder on this platform" BEFORE invoking
-      // anything (a static platform property, not a caught decode
-      // failure) and carries it as `outcome.failureCode`, so the
-      // disambiguation from every other permanent-miss cause (a genuine
-      // decode/read failure, or a D2 browse-only RAW) is just reading the
-      // code back, not re-deriving it here.
-      if (outcome.failureCode == kNoNativeDecoderCode) {
-        _noNativeDecoderMisses.add(id);
-      }
-    }
-    // LANE HANDOFF. A deferred outcome means the probe could not measure the
-    // file and the BRIDGE was the one to answer "this needs a real RAW
-    // decode" (photo_source.dart's `allowExpensive: false` arm). Such an item
-    // must be re-enqueued on the serial lane, never left for a debounced pass
-    // to pick up: since the 2026-08-26 ruling the lane is the only producer
-    // of expensive payloads, so "wait for the next sweep" would be a spinner
-    // with no owner. The bridge's orientation was memoised a few lines above,
-    // so the lane's retry uses `loadExpensive` and buys no second round trip
-    // (invariant I6).
-    var handedToLane = false;
-    if (outcome.deferred && !onSerialLane) {
-      // THE CLAIM GOES FIRST, exactly as the measured-expensive route in
-      // [_ensurePayload] does it (BUG 2026-09-03, TC-357). The lane body
-      // re-enters `_ensurePayload` for this same id, and `enqueue` schedules
-      // its pump on a MICROTASK -- so the body can, and under width > 1
-      // routinely does, run before this call's caller reaches its `finally`.
-      // A claim still held at that moment sends the body down
-      // `_earlyResolve`'s in-flight branch: it parks nothing, decodes nothing
-      // and returns, so the item silently forfeits its ranked turn while a
-      // farther one takes the freed slot -- the observed [0, +2, -2] start
-      // order. Ownership of the claim moves to the lane task with the work;
-      // the caller learns that from this method's return value and leaves it
-      // alone.
-      _claims.handOffToLane(id, from: PayloadClaimOwner.producer, claim: claim);
-      handedToLane = true;
-      _enqueueSerialLoad(item, distance: distance, notifyLoaded: notifyLoaded);
-    }
-    // A deferred item is the one case with nothing to report yet, and its
-    // parked callbacks must SURVIVE this call -- they belong to the lane task
-    // that will actually produce the payload.
-    final resolved =
-        payload != null ||
-        _permanentMisses.contains(id) ||
-        outcome.failureCode == kTransientDecodeFailureCode;
-    if (resolved) {
-      notifyLoaded?.call();
-      _flushPendingNotifies(id);
-    }
-
-    // R2: TIER-2 COMES FROM THE PAYLOAD, for first view and re-visit alike.
-    // Decode no longer hands back display pixels (R1), so this site is driven
-    // by the PAYLOAD's existence, not by a `fullRes` record. The window /
-    // payload-identity / claim pre-checks live inside `publishFromPayload`.
-    // The notifier learns of the landing from the registry's `onStateChanged`
-    // exit, whenever the decode actually completes -- never from a read-back
-    // here, which was synchronous and therefore almost always too early.
-    if (payload != null) {
-      _tierTwoScheduler.publishFromPayload(
-        id,
-        payload,
-        notifyLoaded,
-        distance: distance,
-      );
-    }
-    // The GPU-pass (rotated) arm still renders an oriented image; after R2 it
-    // is NOT a publish source, so this controller is its only owner and always
-    // disposes it. ~96MB on a 24MP frame: dropping it would be a leak.
-    outcome.fullRes?.image?.dispose();
-    return handedToLane;
-  }
-
-  /// Hands [item]'s whole load to the serial lane at its near-to-far rank.
-  ///
-  /// The lane body -- not this method -- re-checks the retention window, so a
-  /// queued item the user has navigated past starts no decode at all: the check
-  /// has to happen when the item's TURN comes, not when it is queued (invariant
-  /// I4). A later pass that re-enqueues the same id simply re-ranks the pending
-  /// entry, which is how "navigate mid-queue and the next decode is the new
-  /// position's nearest missing item" holds without cancelling anything.
-  void _enqueueSerialLoad(
-    PhotoItem item, {
-    required int distance,
-    required VoidCallback? notifyLoaded,
-  }) {
-    final id = item.id;
-    // Parked rather than carried on the closure: a re-enqueue REPLACES the
-    // pending body, so a callback living only inside the old body would be
-    // silently dropped and its spinner would never resolve.
-    if (notifyLoaded != null) {
-      _pendingPreviewNotifies.putIfAbsent(id, () => []).add(notifyLoaded);
-    }
-    _decodeLane.enqueue(
-      (LaneTaskKind.payload, id),
-      // PHASE 4: P1 for the selected slot, P2 for the rest of the window --
-      // one classifier call instead of this file's own arithmetic. The rank
-      // WITHIN P2 is still the user-ruled near-to-far walk.
-      priority: navigationPriorityFor(distance),
-      // WP2: the PRE-DECODE estimate. The real size is unknown until the decode
-      // returns; `_ensurePayload` reconciles it to `fullRes.rgba.lengthInBytes`
-      // (0 for a cheap item, which holds no full frame) the moment it does.
-      estimatedBytes: kNominalFullFrameBytes,
-      // `distance` is captured at enqueue time and becomes stale after
-      // navigation. This is harmless: a navigation re-enqueue REPLACES this
-      // body with a fresh distance, so stale distance only survives when the
-      // item stays queued from its original enqueue — and the only consumer
-      // of `distance` inside the body is _ensurePayload's deferred
-      // re-enqueue rank, which the next navigation pass overwrites anyway.
-      body: () async {
-        // FIRST, ahead of every exit path. The claim was dropped at the
-        // hand-off (see [PayloadClaimRegistry.handOffToLane]); this call closes
-        // the awaiting-lane record. It must not sit behind the retention
-        // early-return below: an item that fell out of the window between
-        // enqueue and its turn would leave its id armed in the awaiting-lane
-        // set forever, and the NEXT legitimate producer for that id would then
-        // be miscounted as a duplicate -- silently corrupting
-        // [debugDuplicateProducerCount], which is the only signal the probe
-        // verdict and TC-1035 rest on. It gates nothing.
-        _claims.assumeFromLane(id);
-        if (!_retentionIds.contains(id)) {
-          // Out of the window by the time its turn came: no decode, no bridge
-          // call. Release any parked callbacks so they do not accumulate
-          // unboundedly (review F-3 fix, 2026-08-27). A navigation back to
-          // the item re-enqueues and re-parks if needed.
-          _flushPendingNotifies(id);
-          return;
-        }
-        await _ensurePayload(
-          item,
-          distance: distance,
-          notifyLoaded: null,
-          onSerialLane: true,
-        );
-      },
-    );
-  }
-
-  /// The ONE payload replacement path (spec v2 §4, replacement discipline).
-  ///
-  /// wp43-impl-plan §3's invariant I5 said payload identity is NEVER swapped
-  /// after publication. It is superseded to "swapped ONLY here", and the
-  /// ORDER below is what makes that safe:
-  ///
-  ///   1. refuse unless [previous] is still the retained object -- the slot
-  ///      may have been re-produced while the job ran;
-  ///   2. retire the tier-2 registry entry, which was anchored on [previous]
-  ///      and whose first-writer-wins guard would otherwise freeze against
-  ///      the new object;
-  ///   3. only THEN write [replacement], so no live registration ever points
-  ///      at a payload the cache no longer holds;
-  ///   4. re-publish the full-size entry from the new object (a no-op outside
-  ///      the full-resolution band). Without it a displayed item would sit on
-  ///      its interim display until the next navigation, because nothing else
-  ///      re-requests the band after a replacement.
-  void _replaceRetainedPayload(
-    String id,
-    SourcePayload previous,
-    EncodedPayload replacement,
-  ) {
-    if (!identical(_cache.peek(id), previous)) return;
-    _tierTwo.evict(id);
-    _cache.put(id, replacement);
-    _markStage(id, PayloadStage.payloadReady);
-    // The sidebar's waiters take their tile from the RETAINED payload, never
-    // from a decode of their own (D5 decision 2) -- so they have to be told
-    // which object that now is.
-    _sidebar.onPayloadLanded(id, replacement);
-    // Distance is not carried through `onEncoded` (its signature is the
-    // frozen three-argument shape), and the controller keeps no id->distance
-    // memo. Only two things read it here: the pacer RANK and the selected
-    // slot's pacing EXEMPTION. The exemption is reproduced exactly by the
-    // selected-id test; any other slot gets the nearest non-selected rank.
-    _tierTwoScheduler.publishFromPayload(
-      id,
-      replacement,
-      null,
-      distance: id == _selectedId ? 0 : 1,
-    );
-  }
-
-  ImageProvider _fullSizeProviderForPayload(SourcePayload payload) {
-    return switch (payload) {
-      EncodedPayload(:final bytes) => fullSizeProviderFor(bytes),
-      PixelPayload() => RawPixelsImage(payload),
-    };
-  }
-
-  /// Loads sidebar thumbnails for the VISIBLE range [startIdx]..[endIdx],
-  /// plus [thumbnailPrefetchMargin] rows of prefetch on each side.
-  ///
-  /// PHASE 6: the viewport half of the same intent record the navigation
-  /// entrance writes, so a frame that reports a new visible range AND a new
-  /// selection produces one pass, in a defined order (window, then sidebar).
-  Future<void> preloadThumbnails({
-    required List<PhotoItem> items,
-    required int startIdx,
-    required int endIdx,
-  }) async {
-    final intent = _pendingIntent ??= _PendingIntent();
-    intent.thumbItems = items;
-    intent.thumbStartIdx = startIdx;
-    intent.thumbEndIdx = endIdx;
-    _scheduleIntentPass();
-  }
-
-  /// THE one rule that drops queued (not yet dispatched) payload requests:
-  /// every payload key whose id left the retention union goes. Shared by the
-  /// navigation pass and the sidebar's demand changes, so a row that scrolled
-  /// away and a photo navigation left behind are pruned the same way. Flushes
-  /// any parked `notifyLoaded` a removed body would have fired.
-  void _prunePayloadRequests() {
-    final keep = _retentionIds;
-    debugPrunedQueuedCount += _decodeLane.prunePending(
-      (key) => key.$1 != LaneTaskKind.payload || keep.contains(key.$2),
-      onDropped: (key) => _flushPendingNotifies(key.$2),
-    );
-  }
 }
 
-/// PHASE 6: the ONE mutable intent (plan §3 Phase 6). Deliberately a mutable
-/// holder rather than an immutable record: the two entrances write different
-/// halves of it at different moments, and the point is that the LAST writer of
-/// each half wins before the pass reads them.
+/// The ONE mutable intent: the two entrances write different halves, and the
+/// last writer of each half wins before the pass reads them.
 class _PendingIntent {
   List<PhotoItem>? navItems;
   String? selectedItemId;
-  VoidCallback? notifyLoaded;
 
   List<PhotoItem>? thumbItems;
   int? thumbStartIdx;

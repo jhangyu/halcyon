@@ -99,7 +99,6 @@ void main() {
         await controller.preloadImages(
           items: items,
           selectedItemId: items[5].id,
-          notifyLoaded: () {},
         );
         // Without a started decode this case would be vacuous.
         await blockedDecodeStarted.future;
@@ -125,7 +124,6 @@ void main() {
         await controller.preloadImages(
           items: items,
           selectedItemId: items[5].id,
-          notifyLoaded: () {},
         );
         await waitForState(
           controller.progress,
@@ -168,7 +166,6 @@ void main() {
         await controller.preloadImages(
           items: items,
           selectedItemId: items[5].id,
-          notifyLoaded: () {},
         );
         expect(
           controller.payloadFor(items[5].id),
@@ -221,7 +218,6 @@ void main() {
         await control.preloadImages(
           items: items,
           selectedItemId: items[5].id,
-          notifyLoaded: () {},
         );
         await waitForState(
           control.progress,

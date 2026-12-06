@@ -129,6 +129,25 @@ class PhotoStates {
     }
   }
 
+  /// Rename: each old id's failure markers and remake rule move to its new
+  /// id (read all, then write, so a swap is safe); ids only on the old side
+  /// end empty. A producing marker is dropped: its job was detached.
+  void remap(Map<String, String> oldToNew) {
+    final full = {for (final old in oldToNew.keys) old: _full[old]};
+    final thumb = {for (final old in oldToNew.keys) old: _thumb[old]};
+    final broken = oldToNew.keys.where(_brokenReported.contains).toSet();
+    final remake = oldToNew.keys.where(_remake.contains).toSet();
+    remove({...oldToNew.keys, ...oldToNew.values});
+    for (final MapEntry(key: old, value: next) in oldToNew.entries) {
+      final f = full[old];
+      final t = thumb[old];
+      if (f != null && f != PayloadAxis.producing) _full[next] = f;
+      if (t != null && t != PayloadAxis.producing) _thumb[next] = t;
+      if (broken.contains(old)) _brokenReported.add(next);
+      if (remake.contains(old)) _remake.add(next);
+    }
+  }
+
   /// Folder switch: forgets everything.
   void clear() => remove({
     ..._listenables.keys,

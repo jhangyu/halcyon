@@ -166,7 +166,6 @@ void main() {
     await controller.preloadImages(
       items: rawItems(['a']),
       selectedItemId: 'a',
-      notifyLoaded: () {},
     );
     await waitForState(controller.progress, () => pointerCalls + copyCalls > 0);
     await pumpEventLoop(24);

@@ -146,4 +146,8 @@ class PrefetchScheduler {
   }
 
   void reset() => _cost.clear();
+
+  /// Drops the memo of photos deleted, moved or renamed: a new file under one
+  /// of these ids is measured afresh.
+  void forget(Iterable<String> ids) => ids.forEach(_cost.remove);
 }

@@ -79,7 +79,7 @@ class SidebarThumbnails {
   final void Function(String id) _onThumbProducing;
   final void Function(String id) _onThumbSettled;
   final void Function(String id) _onThumbTransient;
-  final void Function(String id) _onBrokenPayload;
+  final void Function(String id, EncodedPayload payload) _onBrokenPayload;
   final void Function(Future<void>) _track;
   final TimerFactory _createTimer;
   final Future<EncodedPayload> Function(EncodedPayload) _shrink;
@@ -219,7 +219,7 @@ class SidebarThumbnails {
         _logFailure(id, e);
         if (current()) {
           if (e is PayloadDecodeError) {
-            _onBrokenPayload(id);
+            _onBrokenPayload(id, full);
           } else if (!timedOut) {
             _onThumbTransient(id);
           }
@@ -271,6 +271,38 @@ class SidebarThumbnails {
       return;
     }
     holder.rowImages[id] = image;
+    _tilesChanged.fire();
+  }
+
+  /// The 100 ms still timer is armed: payload requests are about to follow.
+  bool get stillArmed => _stillTimer?.isActive ?? false;
+
+  /// Cancels the still timer (file reads are paused); the next range change
+  /// re-arms it.
+  void cancelStill() {
+    _stillTimer?.cancel();
+    _stillTimer = null;
+  }
+
+  /// Rename: each old id's tile and row image move to its new id (read all,
+  /// then write, so a swap is safe). A thumbnail still being made for any
+  /// involved id stores nothing.
+  void remap(Map<String, String> oldToNew) {
+    final tiles = {for (final old in oldToNew.keys) old: ?_folder.tiles[old]};
+    final images = {
+      for (final old in oldToNew.keys) old: ?_folder.rowImages.remove(old),
+    };
+    for (final id in {...oldToNew.keys, ...oldToNew.values}) {
+      _folder.forgets[id] = (_folder.forgets[id] ?? 0) + 1;
+      _folder.tiles.remove(id);
+      _folder.rowImages.remove(id)?.dispose();
+    }
+    for (final MapEntry(key: old, value: next) in oldToNew.entries) {
+      final tile = tiles[old];
+      if (tile != null) _folder.tiles[next] = tile;
+      final image = images[old];
+      if (image != null) _folder.rowImages[next] = image;
+    }
     _tilesChanged.fire();
   }
 
