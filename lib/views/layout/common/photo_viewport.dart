@@ -120,39 +120,39 @@ class _PhotoViewportState extends State<PhotoViewport>
       child: SwipeNav(
         zoom: widget.zoom,
         child: Stack(
-        children: [
-          // Viewer Area
-          //
-          // PHASE 5: the viewer subtree repaints off the SELECTED ITEM'S OWN
-          // payload state, not off every app-wide notification. The state value
-          // itself is deliberately unused below -- what to paint is still
-          // decided by AppState's existing getters (full-size readiness /
-          // failure), which are the pipeline's single
-          // source of truth; the
-          // listenable only says WHEN to re-read them. Reading them inside this
-          // builder is what makes the read fresh.
-          //
-          // The display-surface band (ruling D9) is the second trigger: a
-          // surface that finishes decoding changes what to paint without any
-          // payload-state change.
-          Positioned.fill(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                state.payloadStateFor(currentId),
-                state.displaySurfaces,
-              ]),
-              builder: (context, _) => state.currentItemFailed
-                  ? _buildUnreadable(item)
-                  : _buildZoomableViewer(
-                      state.currentItemHasFullSize,
-                      currentId, // PERF-INSTRUMENTATION
-                      state.currentDisplaySurface,
-                      state.displayProvider,
-                    ),
+          children: [
+            // Viewer Area
+            //
+            // PHASE 5: the viewer subtree repaints off the SELECTED ITEM'S OWN
+            // payload state, not off every app-wide notification. The state value
+            // itself is deliberately unused below -- what to paint is still
+            // decided by AppState's existing getters (full-size readiness /
+            // failure), which are the pipeline's single
+            // source of truth; the
+            // listenable only says WHEN to re-read them. Reading them inside this
+            // builder is what makes the read fresh.
+            //
+            // The display-surface band (ruling D9) is the second trigger: a
+            // surface that finishes decoding changes what to paint without any
+            // payload-state change.
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  state.payloadStateFor(currentId),
+                  state.displaySurfaces,
+                ]),
+                builder: (context, _) => state.currentItemFailed
+                    ? _buildUnreadable(item)
+                    : _buildZoomableViewer(
+                        state.currentItemHasFullSize,
+                        currentId, // PERF-INSTRUMENTATION
+                        state.currentDisplaySurface,
+                        state.displayProvider,
+                      ),
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
