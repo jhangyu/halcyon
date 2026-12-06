@@ -5,10 +5,12 @@ import 'package:flutter/widgets.dart';
 import '../main_surface.dart';
 import 'anchored_scroll.dart';
 
-/// The ONE implementation of the AD-014 contract: the strip reports the rows it
-/// BUILT, from `itemBuilder`, deferred to the end of the frame — never from a
-/// scroll listener, and never with a prefetch margin of its own (the margin is
-/// the preload controller's business).
+/// The ONE implementation of the AD-014 contract: the strip reports its visible
+/// rows, deferred to the end of the frame, whenever `itemBuilder` builds a row
+/// or the scroll offset changes, and never with a prefetch margin of its own
+/// (the margin is the preload controller's business). The `itemBuilder` report
+/// heals the range after a folder reload; the scroll report keeps it following
+/// the viewport where no new row is built.
 ///
 /// Extracted 2026-09-03 from five copies that had drifted apart. The policy
 /// here is `gallery_column.dart`'s, the most defensive of the five: when the
@@ -49,6 +51,43 @@ mixin VisibleRangeReporter<T extends StatefulWidget> on State<T> {
   void noteBuiltIndex(int index) {
     if (_first == -1 || index < _first) _first = index;
     if (index > _last) _last = index;
+    _scheduleReport();
+  }
+
+  /// A scroll that builds no new row still reports: near either end of the
+  /// list the last rows are already built inside the cache area, so without
+  /// this the range stays at the offset of the last build and the rows at that
+  /// end never count as on screen.
+  @override
+  void initState() {
+    super.initState();
+    _followController();
+  }
+
+  @override
+  void didUpdateWidget(covariant T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _followController();
+  }
+
+  @override
+  void dispose() {
+    _listened?.removeListener(_scheduleReport);
+    _listened = null;
+    super.dispose();
+  }
+
+  /// The controller [_scheduleReport] is attached to.
+  ScrollController? _listened;
+
+  void _followController() {
+    final controller = rangeScrollController;
+    if (identical(controller, _listened)) return;
+    _listened?.removeListener(_scheduleReport);
+    _listened = controller?..addListener(_scheduleReport);
+  }
+
+  void _scheduleReport() {
     if (_scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
