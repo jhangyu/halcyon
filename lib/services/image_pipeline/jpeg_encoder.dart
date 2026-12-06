@@ -40,6 +40,42 @@ const String _kJpegMsgShutdown = 'shutdown';
 @visibleForTesting
 int debugJpegEncoderSpawnCount = 0;
 
+/// Pool width: how many encoder isolates run at once (queue 5 width).
+const int jpegEncoderPoolWidth = 2;
+
+/// An encoder isolate could not be started. Fails only the jobs that were
+/// queued when the spawn failed; the next [encodeJpegFromRgba] tries again.
+class JpegEncoderUnavailable implements Exception {
+  JpegEncoderUnavailable(this.detail);
+  final String detail;
+
+  @override
+  String toString() => 'JpegEncoderUnavailable: $detail';
+}
+
+/// Starts one encoder isolate that reports to [responses].
+typedef JpegIsolateSpawner = Future<Isolate> Function(
+  SendPort responses,
+  int index,
+);
+
+Future<Isolate> _spawnJpegIsolate(SendPort responses, int index) =>
+    Isolate.spawn(
+      _jpegEncoderWorkerMain,
+      responses,
+      onExit: responses,
+      onError: responses,
+      errorsAreFatal: true,
+      debugName: 'jpeg-encoder-$index',
+    );
+
+JpegIsolateSpawner _jpegSpawner = _spawnJpegIsolate;
+
+/// Test-only: replaces the isolate spawner. Pass null to restore the real one.
+@visibleForTesting
+set debugJpegSpawnOverride(JpegIsolateSpawner? spawner) =>
+    _jpegSpawner = spawner ?? _spawnJpegIsolate;
+
 class _JpegJob {
   _JpegJob(this.rgba, this.width, this.height, this.quality);
   final TransferableTypedData rgba;
@@ -65,16 +101,9 @@ class _JpegWorker {
 /// surface stays exactly the one function plus [disposeJpegEncoderPool] for
 /// test teardown.
 class _JpegEncoderPool {
-  _JpegEncoderPool({int width = 2}) : _width = width < 1 ? 1 : width;
-
-  /// Consecutive worker deaths (no finished job in between) tolerated before
-  /// the pool stops respawning.
-  static const int maxRespawns = 8;
-  final int _width;
+  static const int _width = jpegEncoderPoolWidth;
   int _nextRequestId = 1;
   bool _disposed = false;
-  bool _respawnCapped = false;
-  int _respawnCount = 0;
   Completer<void>? _lossObserved;
 
   final List<_JpegWorker> _workers = [];
@@ -122,10 +151,6 @@ class _JpegEncoderPool {
   }
 
   void _maybeSpawn() {
-    if (_respawnCapped) {
-      _failQueuedForNoCapacity('respawn cap reached');
-      return;
-    }
     final live = _workers.where((w) => !w.dead).length;
     if (live >= _width) return;
     if (_workers.any((w) => !w.ready && !w.dead)) return;
@@ -138,20 +163,13 @@ class _JpegEncoderPool {
     worker.responses = ReceivePort('jpeg-encoder-pool-$index');
     worker.responses.listen((msg) => _onWorkerMessage(worker, msg));
     debugJpegEncoderSpawnCount++;
-    Isolate.spawn(
-          _jpegEncoderWorkerMain,
-          worker.responses.sendPort,
-          onExit: worker.responses.sendPort,
-          onError: worker.responses.sendPort,
-          errorsAreFatal: true,
-          debugName: 'jpeg-encoder-$index',
-        )
+    Future.sync(() => _jpegSpawner(worker.responses.sendPort, index))
         .then((iso) {
           worker.isolate = iso;
           if (worker.dead) iso.kill(priority: Isolate.immediate);
         })
         .catchError((Object e) {
-          _onWorkerLost(worker, 'spawn failed: $e');
+          _onSpawnFailed(worker, e);
         });
   }
 
@@ -219,7 +237,6 @@ class _JpegEncoderPool {
       if (error != null) {
         job.completer.completeError(error);
       } else {
-        _respawnCount = 0;
         job.completer.complete(payload!.materialize().asUint8List());
       }
     }
@@ -244,29 +261,21 @@ class _JpegEncoderPool {
       }
     }
 
-    if (_disposed) return;
-
-    if (_respawnCount >= maxRespawns) {
-      _respawnCapped = true;
-      if (_workers.any((w) => !w.dead)) {
-        _pump();
-      } else {
-        _failQueuedForNoCapacity('respawn cap reached, no worker left');
-      }
-      return;
-    }
-    _respawnCount++;
-    _spawn(worker.index);
-    _pump();
+    // A lost worker is replaced on demand: _pump spawns only while jobs wait.
+    if (!_disposed) _pump();
   }
 
-  void _failQueuedForNoCapacity(String detail) {
+  /// No isolate started: fail the jobs queued right now and stop. The next
+  /// submit tries one fresh spawn, so a failure can never stick.
+  void _onSpawnFailed(_JpegWorker worker, Object cause) {
+    worker.dead = true;
+    _workers.remove(worker);
+    worker.responses.close();
     final stranded = List<_JpegJob>.from(_queue);
     _queue.clear();
+    final error = JpegEncoderUnavailable('spawn failed: $cause');
     for (final job in stranded) {
-      if (!job.completer.isCompleted) {
-        job.completer.completeError(StateError(detail));
-      }
+      if (!job.completer.isCompleted) job.completer.completeError(error);
     }
   }
 
