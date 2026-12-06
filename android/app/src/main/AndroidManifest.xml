@@ -1,5 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- API 30+: "All files access" lets dart:io list and read real
+         /storage/... paths. The user grants it once on a system settings page
+         (see StorageAccess.kt). -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+    <!-- API 29 only: the legacy runtime grant, used with
+         requestLegacyExternalStorage below. Not requested on API 30+. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
     <application
+        android:requestLegacyExternalStorage="true"
         android:label="Halcyon"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon">
@@ -24,11 +33,11 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- F-16 Open With: file managers/gallery apps hand us a path via
-                 ACTION_VIEW. content:// URI resolution to a real filesystem path
-                 (and the folder-scan support needed to act on it) is NOT done
-                 here; see MainActivity.kt and open_with_channel.dart doc
-                 comments. This declares the OS-level entry point only.
+            <!-- Open With: file managers/gallery apps send ACTION_VIEW with a
+                 file:// or content:// URI. OpenWithResolver.kt maps the URI to a
+                 real path (so the whole folder loads) or, when no real path
+                 exists, to a cached copy; MainActivity.kt pushes the result to
+                 Dart. This declares the OS-level entry point only.
 
                  Scoped to mimeType "image/*", not "*/*": review cycle 1 found
                  "*/*" advertises Halcyon as an Open With target for every file
