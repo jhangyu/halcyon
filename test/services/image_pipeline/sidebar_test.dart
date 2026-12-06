@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/providers/app_state.dart';
@@ -8,6 +10,7 @@ import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart'
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:halcyon_flutter/services/image_pipeline/sidebar_thumbnail_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/thumbnail_derivation.dart';
+import 'package:halcyon_flutter/views/layout/common/photo_thumbnail.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,6 +53,47 @@ void main() {
 
     setUp(() {
       SharedPreferences.setMockInitialValues({});
+    });
+
+    // TC-1486: a decoded thumbnail lives only while a chip listens; the global
+    // ImageCache (which holds decoded images for the full-resolution band)
+    // never sees it.
+    testWidgets('TC-1486 decoded thumbnails never enter the global ImageCache',
+        (tester) async {
+      await tester.runAsync(() async {
+        final imageCache = PaintingBinding.instance.imageCache;
+        final payloads = <String, SourcePayload>{
+          'encoded, decodeCap set': freshEncodedPayload(),
+          'encoded, decodeCap null': freshEncodedPayload(),
+          'pixels': PixelPayload(
+            rgba: Uint8List(2 * 2 * 4),
+            width: 2,
+            height: 2,
+          ),
+        };
+        for (final entry in payloads.entries) {
+          clearImageCacheSetUp();
+          final decodeCap = entry.key == 'encoded, decodeCap set' ? 64 : null;
+          final provider = thumbnailProviderFor(
+            entry.value,
+            decodeCap: decodeCap,
+          );
+          final decoded = Completer<ImageInfo>();
+          final stream = provider.resolve(ImageConfiguration.empty);
+          final listener = ImageStreamListener(
+            (info, _) => decoded.complete(info),
+            onError: (error, _) => decoded.completeError(error),
+          );
+          stream.addListener(listener);
+          final info = await decoded.future;
+          expect(imageCache.currentSize, 0, reason: entry.key);
+          expect(imageCache.currentSizeBytes, 0, reason: entry.key);
+          expect(imageCache.liveImageCount, 0, reason: entry.key);
+          expect(imageCache.pendingImageCount, 0, reason: entry.key);
+          stream.removeListener(listener);
+          info.dispose();
+        }
+      });
     });
 
     // TC-370 and TC-373 are RETIRED (2026-08-30, plan Task 6 / amendment

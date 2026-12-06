@@ -81,8 +81,7 @@ void main() {
     // -1..+2 band needs, so a back-navigation never re-decodes an evicted
     // neighbour (the old RAM/4 ceiling gave 384 MiB at 1.5 GiB, 256 MiB at 1).
     test('TC-1482: budget >= band need with headroom', () {
-      const need = kFullResolutionBandSlotCount * kFullResolutionImageByteCost +
-          kSidebarThumbnailPoolByteCost;
+      const need = kFullResolutionBandSlotCount * kFullResolutionImageByteCost;
       expect(imageCacheBudgetBytes(),
           greaterThanOrEqualTo((need * kImageCacheSafetyFactor).ceil()));
     });
@@ -93,22 +92,20 @@ void main() {
     // SPEC V2 (2026-09-11, ruling R-B): the window-resolution RETENTION
     // term is gone. 2026-10-04 (memory.md AD-072): the band's viewport-
     // resolution entries are gone too. What remains is DECODED PIXELS ONLY --
-    // the -1..+2 band's four full-size entries, and the thumbnail pool.
+    // the -1..+2 band's four full-size entries.
     test('TC-1183: working-set formula, every input named', () {
-      // 4*96,000,000 + 1,677,722 = 385,677,722 B,
-      //   * 1.15 = 443,529,380.3 -> ceil 443,529,381 -> 423 MiB.
+      // 4*96,000,000 = 384,000,000 B, * 1.15 = 441,600,000 -> 422 MiB.
       expect(
         imageCacheBudgetBytesFromWorkingSet(
           fullResolutionBandSlotCount: 4,
           fullResolutionImageByteCost: kFullResolutionImageByteCost,
-          sidebarThumbnailPoolByteCost: kSidebarThumbnailPoolByteCost,
           safetyFactor: kImageCacheSafetyFactor,
         ),
-        443547648,
-        reason: '423 MiB exactly, pinned as a RAW BYTE COUNT: the round-1 '
+        442499072,
+        reason: '422 MiB exactly, pinned as a RAW BYTE COUNT: the round-1 '
             'record lost time to MB-vs-MiB drift',
       );
-      expect(443547648, 423 * 1024 * 1024);
+      expect(442499072, 422 * 1024 * 1024);
       // RUNG INDEPENDENCE, asserted rather than assumed. The two rung
       // rows TC-1183 used to carry (balanced -> 574 MiB, generous -> 638
       // MiB) pinned a COUPLING BETWEEN RETENTION AND THE IMAGE-CACHE
@@ -116,7 +113,7 @@ void main() {
       // and this is their replacement. `imageCacheBudgetBytes` no longer
       // takes a retention argument at all, so the independence is
       // structural -- this assertion pins the consequence.
-      expect(imageCacheBudgetBytes(), 443547648);
+      expect(imageCacheBudgetBytes(), 442499072);
       // The safety factor is a multiplier on the requirement, not a
       // constant addition: doubling it doubles the headroom above the
       // same row.
@@ -124,7 +121,6 @@ void main() {
         imageCacheBudgetBytesFromWorkingSet(
           fullResolutionBandSlotCount: 1,
           fullResolutionImageByteCost: 600 << 20,
-          sidebarThumbnailPoolByteCost: 0,
           safetyFactor: 1.5,
         ),
         900 << 20,

@@ -65,7 +65,6 @@ void main() {
       int budgetFor(int slots) => imageCacheBudgetBytesFromWorkingSet(
             fullResolutionBandSlotCount: slots,
             fullResolutionImageByteCost: pixels * kDecodedBytesPerPixel,
-            sidebarThumbnailPoolByteCost: kSidebarThumbnailPoolByteCost,
             safetyFactor: kImageCacheSafetyFactor,
           );
       expect(imageCacheBudgetBytes(), budgetFor(4));

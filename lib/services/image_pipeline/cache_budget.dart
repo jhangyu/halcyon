@@ -38,8 +38,9 @@ import 'prefetch_scheduler.dart';
 /// single decoded tier since the 2026-10-04 ruling, memory.md AD-072):
 ///
 ///   requirement = fullResolutionBandSlotCount * fullResolutionImageByteCost
-///               + sidebarThumbnailPoolByteCost
 ///   budget      = roundUpToWholeMebibytes(requirement * safetyFactor)
+///
+/// Decoded sidebar thumbnails are not in the ImageCache (they bypass it), so no thumbnail term enters the requirement.
 ///
 /// Until 2026-10-04 every band slot was also charged a viewport-resolution
 /// entry (~19.4MB) that coexisted with its full-size one. That tier is
@@ -86,11 +87,6 @@ const int kReferenceFullResolutionPixels = 24000000;
 const int kFullResolutionImageByteCost =
     kReferenceFullResolutionPixels * kDecodedBytesPerPixel;
 
-/// What the sidebar thumbnail pool holds, across both pools: 1.6 MiB.
-///
-/// Evidence: `docs/logs/2026-08-23/cache-sizing-estimate.md` §A.4.
-const int kSidebarThumbnailPoolByteCost = 1677722;
-
 /// How many slots hold a FULL-RESOLUTION decoded image at once.
 ///
 /// DERIVED from the band the tier-2 scheduler actually precaches
@@ -123,12 +119,10 @@ const int _bytesPerMebibyte = 1 << 20;
 int imageCacheBudgetBytesFromWorkingSet({
   required int fullResolutionBandSlotCount,
   required int fullResolutionImageByteCost,
-  required int sidebarThumbnailPoolByteCost,
   required double safetyFactor,
 }) {
   final requirementBytes =
-      fullResolutionBandSlotCount * fullResolutionImageByteCost +
-      sidebarThumbnailPoolByteCost;
+      fullResolutionBandSlotCount * fullResolutionImageByteCost;
   final withHeadroomBytes = (requirementBytes * safetyFactor).ceil();
   return ((withHeadroomBytes + _bytesPerMebibyte - 1) ~/ _bytesPerMebibyte) *
       _bytesPerMebibyte;
@@ -153,7 +147,6 @@ int imageCacheBudgetBytes({
   return imageCacheBudgetBytesFromWorkingSet(
     fullResolutionBandSlotCount: kFullResolutionBandSlotCount,
     fullResolutionImageByteCost: pixels * kDecodedBytesPerPixel,
-    sidebarThumbnailPoolByteCost: kSidebarThumbnailPoolByteCost,
     safetyFactor: kImageCacheSafetyFactor,
   );
 }

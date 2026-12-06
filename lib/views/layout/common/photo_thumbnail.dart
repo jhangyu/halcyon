@@ -94,9 +94,9 @@ class PhotoThumbnail extends StatelessWidget {
   );
 }
 
-/// The provider for a sidebar-thumbnail [payload]. Shared by the sidebar chip
-/// and by [PhotoViewport]'s interim display, so the two can never disagree on
-/// what a thumbnail payload decodes as.
+/// The provider for a sidebar-thumbnail [payload]. Decoded thumbnails bypass
+/// the global ImageCache: they live only while a chip listens, so the 64 MiB
+/// retention area (compressed bytes) is the only thing that keeps a thumbnail.
 ///
 /// [decodeCap], when given, caps an encoded payload's longest edge at DECODE
 /// time (see the chip's M1 note below). Null decodes it at its own size, which
@@ -112,12 +112,16 @@ ImageProvider thumbnailProviderFor(SourcePayload payload, {int? decodeCap}) {
       // edge via ResizeImage's `fit` policy, which fits the source within a
       // cap x cap box while preserving aspect ratio — `exact` (or naive
       // cacheWidth + cacheHeight) would silently squash non-square sources.
-      if (decodeCap == null) return MemoryImage(bytes);
-      return ResizeImage(
-        MemoryImage(bytes),
-        width: decodeCap,
-        height: decodeCap,
-        policy: ResizeImagePolicy.fit,
+      if (decodeCap == null) {
+        return _UncachedThumbnailImage(MemoryImage(bytes));
+      }
+      return _UncachedThumbnailImage(
+        ResizeImage(
+          MemoryImage(bytes),
+          width: decodeCap,
+          height: decodeCap,
+          policy: ResizeImagePolicy.fit,
+        ),
       );
     case PixelPayload():
       // NOT wrapped in ResizeImage, deliberately: ResizeImage applies its
@@ -129,6 +133,44 @@ ImageProvider thumbnailProviderFor(SourcePayload payload, {int? decodeCap}) {
       // enforced at PRODUCTION time instead: the payload is already capped
       // at 200px long edge (image_preload_controller.dart, RAW branch), and
       // TC-373 asserts that on the payload rather than on a wrapper.
-      return RawPixelsImage(payload);
+      return _UncachedThumbnailImage(RawPixelsImage(payload));
   }
+}
+
+/// Resolves [inner] without ever putting the decoded image into the global cache: the default
+/// `ImageProvider.resolveStreamForKey` is the only place that caches, and this
+/// override sets the completer straight from `loadImage`.
+@immutable
+class _UncachedThumbnailImage extends ImageProvider<Object> {
+  const _UncachedThumbnailImage(this.inner);
+
+  final ImageProvider<Object> inner;
+
+  @override
+  Future<Object> obtainKey(ImageConfiguration configuration) =>
+      inner.obtainKey(configuration);
+
+  @override
+  ImageStreamCompleter loadImage(Object key, ImageDecoderCallback decode) =>
+      inner.loadImage(key, decode);
+
+  @override
+  void resolveStreamForKey(
+    ImageConfiguration configuration,
+    ImageStream stream,
+    Object key,
+    ImageErrorListener handleError,
+  ) {
+    if (stream.completer != null) return;
+    stream.setCompleter(
+      loadImage(key, PaintingBinding.instance.instantiateImageCodecWithSize),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _UncachedThumbnailImage && other.inner == inner;
+
+  @override
+  int get hashCode => inner.hashCode;
 }

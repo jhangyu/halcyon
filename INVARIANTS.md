@@ -76,16 +76,17 @@ Ruling source for the entries below: `docs/logs/2026-10-04/memreclaim-spec.md` �
 - **裁決出處**: `.claude/CLAUDE.md` 多平台實作鐵律「以實測為準」; ruling 2026-10-04 OQ-1 / OQ-3 (headless test binary may
   read its own resident memory), `memreclaim-spec.md` §5 and §9.
 
-## INV-4 Single decoded tier: full resolution only, band −1..+2, budget 423 MiB accepted
+## INV-4 Single decoded tier: full resolution only, band −1..+2, budget 422 MiB accepted
 
 - **行為**: The image pipeline keeps exactly one decoded-pixels tier — full resolution from the retained q70 payload — over
   the asymmetric band {cur−1 .. cur+2} (4 slots). No viewport/window-resolution decode tier may be reintroduced. The
-  resulting image-cache budget increase 382 → 423 MiB (3×(96+19.4)MB → 4×96MB working set, ×1.15) is explicitly accepted
+  resulting image-cache budget increase 382 → 422 MiB (3×(96+19.4)MB → 4×96MB working set, ×1.15) is explicitly accepted
   by the user: "多這個41mb記憶體佔用沒問題，至少換到的是有用的東西" (2026-10-04). This increase must still not break
   INV-1 (Windows idle/folder-switch memory drops): the tier-removal implementer must state INV-1 impact in the Phase 2
   review, and any later change claiming INV-1 regression traces back here.
-  User ruling 2026-10-04 (P-4): minimum target RAM is 4 GiB; the budget is the derived band need (423 MiB at 24 MP) on
+  User ruling 2026-10-04 (P-4): minimum target RAM is 4 GiB; the budget is the derived band need (422 MiB at 24 MP) on
   every machine, with NO machine-memory ceiling and NO floor. Pinned by TC-1482 (`retention_test.dart`).
+  Thumbnail term removed (1.6 MiB, budget one MiB lower), user-approved 2026-12-06: decoded thumbnails no longer enter the image cache.
 - **適用平台**: all (pure Dart pipeline; same path everywhere).
 - **驗證方式**: `flutter test test/services/image_pipeline/full_res_band_test.dart` (band coverage, slot count 4, budget
   formula); grep `lib/` for `tierOne|kWindowResolutionImageByteCost` → zero hits.
@@ -353,12 +354,12 @@ release contains it yet.
   stay in a retention area capped at 64 MiB (`kSidebarThumbnailRetentionAreaByteBudget`), evicted
   least-recently-seen first; scrolling back to a retained thumbnail does no file re-read and no re-derive. Retained
   thumbnails never keep a full-size payload alive (the payload retention set counts only the window). A folder switch
-  clears it. This supersedes
+  clears it. Decoded thumbnails never enter Flutter's image cache; they exist only while a thumbnail is on screen. This supersedes
   user ruling 2026-08-30 ("scrolling fills the payload cache") for thumbnails served from the retention area only.
 - **適用平台**: all.
 - **驗證方式**: `python3 scripts/run_tests.py` RC=0; macOS perf log `sidebar.retention|...|servedFromRetention=` > 0 on
   scroll-back with no repeated production request (`docs/logs/2026-12-05/sidebar-cache-impl-test-evidence.md`, ceyx).
-- **對應測試名**: `TC-374` in `test/services/image_pipeline/sidebar_test.dart`.
+- **對應測試名**: `TC-374`, `TC-1486` in `test/services/image_pipeline/sidebar_test.dart`.
 - **裁決出處**: user ruling 2026-12-05 (approach A, 64 MiB cap).
 
 ## INV-27 Layout is chosen by window geometry, not by platform

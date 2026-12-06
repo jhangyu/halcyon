@@ -741,7 +741,7 @@ eviction along with it.
 
 | Lane | What it holds | How much is kept | When it's released |
 |---|---|---|---|
-| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below, plus up to 64 MiB of the most recently seen thumbnails | Oldest thumbnail outside the screen range first when the 64 MiB is full, all of them on a folder switch |
+| Sidebar thumbnails | Small thumbnail images for the filmstrip | The rows on screen plus a margin above and below, plus up to 64 MiB of the most recently seen thumbnails; decoded images exist only while shown | Oldest thumbnail outside the screen range first when the 64 MiB is full, all of them on a folder switch |
 | Main image, retention window | Compressed JPEG bytes for photos near the one you're viewing | A moving window, sized to the machine's memory (3 behind / 5–11 ahead) | Farthest-from-selection photo released first when the budget is exceeded |
 | Main image, decoded pixels | The full-resolution images actually on screen | Only the selected photo, one behind and two ahead (4 slots) | Dropped the moment a photo leaves that band |
 
@@ -1112,7 +1112,7 @@ band once navigation has been quiet for 250ms.
   decoded pixels (there is no window-resolution decode tier) —
   `lib/services/image_pipeline/prefetch_scheduler.dart:3-19`.
 - The image cache's own decode-pixel budget is derived from the band's four
-  full-resolution slots (423 MiB), not a percentage of machine memory —
+  full-resolution slots (422 MiB), not a percentage of machine memory —
   `lib/services/image_pipeline/cache_budget.dart:101-102,114,123-159`.
 - Sidebar thumbnails use a separate cache/miss set from the detail path —
   `lib/services/image_pipeline/sidebar_thumbnail_controller.dart:105,166`.
