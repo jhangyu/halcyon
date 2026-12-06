@@ -55,7 +55,9 @@ class PhotoStripModel {
   final Listenable tilesChanged;
 
   /// AD-014 contract: the strip reports the PURE visible index range once per
-  /// frame; prefetch margin is the controller's business, not the view's.
+  /// frame, from `itemBuilder` builds and from a scroll-controller listener
+  /// (`VisibleRangeReporter`); prefetch margin is the controller's business,
+  /// not the view's.
   final void Function(int firstIndex, int lastIndex) onVisibleRange;
 }
 
