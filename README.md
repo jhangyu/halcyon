@@ -1295,7 +1295,7 @@ compiles from source instead. If a pin entry doesn't carry a digest for every as
 a platform, the mismatch check degrades to absent-only-plus-a-warning rather than
 silently trusting whatever is on disk, and the warning it prints points at
 `--native always` as the way to keep a locally built library instead of the fetched one.
-The current pin is Ceyx v0.1.37 (commit `d032705a`). It lives in four places: the two Ceyx
+The current pin is Ceyx v0.1.38 (commit `6e453dca`). It lives in four places: the two Ceyx
 checkouts in `.github/workflows/ci.yml`, the one in `.github/workflows/release.yml`, and
 `scripts/ceyx_release_pin.json`. To move the pin to a newer Ceyx release, update the
 checkout `ref` in the workflows, then run

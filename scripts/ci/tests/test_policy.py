@@ -37,7 +37,7 @@ WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 # document. The per-repin history lives in git log.
 PIN_FILE = REPO_ROOT / "scripts" / "ceyx_release_pin.json"
 PIN_FILE_SHA256_REVIEWED = (
-    "4122eb582a41a8255360189dd9d5b0daf34730daa35200d0a46468e12d3ea542"
+    "b9ced8738790ed063200b43d95427912e37193cd9d3bc332871298c1daac9dcc"
 )
 
 
