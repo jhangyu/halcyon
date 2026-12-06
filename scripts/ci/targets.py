@@ -399,7 +399,9 @@ TARGETS: dict = {
         # CONTAINER_APT_PACKAGES), while a macOS host builds the APK natively, so
         # the local gate runs this leg byte-identically to CI.
         "runs_on": "macos-26",
-        "build_flags": ["--android-arch", "arm64"],
+        # --fetch-native for the same reason as linux: auto-fetch fires only
+        # when jniLibs/arm64-v8a is empty, so a stale local .so would ship.
+        "build_flags": ["--android-arch", "arm64", "--fetch-native"],
         "provision": [],
         # The APK itself is the artefact and the release asset: it is a zip, so
         # sources.py reads lib/<abi>/*.so straight out of it.

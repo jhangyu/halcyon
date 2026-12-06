@@ -162,8 +162,7 @@
     "android": {
       "archive": "dng_decoder_native-android-arm64-v8a.tar.gz",
       "sha256": "70a82169a475b4263d5e02014b1588da195a5f84975a1ecd26ece091badff9e2",
-      "placed": false,
-      "not_placed_reason": "destination plugin/android/src/main/jniLibs is a committed upstream tree build_apps.py must not overwrite",
+      "placed": true,
       "libraries": [
         {
           "member": "libdng_decoder_native.so",

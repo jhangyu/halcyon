@@ -451,7 +451,9 @@ class TestWi15PlacedField(unittest.TestCase):
         import json  # noqa: PLC0415
 
         data = json.loads(PIN_FILE.read_text(encoding="utf-8"))
-        data["assets"]["android"]["not_placed_reason"] = ""
+        unplaced = sorted(k for k, v in data["assets"].items() if v["placed"] is False)
+        self.assertTrue(unplaced, "the pin has no placed=false asset to break")
+        data["assets"][unplaced[0]]["not_placed_reason"] = ""
         orig_path = build_apps.CEYX_PIN_PATH
         import tempfile  # noqa: PLC0415
 

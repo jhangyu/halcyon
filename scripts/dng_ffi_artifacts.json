@@ -72,7 +72,7 @@
         "valid_on": [
           "android"
         ],
-        "why_valid": "ELF dynamic symbol table with default visibility: nm -D lists exactly what dlsym can resolve. No CI assertion consumes this entry — the android-apk target declares no R-7 assertions this round (Plan §6 / PL-5); it stays here for the manual cross-platform checker.",
+        "why_valid": "ELF dynamic symbol table with default visibility: nm -D lists exactly what dlsym can resolve. The android-arm64 CI target reads only this entry's tool (it runs no nm-based assertion; its checks are structural); the entry stays here for the manual cross-platform checker.",
         "red_state": "delete the .so or strip the symbol: present=False / symbol=absent and RC=1",
         "expected": "present=True and symbol=present"
       },

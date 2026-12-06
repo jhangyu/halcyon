@@ -213,9 +213,10 @@ HEIF_VERIFIED_TARGETS = ("macos",)
 # library for a target from a release and place it where the plugin's packaging
 # CMake expects it.
 #
-# Linux, Windows and macOS are fetched; Android is out of scope (its jniLibs
-# tree is committed upstream and this script must not overwrite it - see the
-# "android" entry below).
+# Linux, Windows, macOS and Android (arm64-v8a) are fetched. ceyx commits only
+# README-jnilibs.md and .gitkeep under plugin/android/src/main/jniLibs and
+# gitignores the .so files, so a fresh ceyx checkout has no Android decoder
+# until this script places it.
 #
 # macOS was EXCLUDED until the CI-T11/HALCYON-MIGRATION campaign (2026-09):
 # its plugin vendors interdependent dylibs (ceyx.podspec vendored_libraries)
@@ -258,8 +259,8 @@ CEYX_PIN_PATH = Path(__file__).resolve().parent / "ceyx_release_pin.json"
 #   place        True: extracted into `dest` for the Flutter build to consume.
 #                False: fetched, sha256-verified and lock-cross-checked only,
 #                then extracted to a staging dir under build/. Used for entries
-#                whose destination is a COMMITTED tree in ceyx (android jniLibs,
-#                the native/third_party/*-dist-windows SDK trees) which this
+#                whose destination is a COMMITTED tree in ceyx (the
+#                native/third_party/*-dist-windows SDK trees) which this
 #                script must not overwrite; the pin still covers their bytes.
 #   atomic_group documents (and asserts) a set that is useless unless all of it
 #                arrives.
@@ -401,9 +402,10 @@ CEYX_FETCH_SPECS = {
             {"member": "libomp.dylib",                 "artifact": "libomp.dylib"},
         ],
     },
-    # Verified but NOT placed: plugin/android/src/main/jniLibs is a committed
-    # ceyx tree this script is forbidden to overwrite. Covering it here keeps
-    # the Android decoder inside the pin + lock cross-check.
+    # Placed into plugin/android/src/main/jniLibs/arm64-v8a, where the ceyx
+    # plugin's Gradle jniLibs source set packs it into the APK. The .so files
+    # there are gitignored in ceyx (only README-jnilibs.md and .gitkeep are
+    # committed), so placing them overwrites nothing under version control.
     #
     # libheif.so / libde265.so (2026-09-05): this list named only the decoder
     # from the day this entry was first written, but ceyx commit 3911cce
@@ -414,19 +416,13 @@ CEYX_FETCH_SPECS = {
     # actual contents until the loud unpinned-member guard in
     # extract_ceyx_archive() below was added (same 2026-09-05 fix that
     # caught the macOS webp-family gap); it is what surfaced this one too.
-    # No `atomic_group` here: that flag only changes an error-message hint
-    # in extract_ceyx_archive() ("this is an ATOMIC GROUP and must arrive
-    # complete") about placement failing partially - meaningless with
-    # `place: False`, since nothing here is ever placed into a live app
-    # bundle in the first place.
+    # The three files are one atomic set: the decoder NEEDs libheif.so, which
+    # NEEDs libde265.so.
     "android": {
         "archive": "dng_decoder_native-android-arm64-v8a.tar.gz",
-        "dest": None,
-        "place": False,
-        "not_placed_reason": (
-            "destination plugin/android/src/main/jniLibs is a committed "
-            "upstream tree build_apps.py must not overwrite"
-        ),
+        "dest": Path("plugin") / "android" / "src" / "main" / "jniLibs" / "arm64-v8a",
+        "place": True,
+        "atomic_group": True,
         "members": [
             {"member": "libdng_decoder_native.so",
              "artifact": "libdng_decoder_native.so"},
@@ -531,12 +527,10 @@ CEYX_FETCH_SPECS = {
     },
     # No Android dist entries here (heif-dist-android / libjxl-dist-android /
     # libwebp-dist-android intentionally absent - user ruling A', 2026-09-13):
-    # this is not an oversight. build_apps.py has no Android *fetch* path for
-    # native libraries at all (see the "Android is out of scope" note at
-    # the ceyx release-fetch section header) - a Halcyon Android build links against the
-    # committed plugin/android/src/main/jniLibs tree, never anything
-    # downloaded via this dict, so there is no integrity surface for those
-    # three archives to join. They are also structurally unlike their
+    # this is not an oversight. The Android decoder archive above already
+    # carries libheif.so and libde265.so, and the APK links nothing else from
+    # these dists, so there is no integrity surface for those three archives
+    # to join. They are also structurally unlike their
     # Windows/Linux siblings above: the libjxl/libwebp android archives ship
     # their entire build-staging tree, not just the linkable artifacts
     # (libjxl-dist-android is 227 MB vs 3.3 MB for the Linux dist of the same
@@ -1485,6 +1479,11 @@ def fetch_target_for(target, args=None):
                 hints=["Expected 'arm64' or 'x86_64'."],
             )
         return f"macos-{arch}"
+    if target in ("android", "android-apk", "android-aab"):
+        # arm64-v8a is the only Android decoder ceyx publishes; its pin key is
+        # "android". A multi-ABI build (no --android-arch) gets the same set.
+        arch = getattr(args, "android_arch", None) or "arm64"
+        return "android" if arch == "arm64" else f"android-{arch}"
     return None
 
 
