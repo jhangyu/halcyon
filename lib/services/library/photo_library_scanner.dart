@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../models/photo_item.dart';
+import '../../models/photo_order.dart';
 import '../../models/supported_photo_formats.dart';
 import '../image_pipeline/dng_embedded_jpeg_extractor.dart';
 
@@ -51,7 +52,7 @@ class PhotoLibraryScanner {
         ),
       );
     }
-    items.sort((a, b) => a.id.toLowerCase().compareTo(b.id.toLowerCase()));
+    items.sort((a, b) => comparePhotoNames(a.id, b.id));
     return items;
   }
 }

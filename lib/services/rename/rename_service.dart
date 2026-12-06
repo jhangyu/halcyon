@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../models/photo_item.dart';
+import '../../models/photo_order.dart';
 import '../library/photo_file_actions.dart';
 import '../platform/file_retry.dart';
 import '../../models/rename_rule.dart';
@@ -83,7 +84,7 @@ List<RenamePlan> planRenames({
   // (O(n log n) overall) instead of once per member.
   final seqOf = <PhotoItem, int>{};
   for (final group in groups.values) {
-    group.sort((a, b) => a.id.compareTo(b.id));
+    group.sort((a, b) => comparePhotoNames(a.id, b.id));
     for (var i = 0; i < group.length; i++) {
       seqOf[group[i]] = i + 1;
     }
