@@ -144,7 +144,7 @@ object OpenWithResolver {
             val dir = File(context.cacheDir, CACHE_SUBDIR)
             dir.mkdirs()
             dir.listFiles()?.forEach {
-                if (!it.delete()) throw IOException("could not delete stale cache file ${it.path}")
+                if (!it.deleteRecursively()) throw IOException("could not delete stale cache entry ${it.path}")
             }
             val target = File(dir, safeName)
             val input = context.contentResolver.openInputStream(uri)

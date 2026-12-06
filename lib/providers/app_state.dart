@@ -659,6 +659,10 @@ class AppState extends ChangeNotifier {
   /// Android only: [path] is a cached copy of a source with no real path, so
   /// only that photo is shown and the status line says why.
   Future<void> openCopiedPhotoAtPath(String path) async {
+    if (!SupportedPhotoFormats.isSupportedPath(path)) {
+      showStatus(StatusMessage('無法讀取此來源的圖片：不支援的檔案類型 $path', isFailure: true));
+      return;
+    }
     await openPhotoAtPath(path);
     final bool hasAccess = await hasAllFilesAccess();
     showStatus(StatusMessage(

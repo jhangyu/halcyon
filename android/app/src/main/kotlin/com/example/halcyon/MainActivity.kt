@@ -2,9 +2,12 @@ package com.example.halcyon
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 // "Open with Halcyon" delivery, mirrors macOS AppDelegate.swift's push-only
 // pattern: native pushes a call on halcyon/open_with, Dart's channel buffer
@@ -25,6 +28,8 @@ class MainActivity : FlutterActivity() {
     private lateinit var storageAccess: StorageAccess
     private var openWithChannel: MethodChannel? = null
     private var pendingCall: Pair<String, String>? = null
+    // Resolving may stream a large file from a slow provider: never on the main thread.
+    private val resolveExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -71,12 +76,27 @@ class MainActivity : FlutterActivity() {
         val uri = intent.data ?: return
         // Ask for access first so the resolver's existence check can see the file.
         storageAccess.request { _ ->
-            when (val target = OpenWithResolver.resolve(this, uri)) {
-                is OpenWithTarget.RealPath -> push("openFile", target.path)
-                is OpenWithTarget.CachedCopy -> push("openFileCopy", target.path)
-                is OpenWithTarget.Unreadable -> push("openFileFailed", target.source)
+            resolveExecutor.execute {
+                // The one boundary where third-party provider code runs: any failure
+                // is logged with the uri and reported to Dart, never a crash.
+                val result: Pair<String, String> = try {
+                    when (val target = OpenWithResolver.resolve(this, uri)) {
+                        is OpenWithTarget.RealPath -> "openFile" to target.path
+                        is OpenWithTarget.CachedCopy -> "openFileCopy" to target.path
+                        is OpenWithTarget.Unreadable -> "openFileFailed" to target.source
+                    }
+                } catch (e: Exception) {
+                    Log.e("Halcyon", "OpenWith: resolver failed for $uri", e)
+                    "openFileFailed" to uri.toString()
+                }
+                runOnUiThread { push(result.first, result.second) }
             }
         }
+    }
+
+    override fun onDestroy() {
+        resolveExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun push(method: String, argument: String) {
