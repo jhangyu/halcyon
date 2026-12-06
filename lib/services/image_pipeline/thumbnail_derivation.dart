@@ -1,59 +1,78 @@
-import 'decoded_rgba_image_provider.dart';
-import 'dng_decode_contract.dart';
-import 'photo_payload.dart';
-import 'sidebar_thumbnail_codec.dart';
+import 'dart:ui' as ui;
 
-/// The sidebar tile's long edge -- the ONE definition of 200 (also the
-/// default of `sidebarCacheBytes`). This unit does not participate in the
-/// loader's purpose vocabulary at all -- nothing here requests anything from
-/// a loader.
+import 'jpeg_encoder.dart';
+import 'photo_payload.dart';
+
+/// The sidebar tile's long edge -- the ONE definition of 200 (user ruling).
 const int kSidebarThumbnailLongEdge = 200;
 
-/// Derives a sidebar tile from an ALREADY-PRODUCED payload.
+/// Shrinks an already-produced payload to a [kSidebarThumbnailLongEdge] JPEG
+/// tile: engine-sized decode, RGBA read-back, pool JPEG encode at
+/// [kDisplayJpegQuality]. No file is opened and no orientation is applied --
+/// payload pixels are already oriented.
 ///
-/// USER RULING 2026-08-30 (contract D5): "側欄縮圖一律由共享 payload 派生".
-/// This is the whole of that rule's implementation, and it is why the sidebar
-/// stops being a producer: NO sensor decode runs here, NO file is opened, and
-/// no orientation is looked up -- the payload's orientation was baked when it
-/// was produced (`photo_source.dart` step 3), so the second orientation read
-/// the old sidebar path performed has nothing left to do.
-///
-/// Returns null on failure. The caller MUST treat null as "not this sweep",
-/// never as a permanent miss: the payload may be replaced later by a better
-/// one, and a permanent miss is unrecoverable until the folder reloads.
-Future<SourcePayload?> deriveThumbnailPayload(
-  SourcePayload payload, {
-  int longEdge = kSidebarThumbnailLongEdge,
-}) async {
+/// Fails loudly: any failure throws a [StateError] naming the input kind and
+/// size. It never returns the input bytes in place of a tile.
+Future<EncodedPayload> deriveThumbnail(SourcePayload payload) async {
+  try {
+    return await _shrink(payload);
+  } catch (e) {
+    throw StateError(
+      'thumbnail shrink failed for ${payload.kind} payload of '
+      '${payload.byteCost} bytes (target long edge '
+      '$kSidebarThumbnailLongEdge): $e',
+    );
+  }
+}
+
+Future<EncodedPayload> _shrink(SourcePayload payload) async {
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? image;
   try {
     switch (payload) {
       case EncodedPayload(:final bytes):
-        // After the normalisation phase this is EVERY payload: a q70
-        // full-resolution JPEG. `sidebarCacheBytes` is the same operation
-        // already applied to embedded previews -- one sized engine decode and
-        // a small JPEG out -- so there is no new codec and no new dependency.
-        //
-        // `reencodeThreshold: 0` (amendment E-C3, user ruling "不管多小都縮"):
-        // EVERY payload is downscaled regardless of its byte size, so a small
-        // already-thumbnail-sized bitstream doesn't slip past the resample
-        // and inflate the sidebar's own byte bound (TC-374).
-        final small = await sidebarCacheBytes(
-          bytes,
-          longEdge: longEdge,
-          reencodeThreshold: 0,
-        );
-        return EncodedPayload(small);
+        buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
       case PixelPayload(:final rgba, :final width, :final height):
-        // Reachable only when re-encoding degraded to the pixel fallback.
-        // Orientation 1, NOT the file's: these pixels are already oriented,
-        // and re-applying the EXIF transform would rotate them twice.
-        return await decodedRgbaToPixelPayload(
-          DecodedRgba(rgba: rgba, width: width, height: height),
-          exifOrientation: 1,
-          longEdge: longEdge,
+        buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
+        descriptor = ui.ImageDescriptor.raw(
+          buffer,
+          width: width,
+          height: height,
+          pixelFormat: ui.PixelFormat.rgba8888,
         );
     }
-  } catch (_) {
-    return null;
+    final width = descriptor.width;
+    final height = descriptor.height;
+    final longEdge = width >= height ? width : height;
+    // Never upscale: an already-small source keeps its size.
+    final scale = longEdge <= kSidebarThumbnailLongEdge
+        ? 1.0
+        : kSidebarThumbnailLongEdge / longEdge;
+    codec = await descriptor.instantiateCodec(
+      targetWidth: (width * scale).round().clamp(1, width),
+      targetHeight: (height * scale).round().clamp(1, height),
+    );
+    image = (await codec.getNextFrame()).image;
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) {
+      throw StateError('toByteData returned null for ${image.width}x${image.height}');
+    }
+    final outWidth = image.width;
+    final outHeight = image.height;
+    final jpeg = await encodeJpegFromRgba(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      width: outWidth,
+      height: outHeight,
+      quality: kDisplayJpegQuality,
+    );
+    return EncodedPayload(jpeg, width: outWidth, height: outHeight);
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer?.dispose();
   }
 }

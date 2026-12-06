@@ -8,7 +8,7 @@ import 'package:image/image.dart' as img;
 ///
 /// Display-only means: never written back to disk. Both consumers -- the
 /// retained full-resolution payload (`payload_reencoder.dart`) and the 200px
-/// sidebar tile (`sidebar_thumbnail_codec.dart`) -- feed pixels the user looks
+/// sidebar tile (`thumbnail_derivation.dart`) -- feed pixels the user looks
 /// at and nothing else; export re-reads the ORIGINAL file
 /// (`photo_export_service.dart`) at its own, user-chosen quality.
 ///
@@ -23,7 +23,7 @@ const int kDisplayJpegQuality = 70;
 // in 20.8s at the sidebar's rate -- allocation lens site #5). This section
 // replaces the spawn-per-call body with a process-lifetime pool of `N`
 // long-lived isolates behind the SAME exported function signature, so
-// neither call site (the sidebar codec, the payload re-encoder) changes
+// neither call site (the sidebar shrink, the payload re-encoder) changes
 // shape. The loop shape mirrors ceyx's `ceyxDecodeWorkerMain`
 // (`decode_pool.dart:1939+`): one `ReceivePort`, a `ready` handshake, then a
 // job loop until told to shut down.
@@ -67,12 +67,15 @@ class _JpegWorker {
 class _JpegEncoderPool {
   _JpegEncoderPool({int width = 2}) : _width = width < 1 ? 1 : width;
 
+  /// Consecutive worker deaths (no finished job in between) tolerated before
+  /// the pool stops respawning.
   static const int maxRespawns = 8;
   final int _width;
   int _nextRequestId = 1;
   bool _disposed = false;
   bool _respawnCapped = false;
   int _respawnCount = 0;
+  Completer<void>? _lossObserved;
 
   final List<_JpegWorker> _workers = [];
   final List<_JpegJob> _queue = [];
@@ -216,6 +219,7 @@ class _JpegEncoderPool {
       if (error != null) {
         job.completer.completeError(error);
       } else {
+        _respawnCount = 0;
         job.completer.complete(payload!.materialize().asUint8List());
       }
     }
@@ -230,6 +234,8 @@ class _JpegEncoderPool {
     worker.currentJob = null;
     _workers.remove(worker);
     worker.responses.close();
+    _lossObserved?.complete();
+    _lossObserved = null;
 
     if (lost != null) {
       _byRequestId.remove(lost.requestId);
@@ -262,6 +268,17 @@ class _JpegEncoderPool {
         job.completer.completeError(StateError(detail));
       }
     }
+  }
+
+  /// Kills one ready worker and completes once the pool has observed its loss.
+  Future<void> killOneWorker() {
+    final victim = _workers.firstWhere(
+      (w) => w.ready && !w.dead && w.isolate != null,
+      orElse: () => throw StateError('no ready jpeg worker to kill'),
+    );
+    final observed = _lossObserved = Completer<void>();
+    victim.isolate!.kill(priority: Isolate.immediate);
+    return observed.future;
   }
 
   Future<void> dispose() async {
@@ -344,16 +361,21 @@ Future<void> disposeJpegEncoderPool() async {
   if (pool != null) await pool.dispose();
 }
 
+/// Test-only: kills one ready worker of the shared pool and completes when the
+/// pool has processed the death (and started its respawn).
+@visibleForTesting
+Future<void> debugKillJpegEncoderWorker() => _pool().killOneWorker();
+
 /// Wraps RGBA8 [rgba] in an [img.Image] and JPEG-encodes it on a persistent
 /// worker isolate. `numChannels: 4` + [img.ChannelOrder.rgba] match `dart:ui`'s
 /// `rawRgba` byte order exactly, so no channel shuffle happens here; the
 /// encoder drops alpha, which JPEG cannot represent.
 ///
 /// WP5: dispatched to a process-lifetime pool of worker isolates instead of
-/// spawning one `Isolate.run` per call -- the sidebar thumbnail codec calls
+/// spawning one `Isolate.run` per call -- the sidebar thumbnail shrink calls
 /// this once per tile, and per-call spawn was 170 spawns in 20.8s
 /// (allocation lens site #5). This is the ONE encoder in the pipeline: the
-/// sidebar thumbnail codec and the Phase 13 payload re-encoder both call it,
+/// sidebar thumbnail shrink and the Phase 13 payload re-encoder both call it,
 /// so their channel-order and isolate decisions cannot drift apart.
 ///
 /// Throws whatever the encoder throws. Callers own the fallback policy.
