@@ -36,6 +36,9 @@ android {
     // and libde265.so, and their sha256 no longer matches the pin.
     packaging {
         jniLibs {
+            // Store .so files deflated in the APK (extracted at install time):
+            // user ruling 2026-12-06, ~63 MB -> ~25 MB download.
+            useLegacyPackaging = true
             keepDebugSymbols += setOf(
                 "**/libdng_decoder_native.so",
                 "**/libheif.so",
