@@ -73,10 +73,9 @@
     "none is placed. Linux uses a one-element list so there is exactly one code",
     "path.",
     "",
-    "Everything except 'linux', 'windows', 'macos-arm64' and 'macos-x86_64' is",
-    "VERIFIED BUT NOT PLACED. For 'android' the destination",
-    "(plugin/android/src/main/jniLibs) is a committed",
-    "upstream tree this script must not overwrite. The dist entries are consumed",
+    "The decoder entries (desktop, 'android' = arm64-v8a, 'android-x86_64') are",
+    "placed; 'android*' go into plugin/android/src/main/jniLibs/<abi>, where ceyx",
+    "gitignores the .so files. The dist entries are VERIFIED BUT NOT PLACED: they are consumed",
     "by ceyx's OWN native build, not by a halcyon build: heif's runtime DLLs",
     "already travel inside the windows decoder archive, and libwebp/libjxl are",
     "STATIC-ONLY dists (.lib on Windows, .a on Linux) linked at ceyx build time,",
@@ -178,6 +177,28 @@
           "member": "libde265.so",
           "artifact": "libde265.so",
           "sha256": "e333507744d9742241ed34416fbdd7c62a45cb3cf03d4acee444c9086fb14ac3"
+        }
+      ]
+    },
+    "android-x86_64": {
+      "archive": "dng_decoder_native-android-x86_64.tar.gz",
+      "sha256": "b62b860376e0cb692fe4192093969e5dbb6ac174c27adde6c0dae4ca7b10da37",
+      "placed": true,
+      "libraries": [
+        {
+          "member": "libdng_decoder_native.so",
+          "artifact": "libdng_decoder_native.so",
+          "sha256": "169f84ab4176a14b393b907aad32f69efa4bb32185495dd6f007d154e5cf0f57"
+        },
+        {
+          "member": "libheif.so",
+          "artifact": "libheif.so",
+          "sha256": "914f2ded5454e7d4dee51b6378c9d23c0b4d6146497c0a6b940a1e0d4d61d852"
+        },
+        {
+          "member": "libde265.so",
+          "artifact": "libde265.so",
+          "sha256": "88a0330aa57344334964e8f8f95a4a3652391db06c9d632cc36e531cb87db094"
         }
       ]
     },

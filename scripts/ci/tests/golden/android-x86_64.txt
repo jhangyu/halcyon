@@ -1,0 +1,1 @@
+['python3', 'scripts/build_apps.py', 'android-apk', '--android-arch', 'x86_64', '--fetch-native']

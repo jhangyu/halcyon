@@ -389,9 +389,8 @@ TARGETS: dict = {
     },
     "android-arm64": {
         # One APK per ABI (--android-arch -> flutter build apk --target-platform
-        # android-arm64 --split-per-abi, build_apps.py build_flutter()). Only
-        # arm64-v8a exists: ceyx publishes no x86_64 Android decoder, and an
-        # x86_64 APK without it would ship a different capability.
+        # android-arm64 --split-per-abi, build_apps.py build_flutter()). The
+        # x86_64 APK is its own target, android-x86_64, below.
         "build_target": "android-apk",
         "assert_platform": "android",
         # macos-26, not ubuntu-latest: prepush runs ubuntu-latest legs in an
@@ -426,6 +425,32 @@ TARGETS: dict = {
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "aarch64",
         "ffi_manifest_key": "android",
+    },
+    "android-x86_64": {
+        # The x86_64 ABI APK (emulators, x86_64 Chromebooks). Same build, checks
+        # and artefact shape as android-arm64; only the ABI, the ceyx pin entry
+        # (jniLibs/x86_64) and the expected ELF machine differ.
+        "build_target": "android-apk",
+        "assert_platform": "android",
+        "runs_on": "macos-26",
+        "build_flags": ["--android-arch", "x86_64", "--fetch-native"],
+        "provision": [],
+        "artifact_kind": "file",
+        "artifact_path": "build/app/outputs/flutter-apk/app-x86_64-release.apk",
+        "app_executable": "libflutter.so",
+        "archive_name": "Halcyon-android-x86_64-{version}.apk",
+        "archive_format": "copy",
+        "assertions": [
+            "H-ARCH",
+            "H-DECODER-PRESENT",
+            "H-DECODER-ARCH",
+            "H-DECODER-DEPS",
+            "H-DECODER-HASH",
+        ],
+        "pin_platform": "android-x86_64",
+        "decoder_artifact": "libdng_decoder_native.so",
+        "expected_arch": "x86_64",
+        "ffi_manifest_key": "android-x86_64",
     },
     "web": {
         "build_target": "web",

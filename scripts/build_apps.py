@@ -128,9 +128,11 @@ MACOS_JDK_CANDIDATES = [
 
 # --android-arch -> (flutter build apk --target-platform value, Android ABI
 # directory name that --split-per-abi puts in the APK file name).
-# arm64 only: ceyx publishes no x86_64 Android decoder, so an x86_64 APK would
-# ship without RAW decode. Add ("android-x64", "x86_64") once it exists.
-ANDROID_ARCHS = {"arm64": ("android-arm64", "arm64-v8a")}
+# Each ABI's decoder set is its own pin entry (fetch_target_for()).
+ANDROID_ARCHS = {
+    "arm64": ("android-arm64", "arm64-v8a"),
+    "x86_64": ("android-x64", "x86_64"),
+}
 
 # target -> flutter build arguments
 FLUTTER_BUILD_ARGS = {
@@ -421,6 +423,20 @@ CEYX_FETCH_SPECS = {
     "android": {
         "archive": "dng_decoder_native-android-arm64-v8a.tar.gz",
         "dest": Path("plugin") / "android" / "src" / "main" / "jniLibs" / "arm64-v8a",
+        "place": True,
+        "atomic_group": True,
+        "members": [
+            {"member": "libdng_decoder_native.so",
+             "artifact": "libdng_decoder_native.so"},
+            {"member": "libheif.so", "artifact": "libheif.so"},
+            {"member": "libde265.so", "artifact": "libde265.so"},
+        ],
+    },
+    # The x86_64 ABI's decoder set (ceyx v0.1.38+), same three-file atomic set
+    # as "android" above, placed into jniLibs/x86_64 for --android-arch x86_64.
+    "android-x86_64": {
+        "archive": "dng_decoder_native-android-x86_64.tar.gz",
+        "dest": Path("plugin") / "android" / "src" / "main" / "jniLibs" / "x86_64",
         "place": True,
         "atomic_group": True,
         "members": [
@@ -1480,8 +1496,8 @@ def fetch_target_for(target, args=None):
             )
         return f"macos-{arch}"
     if target in ("android", "android-apk", "android-aab"):
-        # arm64-v8a is the only Android decoder ceyx publishes; its pin key is
-        # "android". A multi-ABI build (no --android-arch) gets the same set.
+        # arm64-v8a keeps the pin key "android"; other ABIs are
+        # "android-<arch>". A multi-ABI build (no --android-arch) gets arm64.
         arch = getattr(args, "android_arch", None) or "arm64"
         return "android" if arch == "arm64" else f"android-{arch}"
     return None

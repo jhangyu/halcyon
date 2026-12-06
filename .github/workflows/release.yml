@@ -85,6 +85,7 @@ jobs:
           - {os: ubuntu-24.04-arm, target: linux-arm,   archive: 'Halcyon-linux-arm64-', flutter_source: git}
           - {os: windows-11-arm,   target: windows-arm, archive: 'Halcyon-windows-arm64-', flutter_arch: x64}
           - {os: macos-26,       target: android-arm64, archive: 'Halcyon-android-arm64-'}
+          - {os: macos-26,       target: android-x86_64, archive: 'Halcyon-android-x86_64-'}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"

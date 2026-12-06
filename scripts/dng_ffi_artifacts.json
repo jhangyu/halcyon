@@ -78,6 +78,25 @@
       },
       "expected": true
     },
+    "android-x86_64": {
+      "path": "../ceyx/plugin/android/src/main/jniLibs/x86_64/libdng_decoder_native.so",
+      "format": "elf",
+      "tool": "nm",
+      "tool_args": [
+        "-D"
+      ],
+      "comment": "x86_64 shared object.",
+      "r7": {
+        "measures": "the x86_64 decoder shared object exists and exports the sized-decode entry point",
+        "valid_on": [
+          "android"
+        ],
+        "why_valid": "ELF dynamic symbol table with default visibility: nm -D lists exactly what dlsym can resolve. The android-x86_64 CI target reads only this entry's tool (it runs no nm-based assertion; its checks are structural); the entry stays here for the manual cross-platform checker.",
+        "red_state": "delete the .so or strip the symbol: present=False / symbol=absent and RC=1",
+        "expected": "present=True and symbol=present"
+      },
+      "expected": true
+    },
     "linux": {
       "path": "../ceyx/plugin/linux/Libraries/libdng_decoder_native.so",
       "format": "elf",

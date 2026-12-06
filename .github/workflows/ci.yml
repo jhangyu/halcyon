@@ -95,8 +95,8 @@ jobs:
           path: Halcyon/build/ci-logs/**
           if-no-files-found: warn
 
-  # Seven legs: two macOS architectures, windows/linux (x64 and arm64) and the
-  # Android arm64 APK, all built and
+  # Eight legs: two macOS architectures, windows/linux (x64 and arm64) and the
+  # Android arm64 and x86_64 APKs, all built and
   # asserted on every push/pull_request (not just at release tag), so the
   # compile claim stays continuously maintained. The macOS pair BOTH run on
   # macos-26 (Apple silicon): the x64 leg is a CROSS-COMPILE (`--macos-arch
@@ -125,8 +125,9 @@ jobs:
           # assertion lists in targets.py keep the dart-run FFI probes.
           - {os: ubuntu-24.04-arm, target: linux-arm, flutter_source: git}
           - {os: windows-11-arm,   target: windows-arm, flutter_arch: x64}
-          # Android arm64-v8a APK; structural assertions only (targets.py).
+          # Android arm64-v8a and x86_64 APKs; structural assertions only (targets.py).
           - {os: macos-26,       target: android-arm64}
+          - {os: macos-26,       target: android-x86_64}
     runs-on: ${{ matrix.os }}
     env:
       # Same rationale as the verify job's PYTHONUTF8 comment: this job

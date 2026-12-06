@@ -39,7 +39,7 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 # a provision line whose targets.py item carries a cwd appends ` cwd='<dir>'`.
 PLAN_LINE_RE = re.compile(r"^PLAN (\w[\w-]*): (\[.*\])(?: cwd=('[^']*'))?\s*$")
 
-TARGET_NAMES = ["macos", "macos-x64", "windows", "windows-arm", "linux", "linux-arm", "android-arm64", "web"]
+TARGET_NAMES = ["macos", "macos-x64", "windows", "windows-arm", "linux", "linux-arm", "android-arm64", "android-x86_64", "web"]
 
 
 def _capture_print_plan(target):
@@ -346,7 +346,7 @@ class ProvisionPlanCwdTestCase(unittest.TestCase):
     def test_other_provision_lines_run_from_the_repo_root(self):
         import ci.targets as targets  # noqa: PLC0415
 
-        for target in ("windows", "linux", "android-arm64", "web"):
+        for target in ("windows", "linux", "android-arm64", "android-x86_64", "web"):
             with self.subTest(target=target):
                 parsed = self._provision(target)
                 self.assertEqual(len(parsed), len(targets.spec(target)["provision"]))
