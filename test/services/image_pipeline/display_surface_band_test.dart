@@ -11,9 +11,12 @@ import '../../support/fake_display_surface.dart';
 const int _kBandSize = kFullResolutionBandBefore + kFullResolutionBandAfter + 1;
 
 void main() {
-  // Every band move must give back the surfaces of the slots that left: the
-  // live surface count never exceeds the band, whatever the navigation pattern.
-  test('live display surfaces stay within the band across many band moves', () async {
+  // Every band move must hand the surfaces of the slots that left to the
+  // slots that entered: the engine keeps GPU memory per registered surface
+  // handle, so no more surfaces than band slots may ever be created, whatever
+  // the navigation pattern, and none may outlive a reset.
+  test('display surfaces are reused within the band across many band moves', () async {
+    FakeDisplaySurface.created = 0;
     final items = [
       for (var i = 0; i < 60; i++) PhotoItem(id: 'p$i', files: [File('/x/p$i.dng')]),
     ];
@@ -52,6 +55,12 @@ void main() {
       expect(FakeDisplaySurface.live.length, lessThanOrEqualTo(_kBandSize));
     }
     expect(maxLive, _kBandSize, reason: 'non-vacuity: the band did fill');
+    expect(FakeDisplaySurface.created, lessThanOrEqualTo(_kBandSize));
+    expect(
+      FakeDisplaySurface.decodedPaths.length,
+      greaterThan(FakeDisplaySurface.created),
+      reason: 'non-vacuity: surfaces were redrawn for later photos',
+    );
 
     band.reset();
     expect(FakeDisplaySurface.live, isEmpty);
