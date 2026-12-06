@@ -139,3 +139,64 @@ def elf_needed(data):
                 end = data.index(b"\x00", str_offset + value)
                 needed.append(data[str_offset + value : end].decode("ascii"))
     return needed
+
+
+_APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+# APK Signature Scheme v3 and v2 block ids, v3 first: a v3 signer is what
+# Android 9+ (and so every device minSdk 29 allows) compares at update time.
+_APK_SIGNATURE_SCHEME_IDS = ((0xF05368C0, "v3"), (0x7109871A, "v2"))
+_ZIP_EOCD_MAGIC = b"PK\x05\x06"
+_ZIP_EOCD_MAX_SPAN = 22 + 0xFFFF  # fixed record plus the largest zip comment
+
+
+def _length_prefixed(data, offset):
+    """(payload, next_offset) of a uint32-LE length-prefixed field."""
+    size = struct.unpack_from("<I", data, offset)[0]
+    start = offset + 4
+    if start + size > len(data):
+        raise ValueError(f"length-prefixed field at {offset} overruns its container")
+    return data[start : start + size], start + size
+
+
+def _length_prefixed_items(data):
+    items, offset = [], 0
+    while offset < len(data):
+        item, offset = _length_prefixed(data, offset)
+        items.append(item)
+    return items
+
+
+def apk_signer_certificates(data):
+    """(scheme, [DER certificate of each signer]) from an APK's signing block.
+
+    Reads the APK Signing Block that sits just before the zip central
+    directory, prefers the v3 scheme over v2, and returns each signer's first
+    (leaf) certificate. Raises ValueError when there is no signing block or it
+    carries neither scheme (an unsigned or v1-only APK), never a vacuous [].
+    """
+    eocd = data.rfind(_ZIP_EOCD_MAGIC, max(0, len(data) - _ZIP_EOCD_MAX_SPAN))
+    if eocd < 0:
+        raise ValueError("not a zip archive (no end-of-central-directory record)")
+    cd_offset = struct.unpack_from("<I", data, eocd + 16)[0]
+    if cd_offset < 24 or data[cd_offset - 16 : cd_offset] != _APK_SIG_BLOCK_MAGIC:
+        raise ValueError("no APK Signing Block before the central directory (unsigned or v1-only)")
+    block_size = struct.unpack_from("<Q", data, cd_offset - 24)[0]
+    block_start = cd_offset - block_size - 8
+    pairs = {}
+    offset = block_start + 8
+    while offset < cd_offset - 24:
+        pair_size, pair_id = struct.unpack_from("<QI", data, offset)
+        pairs[pair_id] = data[offset + 12 : offset + 8 + pair_size]
+        offset += 8 + pair_size
+    for scheme_id, scheme in _APK_SIGNATURE_SCHEME_IDS:
+        if scheme_id not in pairs:
+            continue
+        signers, _ = _length_prefixed(pairs[scheme_id], 0)
+        certificates = []
+        for signer in _length_prefixed_items(signers):
+            signed_data, _ = _length_prefixed(signer, 0)
+            _digests, after_digests = _length_prefixed(signed_data, 0)
+            certs, _ = _length_prefixed(signed_data, after_digests)
+            certificates.append(_length_prefixed_items(certs)[0])
+        return scheme, certificates
+    raise ValueError(f"APK Signing Block carries neither a v3 nor a v2 signature (ids {sorted(pairs)})")

@@ -387,6 +387,28 @@ SUITE = {
             "any bundled DLL importing it is in the static imports"
         ),
     ),
+    "H-APK-SIGNER": Assertion(
+        id="H-APK-SIGNER",
+        measures=(
+            "the SHA-256 of every signer certificate in the shipped APK's "
+            "signing block equals the target's signer_sha256 in targets.py"
+        ),
+        valid_on=("android",),
+        why_valid=(
+            "Android accepts an APK as an in-place update only when its signer "
+            "certificate matches the installed app's; that certificate is the "
+            "one in the APK Signing Block (v3, else v2), which this reads in "
+            "pure Python from the APK bytes, so no host tool can change the "
+            "answer. A build signed with a runner's own debug key (the pre-"
+            "2026-12-06 state) carries a different certificate and fails here"
+        ),
+        red_state=(
+            "sign the release build with the debug key (signingConfig = "
+            "signingConfigs.getByName(\"debug\")): the assertion fails naming "
+            "the expected and the observed certificate SHA-256"
+        ),
+        expected="every signer certificate SHA-256 == the target's signer_sha256",
+    ),
 }
 
 _MANDATORY_FIELDS = ("measures", "valid_on", "why_valid", "red_state", "expected")
@@ -848,6 +870,23 @@ def _assert_engine_delayload(ctx):
     )
 
 
+def _assert_apk_signer(ctx):
+    expected = ctx["spec"]["signer_sha256"]
+    if expected is None:
+        return "skip", "scripts/ci/targets.py declares no signer_sha256 for this target"
+    apk = Path(ctx["source"].location)
+    if not apk.is_file():
+        return "fail", f"expected the APK file itself as the artefact, found {ctx['source'].describe()}"
+    try:
+        scheme, certificates = binfmt.apk_signer_certificates(apk.read_bytes())
+    except ValueError as exc:
+        return "fail", f"{apk}: {exc}"
+    observed = [hashlib.sha256(cert).hexdigest() for cert in certificates]
+    if not observed or any(digest != expected for digest in observed):
+        return "fail", f"{apk} ({scheme}): expected signer sha256 {expected}, observed {observed}"
+    return "pass", f"{scheme} signer sha256 {expected} ({apk.name})"
+
+
 def _check_symbol():
     """Import scripts/check_dng_ffi_artifacts.py's check_symbol lazily.
 
@@ -871,6 +910,7 @@ _IMPLEMENTATIONS = {
     "H-CEYX-SYMBOLS-NM": _assert_ceyx_symbols_nm,
     "H-CEYX-SYMBOLS": _assert_ceyx_symbols,
     "H-ENGINE-DELAYLOAD": _assert_engine_delayload,
+    "H-APK-SIGNER": _assert_apk_signer,
 }
 
 

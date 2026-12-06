@@ -62,6 +62,18 @@ MACOS_PROVISION_STEPS: list = [
     {"argv": ["pod", "install"], "cwd": "macos"},
 ]
 
+# SHA-256 of the certificate that signs every release APK (the
+# Relume keystore the user chose on 2026-12-06; see android/app/build.gradle.kts).
+# Public data: H-APK-SIGNER compares the shipped APK's signer against it, so a
+# debug-key or wrong-key build cannot be released as an in-place update.
+ANDROID_RELEASE_SIGNER_SHA256 = "b1901f3565b6afefe8e4ee773c17de36a24016a8e6d9b648f5f0cedde42f84e9"
+
+# Android legs: decode the release keystore secret before the build
+# (scripts/ci/android_keystore.py; locally it requires android/key.properties).
+ANDROID_PROVISION_STEPS: list = [
+    {"argv": ["python3", "scripts/ci/android_keystore.py"], "cwd": None},
+]
+
 TARGETS: dict = {
     "macos": {
         "build_target": "macos",
@@ -109,6 +121,7 @@ TARGETS: dict = {
         "decoder_artifact": "libdng_decoder_native.dylib",
         "expected_arch": "arm64",
         "ffi_manifest_key": "macos",
+        "signer_sha256": None,
     },
     "macos-x64": {
         # Intel macOS, CROSS-COMPILED on the same Apple-silicon runner image the
@@ -183,6 +196,7 @@ TARGETS: dict = {
         "decoder_artifact": "libdng_decoder_native.dylib",
         "expected_arch": "x86_64",
         "ffi_manifest_key": "macos-x86_64",
+        "signer_sha256": None,
     },
     "windows": {
         "build_target": "windows",
@@ -215,6 +229,7 @@ TARGETS: dict = {
         "decoder_artifact": "dng_decoder_native.dll",
         "expected_arch": "x86_64",
         "ffi_manifest_key": "windows",
+        "signer_sha256": None,
     },
     "linux": {
         "build_target": "linux",
@@ -252,6 +267,7 @@ TARGETS: dict = {
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "x86_64",
         "ffi_manifest_key": "linux",
+        "signer_sha256": None,
     },
     "windows-arm": {
         # Native Windows-on-ARM runner leg (user ruling 2026-09-30, armci
@@ -262,6 +278,7 @@ TARGETS: dict = {
         "decoder_artifact": "dng_decoder_native.dll",
         "expected_arch": "arm64",
         "ffi_manifest_key": "windows-arm64",
+        "signer_sha256": None,
         "build_target": "windows",
         # Artefact platform is "windows", NOT "windows-arm64": same load-bearing
         # reason as macos-x64 above (a per-arch platform name would never equal
@@ -339,6 +356,7 @@ TARGETS: dict = {
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "aarch64",
         "ffi_manifest_key": "linux-arm64",
+        "signer_sha256": None,
         # windows-arm/macos-x64 above.
         "build_target": "linux",
         "assert_platform": "linux",
@@ -401,7 +419,7 @@ TARGETS: dict = {
         # --fetch-native for the same reason as linux: auto-fetch fires only
         # when jniLibs/arm64-v8a is empty, so a stale local .so would ship.
         "build_flags": ["--android-arch", "arm64", "--fetch-native"],
-        "provision": [],
+        "provision": ANDROID_PROVISION_STEPS,
         # The APK itself is the artefact and the release asset: it is a zip, so
         # sources.py reads lib/<abi>/*.so straight out of it.
         "artifact_kind": "file",
@@ -412,7 +430,8 @@ TARGETS: dict = {
         "archive_name": "Halcyon-android-arm64-{version}.apk",
         "archive_format": "copy",
         # Structural only (CI is compile+package): member presence, ELF
-        # e_machine, pinned digests. No FFI probe: an Android .so cannot be
+        # e_machine, pinned digests, signer certificate (H-APK-SIGNER vs
+        # signer_sha256). No FFI probe: an Android .so cannot be
         # loaded on a CI host.
         "assertions": [
             "H-ARCH",
@@ -420,11 +439,13 @@ TARGETS: dict = {
             "H-DECODER-ARCH",
             "H-DECODER-DEPS",
             "H-DECODER-HASH",
+            "H-APK-SIGNER",
         ],
         "pin_platform": "android",
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "aarch64",
         "ffi_manifest_key": "android",
+        "signer_sha256": ANDROID_RELEASE_SIGNER_SHA256,
     },
     "android-x86_64": {
         # The x86_64 ABI APK (emulators, x86_64 Chromebooks). Same build, checks
@@ -434,7 +455,7 @@ TARGETS: dict = {
         "assert_platform": "android",
         "runs_on": "macos-26",
         "build_flags": ["--android-arch", "x86_64", "--fetch-native"],
-        "provision": [],
+        "provision": ANDROID_PROVISION_STEPS,
         "artifact_kind": "file",
         "artifact_path": "build/app/outputs/flutter-apk/app-x86_64-release.apk",
         "app_executable": "libflutter.so",
@@ -446,11 +467,13 @@ TARGETS: dict = {
             "H-DECODER-ARCH",
             "H-DECODER-DEPS",
             "H-DECODER-HASH",
+            "H-APK-SIGNER",
         ],
         "pin_platform": "android-x86_64",
         "decoder_artifact": "libdng_decoder_native.so",
         "expected_arch": "x86_64",
         "ffi_manifest_key": "android-x86_64",
+        "signer_sha256": ANDROID_RELEASE_SIGNER_SHA256,
     },
     "web": {
         "build_target": "web",
@@ -472,6 +495,7 @@ TARGETS: dict = {
         "decoder_artifact": None,
         "expected_arch": None,
         "ffi_manifest_key": None,
+        "signer_sha256": None,
     },
 }
 
@@ -530,6 +554,7 @@ REQUIRED_KEYS = (
     "decoder_artifact",
     "expected_arch",
     "ffi_manifest_key",
+    "signer_sha256",
 )
 
 

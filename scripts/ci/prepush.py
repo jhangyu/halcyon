@@ -381,6 +381,25 @@ def _step_clone(layout, log_path):
     return rc
 
 
+# The gitignored local release key (android/app/build.gradle.kts): a fresh clone
+# lacks it, and an Android release build without it fails by design. Copied, not
+# linked, because the clone lives in a scratch tree; contents are never logged.
+RELEASE_KEY_PATHS = ("android/key.properties", "android/keystore")
+
+
+def _copy_release_key(source, clone, out):
+    for relative in RELEASE_KEY_PATHS:
+        src = source / relative
+        if src.is_dir():
+            shutil.copytree(src, clone / relative)
+        elif src.is_file():
+            shutil.copyfile(src, clone / relative)
+        else:
+            out.append(f"RELEASE-KEY absent: {relative}")
+            continue
+        out.append(f"RELEASE-KEY copied: {relative}")
+
+
 def _clone_pair(layout, head, clone, ref, out):
     """Clones this repo's HEAD to [clone] and ceyx at the pinned ref to its
     ../ceyx sibling, then seeds the release cache. [ref] None = read the pin
@@ -413,6 +432,7 @@ def _clone_pair(layout, head, clone, ref, out):
             raise RuntimeError(f"ceyx clone/checkout of pinned ref {ref} failed "
                                f"(is {ref} present in {ceyx_src}?)")
     _link_ceyx_samples(ceyx_src, ceyx, out)
+    _copy_release_key(layout.source, clone, out)
     out.append(f"CEYX-REF {ref} (pinned by the workflows) CEYX-HEAD {_git_head(ceyx)}")
     pin = _pin(clone)
     out += _seed([_cache_dir(layout.source, pin), layout.cache / pin["tag"]],
