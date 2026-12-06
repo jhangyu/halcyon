@@ -176,8 +176,8 @@ class DarkroomChip extends StatelessWidget {
               child: StripTile(
                 strip: model,
                 id: item.id,
-                builder: (context, payload) => PhotoThumbnail(
-                  payload: payload,
+                builder: (context, image) => PhotoThumbnail(
+                  image: image,
                   width: decodeWidth,
                   height: decodeHeight,
                   borderRadius: 0,

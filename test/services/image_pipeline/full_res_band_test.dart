@@ -4,7 +4,7 @@
 // AC3: decodes/retention for EXACTLY {cur-1, cur, cur+1, cur+2}, nothing
 //      outside, and the cache budget is sized for 4 slots.
 // AC4: an item that reached full resolution, left the band and came back has
-//      its per-item notifier tick on the way out (no stale tierTwoReady) and
+//      its per-item notifier tick on the way out (no stale displayReady) and
 //      converge again on re-entry.
 
 import 'dart:io';
@@ -15,7 +15,6 @@ import 'package:halcyon_flutter/providers/app_state.dart';
 import 'package:halcyon_flutter/services/image_pipeline/cache_budget.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
-import 'package:halcyon_flutter/services/image_pipeline/payload_state.dart';
 import 'package:halcyon_flutter/services/image_pipeline/prefetch_scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -86,7 +85,6 @@ void main() {
           await controller.preloadImages(
             items: photos,
             selectedItemId: photos[cur].id,
-            notifyLoaded: () {},
           );
           await waitForState(
             controller.progress,
@@ -126,7 +124,6 @@ void main() {
             await controller.preloadImages(
               items: photos,
               selectedItemId: photos[cur].id,
-              notifyLoaded: () {},
             );
             await waitForState(
               controller.progress,
@@ -157,7 +154,6 @@ void main() {
           await controller.preloadImages(
             items: photos,
             selectedItemId: photos[0].id,
-            notifyLoaded: () {},
           );
           final head = {photos[0].id, photos[1].id, photos[2].id};
           await waitForState(
@@ -169,7 +165,6 @@ void main() {
           await controller.preloadImages(
             items: photos,
             selectedItemId: photos[9].id,
-            notifyLoaded: () {},
           );
           final tail = {photos[8].id, photos[9].id};
           await waitForState(
@@ -187,7 +182,7 @@ void main() {
   group('AC4 eviction / re-entry', () {
     test(
       'TC-1465 full-res -> leave band -> return: notifier ticks out of '
-      'tierTwoReady, then converges to tierTwoReady again',
+      'displayReady, then converges to displayReady again',
       () async {
         final controller = ImagePreloadController(
           createDisplaySurface: fakeDisplaySurfaceFactory,
@@ -212,14 +207,14 @@ void main() {
         // moved only 3 away (stays inside retention -3..+5), so the notifier
         // object is not recreated on the way out.
         final notifier = state.payloadStateFor(target.id);
-        final stages = <PayloadStage>[notifier.value.stage];
-        void record() => stages.add(notifier.value.stage);
+        final stages = <bool>[notifier.value.displayReady];
+        void record() => stages.add(notifier.value.displayReady);
         notifier.addListener(record);
         addTearDown(() => notifier.removeListener(record));
 
         await waitForState(
           controller.progress,
-          () => notifier.value.stage == PayloadStage.tierTwoReady,
+          () => notifier.value.displayReady,
           reason: 'first convergence to full resolution (seen: $stages)',
         );
         expect(controller.isFullSizeReady(target.id), isTrue);
@@ -233,8 +228,8 @@ void main() {
         );
         await waitForState(
           controller.progress,
-          () => notifier.value.stage != PayloadStage.tierTwoReady,
-          reason: 'notifier must leave tierTwoReady on eviction — a stale '
+          () => !notifier.value.displayReady,
+          reason: 'notifier must leave displayReady on eviction — a stale '
               'ready state is the gap this test closes (seen: $stages)',
         );
 
@@ -243,7 +238,7 @@ void main() {
         state.selectItem(target.id);
         await waitForState(
           controller.progress,
-          () => notifier.value.stage == PayloadStage.tierTwoReady,
+          () => notifier.value.displayReady,
           reason: 're-entry to converge again (seen: $stages)',
         );
         expect(stages.length, greaterThan(ticksBeforeReturn),

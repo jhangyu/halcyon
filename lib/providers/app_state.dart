@@ -2,18 +2,17 @@ import 'dart:io';
 import 'dart:async';
 // dart:typed_data is not imported: package:flutter/services.dart (added for
 // LogicalKeyboardKey) already re-exports Uint8List.
+import 'dart:ui' as ui show Image;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxEncodeService;
+import 'package:ceyx/ceyx.dart' show CeyxEncodeService;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/photo_item.dart';
 import '../models/supported_photo_formats.dart';
 import '../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../services/image_pipeline/dart_image_loader.dart';
-import '../services/image_pipeline/display_surface_band.dart'
-    show DisplaySurfaceFactory;
 import '../services/image_pipeline/dng_decode_contract.dart';
 // R4 item 1: the advisory decode-width recommendations the settings dialog
 // displays. Read-only accessor; it carries no clamping authority.
@@ -25,7 +24,9 @@ import '../services/rename/exif_metadata_service.dart';
 import '../services/image_pipeline/image_preload_controller.dart';
 import '../services/image_pipeline/image_source_types.dart';
 import '../services/image_pipeline/memory_ledger_snapshot.dart';
-import '../services/image_pipeline/payload_state.dart';
+import '../services/image_pipeline/original_decode_jobs.dart'
+    show DisplaySurfaceFactory, ScreenOutput;
+import '../services/image_pipeline/photo_states.dart' show PhotoState;
 import '../services/image_pipeline/photo_payload.dart';
 import '../services/image_pipeline/retention_policy.dart';
 import '../services/library/photo_file_actions.dart';
@@ -153,11 +154,6 @@ class AppState extends ChangeNotifier {
           // permanent miss (M6 U-12) -- there is no legacy channel path
           // left to fall back to.
           dngDecoder: dngDecoder,
-          // Compressed residency v2 Task 4: the deferred full-size encode is
-          // OPT-IN at the controller, so this is the argument that turns it on
-          // in the shipped app. Dropping it would not fail anything visibly --
-          // the slot would simply keep its temporary pixels forever.
-          deferredEncodeDecoder: () => dngDecoder,
           orientingDngDecoder: orientingDngDecoder,
           // No sidebar decoder: USER RULING 2026-08-30 (contract D5) makes
           // the sidebar a CONSUMER of the shared q70 payload. The sized
@@ -167,10 +163,10 @@ class AppState extends ChangeNotifier {
           retention: retention,
           physicalMemoryBytes: physicalMemoryBytes,
           decodeLaneWidth: kDefaultDecodeLaneWidth,
-          // CONTRACT DELIVERABLES 1 AND 2. One scheduler, both seams: paced
-          // full-size publications are drained at Priority.idle, and EXIF-orientation
-          // compositing buys a slot from the same queue instead of running
-          // the moment a decode result arrives.
+          // One scheduler, both seams: queue-3 starts are paced at
+          // Priority.idle, and EXIF-orientation compositing buys a slot from
+          // the same queue instead of running the moment a decode result
+          // arrives.
           scheduleFrameCallback: _publishScheduler.schedule,
           compositeGate: _publishScheduler.awaitSlot,
           createDisplaySurface:
@@ -187,7 +183,7 @@ class AppState extends ChangeNotifier {
       selectedIdOf: () => _selectedItemID,
       readMetadata: readMetadataFor,
       showStatus: showStatus,
-      reloadFolder: loadFolder,
+      reloadFolder: _reloadSameFolder,
       notify: notifyListeners,
       pauseFileReads: _pauseFileReads,
       resumeFileReads: _resumeFileReads,
@@ -195,6 +191,7 @@ class AppState extends ChangeNotifier {
     // Derived once, from the policy main.dart already probed for. No second
     // RAM probe, and an injected controller cannot drift from it.
     _autoRetentionTier = tierForPolicy(retention);
+    _preloadController.encoderUnavailable.addListener(_onEncoderUnavailable);
     _initPrefs();
   }
 
@@ -208,7 +205,7 @@ class AppState extends ChangeNotifier {
   late final ImagePreloadController _preloadController;
 
   /// THE app's single publish-pacing scheduler. Idle-priority slots for
-  /// paced full-size publication (through the pacer's frame hook) and for
+  /// queue-3 pacing (through the queue's frame hook) and for
   /// EXIF orientation compositing (through the composite gate), so publish
   /// work stops landing as bursts while the user scrolls or arrows through
   /// photos.
@@ -220,18 +217,6 @@ class AppState extends ChangeNotifier {
   /// wiring lives in the views layer and is a follow-up outside this file's
   /// ownership boundary.
   void noteInputActivity() => _publishScheduler.noteInputActivity();
-
-  /// What the deferred residency job inside the controller this AppState
-  /// BUILT will actually get when it asks for a decoder (v2 Task 4).
-  ///
-  /// Reads through the controller's own supplier, so it cannot agree with a
-  /// wiring that was never passed: if the `deferredEncodeDecoder` argument is
-  /// dropped above, this is null and compressed residency is silently off.
-  @visibleForTesting
-  // ignore: invalid_use_of_visible_for_testing_member
-  DngFullDecoder? get debugDeferredEncodeDecoder =>
-      // ignore: invalid_use_of_visible_for_testing_member
-      _preloadController.debugDeferredEncodeDecoder;
 
   /// One coherent reading of every byte ledger the preload controller owns,
   /// for the S3.0 memory-attribution capture (WP0.2).
@@ -575,22 +560,22 @@ class AppState extends ChangeNotifier {
   ImageProvider? get displayProvider =>
       currentItemHasFullSize ? currentFullResProvider : null;
 
-  /// The native GPU display surface showing the current item at full
-  /// resolution (ruling D9), or null while it is not decoded yet or the item
-  /// is not shown through a surface. Takes precedence over [displayProvider].
-  CeyxDisplaySurface? get currentDisplaySurface =>
-      _preloadController.displaySurfaceFor(_selectedItemID);
+  /// The single screen output of the main photo (queue 1), or null while it
+  /// is not produced yet. Takes precedence over [displayProvider].
+  ScreenOutput? get currentScreenOutput =>
+      _preloadController.screenOutputFor(_selectedItemID);
 
-  /// Notifies when a display surface of the full-resolution band becomes
-  /// ready or goes away.
-  Listenable get displaySurfaces => _preloadController.displaySurfaces;
+  /// Notifies when the screen output of the main photo changes.
+  Listenable get screenOutputChanged => _preloadController.screenOutputChanged;
 
   /// True when the current item's file could not be read at all (corrupt or
   /// unsupported). The view shows an error instead of a spinner.
   bool get currentItemFailed => _preloadController.hasFailed(_selectedItemID);
 
-  SourcePayload? thumbnailPayloadFor(String id) =>
-      _preloadController.thumbnailPayloadFor(id);
+  /// The decoded sidebar row image of [id] (queue 4), or null. The
+  /// controller owns the handle: a widget must `clone()` it.
+  ui.Image? thumbnailImageFor(String id) =>
+      _preloadController.thumbnailImageFor(id);
 
   /// Fires when any sidebar row's tile changed (the strip's repaint signal).
   Listenable get thumbnailsChanged => _preloadController.thumbnailsChanged;
@@ -606,7 +591,7 @@ class AppState extends ChangeNotifier {
   /// disposed `PayloadStateNotifier` ignores listener add/remove instead of
   /// asserting -- the same `_disposed` discipline as the landing callback
   /// handed to the controller in [_preloadImages].
-  ValueListenable<PayloadState> payloadStateFor(String id) =>
+  ValueListenable<PhotoState> payloadStateFor(String id) =>
       _preloadController.stateFor(id);
 
   /// True once the current item's full-size (tier-2) decode has landed in
@@ -619,9 +604,6 @@ class AppState extends ChangeNotifier {
 
   /// Read-only per-id twins of the current-item getters, for drawing a band
   /// neighbour during a swipe. They start no work.
-  CeyxDisplaySurface? displaySurfaceFor(String id) =>
-      _preloadController.displaySurfaceFor(id);
-
   ImageProvider? fullResProviderFor(String id) =>
       _preloadController.fullResProviderFor(id);
 
@@ -711,8 +693,42 @@ class AppState extends ChangeNotifier {
     _selectedItemID = null;
     notifyListeners();
 
+    await _scanAndSelect(dir, targetSelectionId, targetFallbackIndex);
+  }
+
+  /// Same-folder reload after a batch operation: the folder is NOT reset.
+  /// Only photos whose file is gone leave the pipeline; every other photo
+  /// keeps its payload, thumbnail and display image.
+  Future<void> _reloadSameFolder(Directory dir, {String? targetSelectionId}) {
+    if (_currentDir?.path != dir.path) {
+      return loadFolder(dir, targetSelectionId: targetSelectionId);
+    }
+    final currentId = _selectedItemID;
+    return _scanAndSelect(
+      dir,
+      targetSelectionId ?? currentId,
+      _items.indexWhere((i) => i.id == currentId),
+      keepPipeline: true,
+    );
+  }
+
+  /// Scans [dir], applies saved statuses and selects a photo. With
+  /// [keepPipeline] the old items' ids missing from the scan are removed from
+  /// the pipeline (targeted removal) instead of a full reset.
+  Future<void> _scanAndSelect(
+    Directory dir,
+    String? targetSelectionId,
+    int? targetFallbackIndex, {
+    bool keepPipeline = false,
+  }) async {
+    final oldIds = {for (final item in _items) item.id};
     try {
       _items = await _scanner.scan(dir);
+      if (keepPipeline) {
+        final newIds = {for (final item in _items) item.id};
+        _preloadController.removePhotos(oldIds.difference(newIds));
+        _selectedItemID = null;
+      }
       // A folder holding same-name sibling groups is a camera card being
       // culled: default to recycling so a mis-click can't take the RAW with it.
       _recycleMode = _bridgeUnavailableLatched ||
@@ -1033,14 +1049,8 @@ class AppState extends ChangeNotifier {
   /// selection read here is still the pre-operation one. [dir] must be the
   /// directory captured before the operation, not `_currentDir` re-read now:
   /// the folder to refresh is the folder that was mutated.
-  Future<void> _reloadPreservingSelection(Directory dir) {
-    final currentId = _selectedItemID;
-    return loadFolder(
-      dir,
-      targetSelectionId: currentId,
-      targetFallbackIndex: _items.indexWhere((i) => i.id == currentId),
-    );
-  }
+  Future<void> _reloadPreservingSelection(Directory dir) =>
+      _reloadSameFolder(dir);
 
   // Actions
   Future<void> processStarred(String destinationStr, bool move) async {
@@ -1270,15 +1280,24 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The thumbnail encoder could not start: tell the user once per folder
+  /// open (the controller resets the flag on a folder switch).
+  void _onEncoderUnavailable() {
+    if (_preloadController.encoderUnavailable.value) {
+      showStatus(const StatusMessage('縮圖編碼器無法啟動，部分縮圖暫時無法顯示'));
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _preloadController.encoderUnavailable.removeListener(_onEncoderUnavailable);
     _viewDebounceTimer?.cancel();
     _exifDebounceTimer?.cancel();
     _preloadController.dispose();
-    // AFTER the controller: its dispose clears the pacer, and this flushes
+    // AFTER the controller: its dispose clears the queues, and this flushes
     // whatever slot was still pending. The reverse order would flush a
-    // publish into a torn-down controller.
+    // start into a torn-down controller.
     _publishScheduler.dispose();
     statusEvents.dispose();
     super.dispose();

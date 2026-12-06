@@ -135,7 +135,7 @@ class _MainScreenState extends State<MainScreen> {
           selectedId: state.selectedItemID,
           recycleMode: state.recycleMode,
           onSelect: state.selectItem,
-          payloadFor: state.thumbnailPayloadFor,
+          imageFor: state.thumbnailImageFor,
           tilesChanged: state.thumbnailsChanged,
           onVisibleRange: state.preloadThumbnails,
         ),

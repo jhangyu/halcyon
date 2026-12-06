@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:halcyon_flutter/providers/app_state.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_preload_controller.dart';
 import 'package:halcyon_flutter/services/image_pipeline/image_source_types.dart';
-import 'package:halcyon_flutter/services/image_pipeline/payload_state.dart';
 import 'package:halcyon_flutter/services/image_pipeline/photo_payload.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -92,8 +91,8 @@ void main() {
       // The viewer's subscription, taken before anything lands (as
       // `photo_viewport.dart` does for the selected item).
       final notifier = state.payloadStateFor(c.id);
-      final stages = <PayloadStage>[notifier.value.stage];
-      void record() => stages.add(notifier.value.stage);
+      final stages = <bool>[notifier.value.displayReady];
+      void record() => stages.add(notifier.value.displayReady);
       notifier.addListener(record);
       addTearDown(() => notifier.removeListener(record));
 
@@ -108,8 +107,11 @@ void main() {
           reason: 'each navigation must have run its own pass');
       expect(controller.payloadFor(c.id), isNull, reason: 'C must be cold');
 
-      // Only C's load ever lands; its neighbours stay in flight forever, so
-      // no other landing can wake C's notifier by accident.
+      // A was the main photo when its queue-1 job started; a job that lost
+      // main ends after its current step and frees queue 1's single slot
+      // (plan-four-queues.md §2.4). The gated loader is that step, so A must
+      // be released for C's queue-1 job to start; B stays held (checked: C still converges).
+      loader.release(a.bestFileToLoad!.path);
       loader.release(c.bestFileToLoad!.path);
       await waitForState(
         controller.progress,
@@ -123,8 +125,8 @@ void main() {
       await pumpEventLoop(8);
 
       expect(
-        notifier.value.stage,
-        PayloadStage.tierTwoReady,
+        notifier.value.displayReady,
+        isTrue,
         reason: 'the registry holds C at full resolution; the notifier the '
             'viewer repaints from must say so (observed: $stages)',
       );

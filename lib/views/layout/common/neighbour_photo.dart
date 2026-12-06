@@ -1,4 +1,3 @@
-import 'package:ceyx/ceyx.dart' show CeyxDisplaySurfaceView;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -17,29 +16,23 @@ class NeighbourPhoto extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.read<AppState>();
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        state.payloadStateFor(photoId),
-        state.displaySurfaces,
-      ]),
+      listenable: state.payloadStateFor(photoId),
       builder: (context, _) {
-        final surface = state.displaySurfaceFor(photoId);
-        final provider = surface == null && state.isFullSizeReadyFor(photoId)
+        final provider = state.isFullSizeReadyFor(photoId)
             ? state.fullResProviderFor(photoId)
             : null;
-        if (surface == null && provider == null) {
+        if (provider == null) {
           return const Center(child: CircularProgressIndicator());
         }
         return WindowCentredPhoto(
           windowCentreX: PhotoPlacement.windowCentreXOf(context),
-          child: surface != null
-              ? CeyxDisplaySurfaceView(surface: surface)
-              : Image(
-                  image: provider!,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  errorBuilder: (context, error, stackTrace) =>
-                      const Icon(Icons.broken_image, size: 64),
-                ),
+          child: Image(
+            image: provider,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stackTrace) =>
+                const Icon(Icons.broken_image, size: 64),
+          ),
         );
       },
     );

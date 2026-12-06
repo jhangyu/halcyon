@@ -448,8 +448,8 @@ class PaperStripChip extends StatelessWidget {
               child: StripTile(
                 strip: strip,
                 id: item.id,
-                builder: (context, payload) => PhotoThumbnail(
-                  payload: payload,
+                builder: (context, image) => PhotoThumbnail(
+                  image: image,
                   width: constraints.maxWidth,
                   height: constraints.maxHeight,
                   borderRadius: 0,

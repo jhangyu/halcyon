@@ -178,8 +178,8 @@ class GalleryChip extends StatelessWidget {
                 child: StripTile(
                   strip: strip,
                   id: item.id,
-                  builder: (context, payload) => PhotoThumbnail(
-                    payload: payload,
+                  builder: (context, image) => PhotoThumbnail(
+                    image: image,
                     width: kSidebarThumbnailLongEdge.toDouble(),
                     height: decodeHeight,
                     borderRadius: 0,

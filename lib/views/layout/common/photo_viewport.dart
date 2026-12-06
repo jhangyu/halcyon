@@ -1,4 +1,4 @@
-import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxDisplaySurfaceView;
+import 'package:ceyx/ceyx.dart' show CeyxDisplaySurfaceView;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
@@ -7,10 +7,15 @@ import 'package:provider/provider.dart';
 import '../../../models/photo_item.dart';
 import '../../../perf/perf_log.dart'; // PERF-INSTRUMENTATION
 import '../../../providers/app_state.dart';
+import '../../../services/image_pipeline/image_preload_controller.dart'
+    show fullSizeProviderFor;
+import '../../../services/image_pipeline/original_decode_jobs.dart'
+    show BytesOutput, ImageOutput, ScreenOutput, SurfaceOutput;
 import '../../zoom_controller.dart';
 import 'adaptive_geometry.dart' show LayoutRect, sizeClassFor;
 import 'app_actions_menu.dart' show openFolderShortcutLabel;
 import 'mouse_click_nav.dart';
+import 'photo_thumbnail.dart' show HeldImage;
 import 'swipe_nav.dart';
 import '../darkroom/darkroom_empty_state.dart';
 import '../gallery/gallery_palette.dart';
@@ -132,21 +137,21 @@ class _PhotoViewportState extends State<PhotoViewport>
             // listenable only says WHEN to re-read them. Reading them inside this
             // builder is what makes the read fresh.
             //
-            // The display-surface band (ruling D9) is the second trigger: a
-            // surface that finishes decoding changes what to paint without any
-            // payload-state change.
+            // The screen output of queue 1 is the second trigger: an output
+            // that lands changes what to paint without any payload-state
+            // change.
             Positioned.fill(
               child: ListenableBuilder(
                 listenable: Listenable.merge([
                   state.payloadStateFor(currentId),
-                  state.displaySurfaces,
+                  state.screenOutputChanged,
                 ]),
                 builder: (context, _) => state.currentItemFailed
                     ? _buildUnreadable(item)
                     : _buildZoomableViewer(
                         state.currentItemHasFullSize,
                         currentId, // PERF-INSTRUMENTATION
-                        state.currentDisplaySurface,
+                        state.currentScreenOutput,
                         state.displayProvider,
                       ),
               ),
@@ -256,7 +261,7 @@ class _PhotoViewportState extends State<PhotoViewport>
   Widget _buildZoomableViewer(
     bool useFullSize,
     String currentId, // PERF-INSTRUMENTATION
-    CeyxDisplaySurface? surface, // AppState.currentDisplaySurface
+    ScreenOutput? output, // AppState.currentScreenOutput
     ImageProvider? displayProvider, // AppState.displayProvider
   ) {
     _perfResetForSwitch(currentId); // PERF-INSTRUMENTATION
@@ -264,10 +269,9 @@ class _PhotoViewportState extends State<PhotoViewport>
     // the view shows a spinner, never
     // the sidebar thumbnail. No viewport-resolution decode is ever started
     // here.
-    // A ready display surface (ruling D9) is the full-resolution view and wins
-    // over every provider.
-    final ImageProvider? provider = surface != null ? null : displayProvider;
-    if (surface == null && provider == null) {
+    // The queue-1 screen output wins over the queue-3 provider.
+    final ImageProvider? provider = output != null ? null : displayProvider;
+    if (output == null && provider == null) {
       _perfSpinner(currentId); // PERF-INSTRUMENTATION
       return const Center(child: CircularProgressIndicator());
     }
@@ -304,9 +308,24 @@ class _PhotoViewportState extends State<PhotoViewport>
         context.read<AppState>().setViewportSize(targetWidth, targetHeight);
 
         final Widget image;
-        if (surface != null) {
+        if (output != null) {
           // Same contain fit as the Image below.
-          image = CeyxDisplaySurfaceView(surface: surface);
+          image = switch (output) {
+            SurfaceOutput(:final surface) => CeyxDisplaySurfaceView(
+              surface: surface,
+            ),
+            ImageOutput(image: final held) => HeldImage(
+              image: held,
+              fit: BoxFit.contain,
+            ),
+            BytesOutput(:final bytes) => Image(
+              image: fullSizeProviderFor(bytes),
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stackTrace) =>
+                  const Icon(Icons.broken_image, size: 64),
+            ),
+          };
         } else {
           // PERF-INSTRUMENTATION: tier 2 = full resolution, 1 = interim.
           _perfTrack(context, currentId, provider!, useFullSize ? 2 : 1);

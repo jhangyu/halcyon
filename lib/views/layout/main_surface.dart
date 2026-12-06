@@ -1,7 +1,8 @@
+import 'dart:ui' as ui show Image;
+
 import 'package:flutter/widgets.dart';
 import '../../models/photo_item.dart';
 import '../../models/rename_rule.dart' show ExifMetadata;
-import '../../services/image_pipeline/photo_payload.dart';
 
 /// Everything a layout theme is allowed to arrange. Constructed once per build
 /// by MainScreen from AppState; contains no theme-specific field.
@@ -37,7 +38,7 @@ class PhotoStripModel {
     required this.selectedId,
     required this.recycleMode,
     required this.onSelect,
-    required this.payloadFor,
+    required this.imageFor,
     required this.tilesChanged,
     required this.onVisibleRange,
   });
@@ -46,7 +47,7 @@ class PhotoStripModel {
   final String? selectedId;
   final bool recycleMode;
   final void Function(String id) onSelect;
-  final SourcePayload? Function(String id) payloadFor;
+  final ui.Image? Function(String id) imageFor;
 
   /// Fires when any row's tile object changed. ONE long-lived notifier for
   /// the whole strip: each [StripTile] listens to it and rebuilds only when
@@ -59,7 +60,7 @@ class PhotoStripModel {
 }
 
 /// One strip row. Listens to [PhotoStripModel.tilesChanged] and rebuilds only
-/// when THIS row's tile object (read back through [PhotoStripModel.payloadFor])
+/// when THIS row's image object (read back through [PhotoStripModel.imageFor])
 /// is not the one it last built, so a landing for one row cannot repaint 40
 /// others.
 class StripTile extends StatefulWidget {
@@ -72,14 +73,14 @@ class StripTile extends StatefulWidget {
 
   final PhotoStripModel strip;
   final String id;
-  final Widget Function(BuildContext context, SourcePayload? payload) builder;
+  final Widget Function(BuildContext context, ui.Image? image) builder;
 
   @override
   State<StripTile> createState() => _StripTileState();
 }
 
 class _StripTileState extends State<StripTile> {
-  late SourcePayload? _tile = widget.strip.payloadFor(widget.id);
+  late ui.Image? _image = widget.strip.imageFor(widget.id);
 
   @override
   void initState() {
@@ -103,17 +104,17 @@ class _StripTileState extends State<StripTile> {
   }
 
   void _onTilesChanged() {
-    final tile = widget.strip.payloadFor(widget.id);
-    if (identical(tile, _tile)) return;
-    setState(() => _tile = tile);
+    final image = widget.strip.imageFor(widget.id);
+    if (identical(image, _image)) return;
+    setState(() => _image = image);
   }
 
   @override
   Widget build(BuildContext context) {
-    // A parent rebuild may rebind [id]; read the tile fresh rather than trust
-    // the cached one.
-    _tile = widget.strip.payloadFor(widget.id);
-    return widget.builder(context, _tile);
+    // A parent rebuild may rebind [id]; read the image fresh rather than
+    // trust the cached one.
+    _image = widget.strip.imageFor(widget.id);
+    return widget.builder(context, _image);
   }
 }
 
