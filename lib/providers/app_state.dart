@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:ceyx/ceyx.dart' show CeyxDisplaySurface, CeyxEncodeService;
-import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/photo_item.dart';
@@ -21,6 +20,7 @@ import '../services/image_pipeline/dng_decode_contract.dart';
 import '../services/image_pipeline/dng_decode_service.dart'
     show halcyonDecodeWidthRecommendations, halcyonMemoryLimitedDecodeWidth;
 import '../services/image_pipeline/idle_publish_scheduler.dart';
+import '../services/platform/storage_access.dart';
 import '../services/rename/exif_metadata_service.dart';
 import '../services/image_pipeline/image_preload_controller.dart';
 import '../services/image_pipeline/image_source_types.dart';
@@ -627,7 +627,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> openFolder() async {
-    final String? directoryPath = await getDirectoryPath();
+    final String? directoryPath = await pickDirectory(onFailure: showStatus);
     if (directoryPath != null) {
       await loadFolder(Directory(directoryPath));
     }
@@ -654,6 +654,21 @@ class AppState extends ChangeNotifier {
       file.parent,
       targetSelectionId: SupportedPhotoFormats.photoIdFor(file),
     );
+  }
+
+  /// Android only: [path] is a cached copy of a source with no real path, so
+  /// only that photo is shown and the status line says why.
+  Future<void> openCopiedPhotoAtPath(String path) async {
+    await openPhotoAtPath(path);
+    final bool hasAccess = await hasAllFilesAccess();
+    showStatus(StatusMessage(
+      hasAccess ? '此來源沒有實體路徑，無法載入整個資料夾，只顯示這張照片' : '缺少「所有檔案存取權」，無法載入整個資料夾，只顯示這張照片',
+    ));
+  }
+
+  /// Android only: the source could not be read. The folder in view is kept.
+  void openFailedSource(String source) {
+    showStatus(StatusMessage('無法讀取此來源的圖片：$source', isFailure: true));
   }
 
   Future<void> loadFolder(
